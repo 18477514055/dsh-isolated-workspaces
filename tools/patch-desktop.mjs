@@ -1,0 +1,554 @@
+/**
+ * Electron 44 `WebContentsView` 多标签页桌面增强补丁工具（幂等 + 自动备份 + SHA-256 校验）。
+ *
+ * 依据 P0-01 实测结论设计：
+ * 1. 自动校验 Electron Fuse #4（EnableEmbeddedAsarIntegrityValidation），若未来版本开启则自动拒绝修改；
+ * 2. 首次打补丁自动整份备份原版 `app.asar` 到 `_backup/app.asar.orig` 并记录 SHA-256；
+ * 3. 采用精确 4 字节对齐 Chromium Pickle 格式读写 ASAR（无需任何第三方依赖，保留全部 unpacked 条目与原二进制数据）；
+ * 4. 向 `lib/main.js` 注入自包含 `WebContentsView` 多标签页管理器（y=40 让出 Windows 标题栏，persist: 分区，resize 联动）；
+ *    向 `lib/preload-app.cjs` 注入 `window.dshWorkspaceTabs` 桥接对象；
+ * 5. 支持 `--target <asarPath>` 与 `--backup-dir <dir>` 供隔离副本干跑测试。
+ *
+ * 用法：
+ *   node tools/patch-desktop.mjs                     # 对本机安装版打补丁（请先退出 DSH 桌面端）
+ *   node tools/patch-desktop.mjs --status            # 仅检查当前补丁与 Fuse 状态（绝对只读）
+ *   node tools/patch-desktop.mjs --target <副本asar> # 对指定副本打补丁
+ */
+
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const PLUGIN_ROOT = path.resolve(__dirname, '..')
+
+const PATCH_MARKER_START = '/* <<< dsh-workspaces:desktop-patch:start >>> */'
+const PATCH_MARKER_END = '/* <<< dsh-workspaces:desktop-patch:end >>> */'
+const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii')
+
+export function defaultDesktopPaths() {
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+  const appDir = path.join(localAppData, 'Programs', 'DeepSeek Harness')
+  return {
+    appDir,
+    exePath: path.join(appDir, 'DeepSeek Harness.exe'),
+    asarPath: path.join(appDir, 'resources', 'app.asar'),
+    backupDir: path.join(PLUGIN_ROOT, '_backup'),
+  }
+}
+
+/**
+ * 流式计算大文件 SHA-256。
+ */
+export function sha256File(filePath) {
+  const hash = crypto.createHash('sha256')
+  const fd = fs.openSync(filePath, 'r')
+  const buf = Buffer.alloc(4 * 1024 * 1024)
+  try {
+    let bytesRead
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(buf.subarray(0, bytesRead))
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return hash.digest('hex')
+}
+
+/**
+ * 读取 Electron 可执行文件的 Fuse #4（EnableEmbeddedAsarIntegrityValidation）位。
+ */
+export function inspectElectronAsarIntegrityFuse(exePath) {
+  if (!exePath || !fs.existsSync(exePath)) {
+    return { checked: false, reason: 'exe not found' }
+  }
+  const buf = fs.readFileSync(exePath)
+  const idx = buf.indexOf(FUSE_SENTINEL)
+  if (idx === -1) return { checked: false, reason: 'fuse sentinel not found' }
+  const version = buf[idx + FUSE_SENTINEL.length]
+  const count = buf[idx + FUSE_SENTINEL.length + 1]
+  const bitsStart = idx + FUSE_SENTINEL.length + 2
+  const bits = buf.subarray(bitsStart, bitsStart + count).toString('ascii')
+  // Fuse #4 = EnableEmbeddedAsarIntegrityValidation ('1' 开启，'0' 关闭)
+  const integrityEnabled = bits[4] === '1'
+  return {
+    checked: true,
+    version,
+    count,
+    bits,
+    integrityEnabled,
+  }
+}
+
+/**
+ * 读取 ASAR 头结构与数据区起始偏移（精确 4 字节 Pickle 对齐：`dataOffset = 8 + headerPickleSize`）。
+ */
+export function readAsarHeader(asarPath) {
+  const fd = fs.openSync(asarPath, 'r')
+  try {
+    const head = Buffer.alloc(16)
+    fs.readSync(fd, head, 0, 16, 0)
+    const headerPickleSize = head.readUInt32LE(4)
+    const headerStrSize = head.readUInt32LE(12)
+    const headerBuf = Buffer.alloc(headerStrSize)
+    fs.readSync(fd, headerBuf, 0, headerStrSize, 16)
+    const header = JSON.parse(headerBuf.toString('utf8'))
+    const dataOffset = 8 + headerPickleSize
+    return { header, dataOffset, headerPickleSize }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * 从 ASAR 中读取单个文件的 UTF-8 文本。
+ */
+export function readAsarEntryUtf8(asarPath, relPath) {
+  const { header, dataOffset } = readAsarHeader(asarPath)
+  let node = header
+  for (const seg of relPath.split('/')) {
+    node = node?.files?.[seg]
+  }
+  if (!node || node.offset === undefined) {
+    throw new Error(`ASAR 中未找到条目: ${relPath}`)
+  }
+  const fd = fs.openSync(asarPath, 'r')
+  try {
+    const buf = Buffer.alloc(node.size)
+    fs.readSync(fd, buf, 0, node.size, dataOffset + Number(node.offset))
+    return buf.toString('utf8')
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * 编码 Chromium Pickle ASAR 头并按新文件内容重写 ASAR（保留全部未改文件与 unpacked 条目，无外部依赖）。
+ * @param {string} srcAsar 原 ASAR 路径
+ * @param {string} destAsar 输出 ASAR 路径（临时文件）
+ * @param {Map<string, Buffer>} replacements 相对路径 -> 新内容 Buffer
+ */
+export function rewriteAsarWithReplacements(srcAsar, destAsar, replacements) {
+  const { header: origHeader, dataOffset: origDataOffset } = readAsarHeader(srcAsar)
+  const newHeader = structuredClone(origHeader)
+
+  // 收集原文件复制任务与新文件写入任务，重新顺序分配 offset
+  const writePlan = [] // { type: 'copy', origOffset, size } | { type: 'buf', buf }
+  let nextOffset = 0
+
+  function walk(node, prefix) {
+    if (!node || !node.files) return
+    for (const key of Object.keys(node.files)) {
+      const child = node.files[key]
+      const rel = prefix ? `${prefix}/${key}` : key
+      if (child.files) {
+        walk(child, rel)
+      } else if (child.unpacked) {
+        // unpacked 文件不占 ASAR 数据区，原样保留
+        continue
+      } else if (child.link !== undefined) {
+        // symlink 条目无数据区
+        continue
+      } else {
+        if (replacements.has(rel)) {
+          const buf = replacements.get(rel)
+          child.offset = String(nextOffset)
+          child.size = buf.length
+          if (child.integrity) {
+            // 同步刷新 integrity 块哈希（若原条目带有 integrity 字段）
+            const digest = crypto.createHash('sha256').update(buf).digest('hex')
+            child.integrity = {
+              algorithm: 'SHA256',
+              hash: digest,
+              blockSize: 4 * 1024 * 1024,
+              blocks: [digest],
+            }
+          }
+          writePlan.push({ type: 'buf', buf })
+          nextOffset += buf.length
+        } else {
+          const origOff = Number(child.offset)
+          child.offset = String(nextOffset)
+          writePlan.push({ type: 'copy', origOffset: origOff, size: child.size })
+          nextOffset += child.size
+        }
+      }
+    }
+  }
+  walk(newHeader, '')
+
+  // 构造严格 4 字节对齐的 Chromium Pickle ASAR 头
+  const jsonBuf = Buffer.from(JSON.stringify(newHeader), 'utf8')
+  const alignedStrLen = (jsonBuf.length + 3) & ~3
+  const padLen = alignedStrLen - jsonBuf.length
+  const innerPicklePayloadSize = 4 + alignedStrLen // uint32(strLen) + aligned string
+  const outerPicklePayloadSize = 4 + innerPicklePayloadSize // uint32(innerSize) + innerPickle
+
+  const headerPrefix = Buffer.alloc(16)
+  headerPrefix.writeUInt32LE(4, 0)                      // outer pickle header size = 4
+  headerPrefix.writeUInt32LE(outerPicklePayloadSize, 4) // outer pickle payload size
+  headerPrefix.writeUInt32LE(innerPicklePayloadSize, 8) // inner pickle payload size
+  headerPrefix.writeUInt32LE(jsonBuf.length, 12)        // exact UTF-8 byte length of JSON string
+
+  const srcFd = fs.openSync(srcAsar, 'r')
+  const outFd = fs.openSync(destAsar, 'w')
+  const copyBuf = Buffer.alloc(4 * 1024 * 1024)
+  try {
+    fs.writeSync(outFd, headerPrefix)
+    fs.writeSync(outFd, jsonBuf)
+    if (padLen > 0) fs.writeSync(outFd, Buffer.alloc(padLen))
+
+    for (const item of writePlan) {
+      if (item.type === 'buf') {
+        fs.writeSync(outFd, item.buf)
+      } else if (item.size > 0) {
+        let remaining = item.size
+        let pos = origDataOffset + item.origOffset
+        while (remaining > 0) {
+          const chunkLen = Math.min(remaining, copyBuf.length)
+          const read = fs.readSync(srcFd, copyBuf, 0, chunkLen, pos)
+          if (read <= 0) throw new Error(`读取原 ASAR 数据提前结束 (pos=${pos})`)
+          fs.writeSync(outFd, copyBuf, 0, read)
+          remaining -= read
+          pos += read
+        }
+      }
+    }
+  } finally {
+    fs.closeSync(srcFd)
+    fs.closeSync(outFd)
+  }
+}
+
+/** 注入 lib/main.js 的多标签 WebContentsView 管理器代码 */
+const MAIN_INJECTION_SNIPPET = `
+${PATCH_MARKER_START}
+;(function installDshWorkspacesTabs() {
+	const WS_TITLEBAR_H = process.platform === "win32" ? 40 : 0;
+	const wsViews = new Map();
+	let wsActiveId = "main";
+	let wsBoundWindow = null;
+
+	function wsNotifyActive() {
+		try {
+			if (mainWindow && !mainWindow.isDestroyed()) {
+				mainWindow.webContents.send("dsh-workspaces:active-changed", wsActiveId);
+			}
+		} catch {}
+	}
+
+	function wsLayoutActive() {
+		if (!mainWindow || mainWindow.isDestroyed()) return;
+		const [w, h] = mainWindow.getContentSize();
+		const top = mainWindow.isFullScreen() ? 0 : WS_TITLEBAR_H;
+		const bounds = { x: 0, y: top, width: Math.max(100, w), height: Math.max(100, h - top) };
+		for (const [id, entry] of wsViews.entries()) {
+			const visible = id === wsActiveId;
+			try {
+				if (visible) {
+					if (!entry.attached) {
+						mainWindow.contentView.addChildView(entry.view);
+						entry.attached = true;
+					}
+					entry.view.setBounds(bounds);
+					entry.view.setVisible(true);
+					entry.view.webContents.focus();
+				} else {
+					entry.view.setVisible(false);
+					entry.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+					if (entry.attached) {
+						mainWindow.contentView.removeChildView(entry.view);
+						entry.attached = false;
+					}
+				}
+			} catch {}
+		}
+		if (wsActiveId === "main") {
+			try { mainWindow.webContents.focus(); } catch {}
+		}
+	}
+
+	function wsBindWindow() {
+		if (!mainWindow || mainWindow.isDestroyed() || wsBoundWindow === mainWindow) return;
+		wsBoundWindow = mainWindow;
+		mainWindow.on("resize", wsLayoutActive);
+		mainWindow.on("enter-full-screen", wsLayoutActive);
+		mainWindow.on("leave-full-screen", wsLayoutActive);
+		mainWindow.on("closed", () => {
+			for (const entry of wsViews.values()) {
+				try { entry.view.webContents.destroy(); } catch {}
+			}
+			wsViews.clear();
+		});
+	}
+
+	ipcMain.handle("dsh-workspaces:tabs:open", (_event, tab) => {
+		if (!mainWindow || mainWindow.isDestroyed()) throw new Error("mainWindow unavailable");
+		if (!tab || !tab.id || !tab.launchUrl) throw new Error("invalid workspace tab payload");
+		wsBindWindow();
+		let entry = wsViews.get(tab.id);
+		if (!entry) {
+			const partition = "persist:dsh-space-" + String(tab.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+			const spaceSession = session.fromPartition(partition);
+			// 放行空间内语音输入麦克风与剪贴板权限
+			spaceSession.setPermissionRequestHandler((_wc, permission, callback) => {
+				callback(permission === "media" || permission === "audioCapture" || permission === "clipboard-read" || permission === "clipboard-sanitized-write");
+			});
+			spaceSession.setPermissionCheckHandler((_wc, permission) => {
+				return permission === "media" || permission === "audioCapture" || permission === "clipboard-read" || permission === "clipboard-sanitized-write";
+			});
+			const view = new WebContentsView({
+				webPreferences: {
+					partition,
+					contextIsolation: true,
+					nodeIntegration: false,
+					sandbox: true,
+					preload: join(app.getAppPath(), "lib", "preload-app.cjs"),
+					additionalArguments: ["--dsh-space-view=1"],
+				},
+			});
+			mainWindow.contentView.addChildView(view);
+			entry = { id: tab.id, view, launchUrl: tab.launchUrl, attached: true };
+			wsViews.set(tab.id, entry);
+			void view.webContents.loadURL(tab.launchUrl);
+		} else if (entry.launchUrl !== tab.launchUrl) {
+			entry.launchUrl = tab.launchUrl;
+			void entry.view.webContents.loadURL(tab.launchUrl);
+		}
+		wsActiveId = tab.id;
+		wsLayoutActive();
+		wsNotifyActive();
+		return { ok: true, activeId: wsActiveId };
+	});
+
+	ipcMain.handle("dsh-workspaces:tabs:switch", (_event, tabId) => {
+		wsBindWindow();
+		wsActiveId = tabId || "main";
+		wsLayoutActive();
+		wsNotifyActive();
+		return { ok: true, activeId: wsActiveId };
+	});
+
+	ipcMain.handle("dsh-workspaces:tabs:close", (_event, spaceId) => {
+		const entry = wsViews.get(spaceId);
+		if (entry) {
+			try { if (entry.attached) mainWindow?.contentView?.removeChildView(entry.view); } catch {}
+			try { entry.view.webContents.destroy(); } catch {}
+			wsViews.delete(spaceId);
+		}
+		if (wsActiveId === spaceId) wsActiveId = "main";
+		wsLayoutActive();
+		wsNotifyActive();
+		return { ok: true, activeId: wsActiveId };
+	});
+
+	ipcMain.handle("dsh-workspaces:tabs:list", () => {
+		return { ok: true, activeId: wsActiveId, openIds: [...wsViews.keys()] };
+	});
+	ipcMain.handle("dsh-workspaces:tabs:open-hall", () => {
+		wsBindWindow();
+		wsActiveId = "main";
+		wsLayoutActive();
+		wsNotifyActive();
+		try { mainWindow?.webContents?.send("dsh-workspaces:open-hall"); } catch {}
+		return { ok: true };
+	});
+	ipcMain.handle("dsh-workspaces:tabs:request-reload", (_event, spaceId) => {
+		wsBindWindow();
+		try { mainWindow?.webContents?.send("dsh-workspaces:request-reload", spaceId); } catch {}
+		return { ok: true };
+	});
+})();
+${PATCH_MARKER_END}
+`
+
+/** 注入 lib/preload-app.cjs 的 window.dshWorkspaceTabs 桥接代码 */
+const PRELOAD_INJECTION_SNIPPET = `
+${PATCH_MARKER_START}
+try {
+	electron.contextBridge.exposeInMainWorld("dshWorkspaceTabs", {
+		isPatched: true,
+		openOrFocus: (tab) => electron.ipcRenderer.invoke("dsh-workspaces:tabs:open", tab),
+		switchTo: (tabId) => electron.ipcRenderer.invoke("dsh-workspaces:tabs:switch", tabId),
+		close: (spaceId) => electron.ipcRenderer.invoke("dsh-workspaces:tabs:close", spaceId),
+		list: () => electron.ipcRenderer.invoke("dsh-workspaces:tabs:list"),
+		openHall: () => electron.ipcRenderer.invoke("dsh-workspaces:tabs:open-hall"),
+		requestReload: (spaceId) => electron.ipcRenderer.invoke("dsh-workspaces:tabs:request-reload", spaceId),
+		onOpenHall: (cb) => {
+			const h = () => { try { cb(); } catch {} };
+			electron.ipcRenderer.on("dsh-workspaces:open-hall", h);
+			return () => electron.ipcRenderer.off("dsh-workspaces:open-hall", h);
+		},
+		onActiveChanged: (cb) => {
+			const h = (_ev, activeId) => { try { cb(activeId); } catch {} };
+			electron.ipcRenderer.on("dsh-workspaces:active-changed", h);
+			return () => electron.ipcRenderer.off("dsh-workspaces:active-changed", h);
+		},
+		onRequestReload: (cb) => {
+			const h = (_ev, spaceId) => { try { cb(spaceId); } catch {} };
+			electron.ipcRenderer.on("dsh-workspaces:request-reload", h);
+			return () => electron.ipcRenderer.off("dsh-workspaces:request-reload", h);
+		},
+	});
+} catch {}
+${PATCH_MARKER_END}
+`
+
+/**
+ * 将补丁幂等注入 `lib/main.js` 源码。
+ */
+export function patchMainJsSource(source) {
+  if (source.includes(PATCH_MARKER_START)) {
+    return { changed: false, source }
+  }
+  const anchor = 'ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease) => {'
+  const idx = source.indexOf(anchor)
+  if (idx === -1) {
+    throw new Error('未在 lib/main.js 中找到预期锚点（DSH 版本可能已变动）')
+  }
+  // 找到该 handler 的结束 `});`
+  const closeIdx = source.indexOf('});', idx)
+  if (closeIdx === -1) throw new Error('无法定位 browserRelease 结束位置')
+  const insertAt = closeIdx + 3
+  const next = source.slice(0, insertAt) + MAIN_INJECTION_SNIPPET + source.slice(insertAt)
+  return { changed: true, source: next }
+}
+
+/** 注入 lib/preload-app.cjs 的空间专用早期返回守卫（避免给 http://127.0.0.1 空间暴露残缺 window.dshDesktop 触发 dsh-client-shortcuts 报错） */
+const PRELOAD_SPACE_GUARD_SNIPPET = `${PATCH_MARKER_START}
+if (process.argv.includes("--dsh-space-view=1")) {
+	try {
+		const _el = require("electron");
+		_el.contextBridge.exposeInMainWorld("dshWorkspaceTabs", {
+			isPatched: true,
+			openOrFocus: (tab) => _el.ipcRenderer.invoke("dsh-workspaces:tabs:open", tab),
+			switchTo: (tabId) => _el.ipcRenderer.invoke("dsh-workspaces:tabs:switch", tabId),
+			close: (spaceId) => _el.ipcRenderer.invoke("dsh-workspaces:tabs:close", spaceId),
+			list: () => _el.ipcRenderer.invoke("dsh-workspaces:tabs:list"),
+			openHall: () => _el.ipcRenderer.invoke("dsh-workspaces:tabs:open-hall"),
+			requestReload: (spaceId) => _el.ipcRenderer.invoke("dsh-workspaces:tabs:request-reload", spaceId),
+		});
+		_el.contextBridge.exposeInMainWorld("__DSH_HOST_PATHS__", {
+			pathFor: (file) => _el.webUtils.getPathForFile(file),
+		});
+	} catch {}
+	return;
+}
+${PATCH_MARKER_END}
+`
+
+/**
+ * 将补丁幂等注入 `lib/preload-app.cjs` 源码：
+ * 1. 空间视图（--dsh-space-view=1）走顶部早期返回，仅暴露 window.dshWorkspaceTabs 与 __DSH_HOST_PATHS__，
+ *    绝不暴露残缺的 window.dshDesktop（防止 dsh-client-shortcuts 报 Desktop keyboard bridge unavailable）；
+ * 2. 主窗口正常执行全部 preload-app.cjs 并在末尾暴露 window.dshWorkspaceTabs。
+ */
+export function patchPreloadSource(source) {
+  if (source.includes(PATCH_MARKER_START)) {
+    return { changed: false, source }
+  }
+  const next = `${PRELOAD_SPACE_GUARD_SNIPPET}\n${source}\n${PRELOAD_INJECTION_SNIPPET}\n`
+  return { changed: true, source: next }
+}
+
+/**
+ * 执行补丁安装（含 Fuse 校验、自动备份、SHA-256 清单、原子替换）。
+ */
+export function applyDesktopPatch(opts = {}) {
+  const defaults = defaultDesktopPaths()
+  const asarPath = path.resolve(opts.asarPath || defaults.asarPath)
+  const exePath = opts.exePath !== undefined ? opts.exePath : defaults.exePath
+  const backupDir = path.resolve(opts.backupDir || defaults.backupDir)
+
+  if (!fs.existsSync(asarPath)) {
+    throw new Error(`未找到目标 app.asar: ${asarPath}`)
+  }
+
+  if (exePath && fs.existsSync(exePath)) {
+    const fuse = inspectElectronAsarIntegrityFuse(exePath)
+    if (fuse.checked && fuse.integrityEnabled) {
+      throw new Error(
+        `检测到当前 Electron 已开启 Fuse #4 (EnableEmbeddedAsarIntegrityValidation=1)，`
+        + `修改 app.asar 会导致客户端拒绝启动。请直接使用零补丁 <webview> 模式。`,
+      )
+    }
+  }
+
+  const mainSrc = readAsarEntryUtf8(asarPath, 'lib/main.js')
+  const preSrc = readAsarEntryUtf8(asarPath, 'lib/preload-app.cjs')
+  const patchedMain = patchMainJsSource(mainSrc)
+  const patchedPre = patchPreloadSource(preSrc)
+
+  if (!patchedMain.changed && !patchedPre.changed) {
+    return { ok: true, alreadyPatched: true, asarPath }
+  }
+
+  fs.mkdirSync(backupDir, { recursive: true })
+  const backupAsar = path.join(backupDir, 'app.asar.orig')
+  const stateFile = path.join(backupDir, 'patch-state.json')
+  const origHash = sha256File(asarPath)
+
+  // 仅当尚未存在原版备份时备份（防止二次覆盖丢失干净原版）
+  if (!fs.existsSync(backupAsar)) {
+    fs.copyFileSync(asarPath, backupAsar)
+  }
+
+  const tmpAsar = `${asarPath}.dshws-patch-${process.pid}.tmp`
+  const replacements = new Map([
+    ['lib/main.js', Buffer.from(patchedMain.source, 'utf8')],
+    ['lib/preload-app.cjs', Buffer.from(patchedPre.source, 'utf8')],
+  ])
+  rewriteAsarWithReplacements(asarPath, tmpAsar, replacements)
+
+  const patchedHash = sha256File(tmpAsar)
+  fs.renameSync(tmpAsar, asarPath)
+
+  const state = {
+    version: 1,
+    patchedAt: new Date().toISOString(),
+    asarPath,
+    backupAsar,
+    originalSha256: origHash,
+    patchedSha256: patchedHash,
+  }
+  fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+
+  return { ok: true, alreadyPatched: false, ...state }
+}
+
+/**
+ * 只读检查当前补丁与 Fuse 状态。
+ */
+export function checkDesktopPatchStatus(opts = {}) {
+  const defaults = defaultDesktopPaths()
+  const asarPath = path.resolve(opts.asarPath || defaults.asarPath)
+  const exePath = opts.exePath !== undefined ? opts.exePath : defaults.exePath
+  const fuse = inspectElectronAsarIntegrityFuse(exePath)
+  let patched = false
+  if (fs.existsSync(asarPath)) {
+    const mainSrc = readAsarEntryUtf8(asarPath, 'lib/main.js')
+    patched = mainSrc.includes(PATCH_MARKER_START)
+  }
+  return { asarPath, exists: fs.existsSync(asarPath), patched, fuse }
+}
+
+// CLI 入口
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const args = process.argv.slice(2)
+  const statusOnly = args.includes('--status')
+  const targetIdx = args.indexOf('--target')
+  const backupIdx = args.indexOf('--backup-dir')
+  const opts = {
+    ...(targetIdx >= 0 && args[targetIdx + 1] ? { asarPath: args[targetIdx + 1], exePath: null } : {}),
+    ...(backupIdx >= 0 && args[backupIdx + 1] ? { backupDir: args[backupIdx + 1] } : {}),
+  }
+  if (statusOnly) {
+    console.log(JSON.stringify(checkDesktopPatchStatus(opts), null, 2))
+  } else {
+    const res = applyDesktopPatch(opts)
+    console.log(JSON.stringify(res, null, 2))
+  }
+}

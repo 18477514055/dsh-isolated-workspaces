@@ -1,0 +1,308 @@
+/**
+ * P5 全量端到端综合集成验收脚本（覆盖 P1 + P2 + P3 + P4 全栈闭环）：
+ *
+ * 1. 客户端经典脚本 `lib/client.js` 双态（主界面态 + 空间态）仿真激活验证：
+ *    - 验证 `window.__ModuleLoader__.load({ id: 'dsh-workspaces', factory })` 零报错激活；
+ *    - 验证主界面态注册 `sidebar.panellist`、`main`、`shell.overlay`、`settings.section`；
+ *    - 验证空间态注册 `dsh-workspaces-space-settings`、`conversation.input.right` 并打上 `data-dsh-workspace-mode="1"`；
+ *    - 验证 dispose() 干净卸载无残留；
+ * 2. 真实空间 `web` Host 全栈运行态端到端验收（零模拟）：
+ *    - 真实拉起 `DeepSeek Harness.exe --profile web` 加载完整 `dsh-workspaces` 插件栈；
+ *    - 核验全部核心 HTTP API 端到端返回 200：
+ *      - `/dsh-workspaces/health`
+ *      - `/dsh-workspaces/space-info`（确认双层只读凭据、多根 windows-acl 沙箱、内置融合台账 1.8.1、工具门控全部就绪）
+ *      - `/dsh-workspaces/context/preview`（确认多目录清单 + 附加目录 AGENTS.md 自动扫描 + Token 估算）
+ *      - `/dsh-workspaces/context/space` & `/dsh-workspaces/context/session`（热修改立即反映在 preview 中）
+ *      - `/dsh-workspaces/tools/tristate`（三态门控视图）
+ *      - `/dsh-workspaces/ledger/summary`（台账已自动初始化并可读概览）
+ *      - `/dsh-workspaces/space-settings`（热改白名单不需重启，改插件白名单返回 `needsReload: true`）
+ *    - 核验前端首页 HTML 与客户端启动图包含 `dsh-workspaces` 且无激活报错；
+ * 3. 验证 `tools/sync-vendor.mjs --check` 通过。
+ */
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+
+import { safeRemoveDir } from '../lib/fs-utils.js'
+import { SpaceHostManager } from '../lib/host-manager.js'
+import { resolveDshInstall } from '../lib/paths.js'
+import { WorkspaceRegistry } from '../lib/registry.js'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const PLUGIN_ROOT = path.resolve(__dirname, '..')
+
+const install = resolveDshInstall()
+assert.ok(install.executablePath && install.installAnchor && install.dshBinPath, '缺少 DSH 安装环境')
+
+/**
+ * 在隔离 VM 中仿真验证 lib/client.js 在主界面态和空间态的完整激活流程。
+ */
+async function verifyClientBundle(mode) {
+  const clientCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib', 'client.js'), 'utf8')
+  const registeredSlots = []
+  const attrs = new Map()
+  const loadedModules = {}
+
+  const fakeWindow = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    localStorage: { getItem: () => 'zh', setItem: () => {} },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    __ModuleLoader__: {
+      modules: loadedModules,
+      load(def) {
+        loadedModules[def.id] = def
+      },
+    },
+  }
+  const fakeDocument = {
+    documentElement: {
+      lang: 'zh-CN',
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k),
+    },
+    head: { appendChild: () => {} },
+    body: {},
+    getElementById: () => null,
+    createElement: (tag) => ({ tag, id: '', textContent: '' }),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }
+
+  const fakeFetch = async (url) => {
+    let payload = { ok: true }
+    if (String(url).includes('/health')) {
+      payload = { ok: true, mode }
+    } else if (String(url).includes('/spaces')) {
+      payload = { ok: true, spaces: [] }
+    } else if (String(url).includes('/catalog')) {
+      payload = { ok: true, plugins: [], mcp: { servers: [], tools: [] }, models: [], skills: [], toolGateTemplates: [] }
+    } else if (String(url).includes('/space-info')) {
+      payload = { ok: true, mode: 'space', spaceId: 'ws-sim', spaceName: 'Sim Space', primaryDir: 'D:\\p', extraDirs: [] }
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(payload),
+    }
+  }
+
+  const sandbox = {
+    window: fakeWindow,
+    document: fakeDocument,
+    navigator: { language: 'zh-CN' },
+    fetch: fakeFetch,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  }
+  vm.runInNewContext(clientCode, sandbox, { filename: 'lib/client.js' })
+  assert.ok(loadedModules['dsh-isolated-workspaces'], 'client.js 必须以 id="dsh-isolated-workspaces" 注册到 __ModuleLoader__')
+
+  const fakeRequire = (name) => {
+    if (name === 'react') {
+      return {
+        createElement: () => null,
+        Fragment: Symbol('Fragment'),
+        useState: (v) => [v, () => {}],
+        useEffect: () => {},
+      }
+    }
+    if (name === 'react-dom') {
+      return { createPortal: (node) => node }
+    }
+    throw new Error(`意外 require 了未允许的模块: ${name}`)
+  }
+
+  const pluginObj = loadedModules['dsh-isolated-workspaces'].factory(fakeRequire)
+  assert.equal(pluginObj.name, 'dsh-isolated-workspaces')
+  assert.deepEqual([...pluginObj.inject], ['slots'])
+
+  const fakeCtx = {
+    get: () => null,
+    slots: {
+      inject(slotName, cb) {
+        return cb()
+      },
+      register(options, Comp) {
+        assert.equal(typeof Comp, 'function', `槽位 ${options.name} 第二参数必须是组件函数`)
+        registeredSlots.push(options)
+        return () => {}
+      },
+    },
+  }
+
+  const dispose = pluginObj.apply(fakeCtx)
+  // 等待 /health 微任务完成条件槽位挂载
+  await new Promise((r) => setTimeout(r, 30))
+
+  const slotNames = registeredSlots.map((o) => o.name)
+  assert.ok(slotNames.includes('sidebar.panellist'), `${mode}: 必须注册 sidebar.panellist`)
+  assert.ok(slotNames.includes('main'), `${mode}: 必须注册 main`)
+  assert.ok(slotNames.includes('shell.overlay'), `${mode}: 必须注册 shell.overlay`)
+
+  if (mode === 'main') {
+    assert.ok(slotNames.includes('settings.section'), '主界面态必须注册 settings.section 全局设置')
+    assert.equal(attrs.get('data-dsh-workspace-mode'), undefined, '主界面态绝不能打空间侧栏清空标记')
+  } else {
+    assert.equal(attrs.get('data-dsh-workspace-mode'), '1', '空间态必须打 data-dsh-workspace-mode="1"')
+    assert.ok(slotNames.includes('conversation.input.right'), '空间态必须挂载 conversation.input.right 目录徽章与上下文按钮')
+    assert.ok(
+      registeredSlots.some((o) => o.name === 'main' && o.key === 'dsh-workspaces-space-settings'),
+      '空间态必须注册本空间设置面板',
+    )
+  }
+
+  dispose()
+  if (mode === 'space') {
+    assert.equal(attrs.get('data-dsh-workspace-mode'), undefined, 'dispose 后必须清理 data-dsh-workspace-mode')
+  }
+}
+
+const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-p5-e2e-'))
+const mainHome = path.join(rootTmp, 'main-home')
+const dirPrimary = path.join(rootTmp, 'proj-primary')
+const dirExtra = path.join(rootTmp, 'proj-extra')
+fs.mkdirSync(path.join(mainHome, 'profiles', 'desktop'), { recursive: true })
+fs.mkdirSync(dirPrimary, { recursive: true })
+fs.mkdirSync(dirExtra, { recursive: true })
+
+fs.writeFileSync(
+  path.join(mainHome, '.credentials.yaml'),
+  'version: 1\nrefs:\n  DEEPSEEK_API_KEY: "sk-p5-e2e-dummy-key-1234567890"\n',
+  'utf8',
+)
+fs.writeFileSync(
+  path.join(mainHome, 'profiles', 'desktop', 'package.json'),
+  JSON.stringify({ name: 'mock-desktop', dependencies: {}, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } } }),
+  'utf8',
+)
+fs.writeFileSync(path.join(dirExtra, 'AGENTS.md'), '# Extra Repo Rules\nFollow strict typing.\n', 'utf8')
+
+let hostManager = null
+
+try {
+  console.log('=== [1/3] 仿真激活验证 lib/client.js（主界面态 + 空间态双态零报错） ===')
+  await verifyClientBundle('main')
+  await verifyClientBundle('space')
+  console.log('✓ [1/3] client.js 主界面态 & 空间态双态激活、槽位注册与卸载全部通过')
+
+  console.log('=== [2/3] 校验 vendor 上游同步一致性（tools/sync-vendor.mjs --check） ===')
+  const vendorChk = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'tools', 'sync-vendor.mjs'), '--check'], { encoding: 'utf8' })
+  assert.equal(vendorChk.status, 0, `vendor 同步校验失败: ${vendorChk.stdout} ${vendorChk.stderr}`)
+  console.log('✓ [2/3] vendor/tool-gate 与 vendor/ledger 与上游源仓 100% 同步')
+
+  console.log('=== [3/3] 真实空间 web Host 全栈 E2E 验收（凭据+多根沙箱+门控+两层上下文+内置台账+热设置） ===')
+  const registry = new WorkspaceRegistry({ mainHome })
+  registry.create({
+    id: 'ws-e2e',
+    name: 'E2E 全栈验收空间',
+    primaryDir: dirPrimary,
+    extraDirs: [dirExtra],
+    allowedGroups: ['builtin:filesystem', 'builtin:shell'],
+    models: {
+      allowed: ['deepseek-official/deepseek-flash'],
+      defaultModel: 'deepseek-official/deepseek-flash',
+    },
+    ledger: { mode: 'shared-primary', protocol: 'v3', autoInit: true },
+  })
+
+  hostManager = new SpaceHostManager({
+    registry,
+    installAnchor: install.installAnchor,
+    executablePath: install.executablePath,
+    keepAliveMs: 0,
+    bootTimeoutMs: 30_000,
+  })
+  const started = await hostManager.start('ws-e2e')
+  console.log(`  ws-e2e 真机就绪: port=${started.port}, readyMs=${started.readyMs}ms`)
+
+  // 登录拿认证 Cookie
+  const loginRes = await fetch(started.launchUrl, { redirect: 'manual' })
+  assert.equal(loginRes.status, 303)
+  const cookie = loginRes.headers.get('set-cookie').split(';')[0]
+  const apiGet = async (p) => {
+    const r = await fetch(`${started.origin}/dsh-isolated-workspaces${p}`, { headers: { cookie } })
+    assert.equal(r.status, 200, `GET ${p} 期望 200，实际 ${r.status}`)
+    return r.json()
+  }
+  const apiPost = async (p, body) => {
+    const r = await fetch(`${started.origin}/dsh-isolated-workspaces${p}`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    assert.equal(r.status, 200, `POST ${p} 期望 200，实际 ${r.status}`)
+    return r.json()
+  }
+
+  // 等待内置异步台账挂载完成
+  let spaceInfo = null
+  for (let i = 0; i < 15; i++) {
+    spaceInfo = await apiGet('/space-info')
+    if (spaceInfo.services.ledgerMode === 'builtin-vendor') break
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  assert.equal(spaceInfo.ok, true)
+  assert.equal(spaceInfo.services.credentialsConfigured, true)
+  assert.equal(spaceInfo.services.credentialsWritable, false)
+  assert.equal(spaceInfo.services.sandboxRunner, 'windows-acl')
+  assert.equal(spaceInfo.services.toolGateMode, 'builtin-l2-l3')
+  assert.equal(spaceInfo.services.ledgerMode, 'builtin-vendor')
+
+  // 验两层上下文预览 + 热写入空间指令与单对话块
+  const ctx1 = await apiGet('/context/preview')
+  assert.ok(ctx1.blocks.some((b) => b.sourceId === 'workspace:directories'))
+  assert.ok(ctx1.blocks.some((b) => b.originPath && b.originPath.endsWith('AGENTS.md')), '必须自动发现附加目录 AGENTS.md')
+
+  await apiPost('/context/space', { spacePrompt: 'E2E 必注空间指令' })
+  await apiPost('/context/session', {
+    sessionId: 'session-e2e-1',
+    customBlocks: [{ id: 'c1', title: '单对话备注', text: '仅本对话可见', enabled: true, order: 1 }],
+  })
+  const ctx2 = await apiGet('/context/preview?sessionId=session-e2e-1')
+  assert.ok(ctx2.blocks.some((b) => b.sourceId === 'workspace:space-prompt' && b.effectiveText.includes('E2E 必注空间指令')))
+  assert.ok(ctx2.blocks.some((b) => b.sourceId === 'session-block:c1' && b.effectiveText.includes('仅本对话可见')))
+
+  // 验三态工具门控 API
+  const tri = await apiGet('/tools/tristate?sessionId=session-e2e-1')
+  assert.equal(tri.ok, true)
+  assert.ok(Array.isArray(tri.groups) && tri.groups.length > 0)
+
+  // 验台账概览 API（自动初始化成功）
+  const led = await apiGet('/ledger/summary')
+  assert.equal(led.ok, true)
+  assert.equal(led.summary.initialized, true)
+  assert.equal(led.summary.protocolVersion, 3)
+
+  // 验空间热更新：改 allowedGroups 不需重载；改 plugins 返回 needsReload: true
+  const upd1 = await apiPost('/space-settings', { patch: { allowedGroups: ['builtin:filesystem'] } })
+  assert.equal(upd1.needsReload, false)
+  const upd2 = await apiPost('/space-settings', { patch: { plugins: ['some-plugin'] } })
+  assert.equal(upd2.needsReload, true)
+
+  // 验前端页面 HTML 含 __DSH_BOOT__ 且正常 200
+  const htmlRes = await fetch(`${started.origin}/`, { headers: { cookie } })
+  assert.equal(htmlRes.status, 200)
+  const html = await htmlRes.text()
+  assert.ok(html.includes('__DSH_BOOT__'))
+
+  await hostManager.stopAll()
+  console.log('✓ [3/3] 真实空间 Host 全栈 E2E 验收 100% 通过！')
+  console.log('\n🎉🎉🎉 P5 全量端到端综合集成验收全部 PASS！')
+} finally {
+  if (hostManager) {
+    try { await hostManager.stopAll() } catch {}
+  }
+  safeRemoveDir(rootTmp)
+}

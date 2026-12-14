@@ -1,0 +1,81 @@
+{
+  "name": "dsh-isolated-workspaces",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness 多工作空间隔离插件：统一侧栏多标签页、白名单式插件/MCP/模型/Skills隔离、主Host共享MCP池、双层只读凭据映射、Windows零补丁多根沙箱、两层可编辑上下文、空间自我认知与三层自扩展。",
+  "type": "module",
+  "main": "lib/index.js",
+  "author": "zjh18477514055",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/18477514055/dsh-isolated-workspaces.git"
+  },
+  "homepage": "https://github.com/18477514055/dsh-isolated-workspaces#readme",
+  "bugs": {
+    "url": "https://github.com/18477514055/dsh-isolated-workspaces/issues"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./credentials-ro": "./lib/credentials-ro.js",
+    "./sandbox": "./lib/sandbox-provider.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale",
+    "tools",
+    "vendor",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs",
+    "install:desktop": "node tools/install-to-desktop.mjs",
+    "uninstall:desktop": "node tools/install-to-desktop.mjs --uninstall",
+    "patch:desktop": "node tools/patch-desktop.mjs",
+    "unpatch:desktop": "node tools/unpatch-desktop.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": false,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    },
+    "compatibility": {
+      "dshReleases": [
+        ">=0.3.0-rc.1 <0.4.0"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "workspace",
+    "workspaces",
+    "isolation",
+    "sandbox",
+    "mcp"
+  ]
+}

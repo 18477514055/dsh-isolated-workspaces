@@ -1,0 +1,33 @@
+# 由 dsh-ledger-memory 追加
+# ── dsh-ledger-memory：记忆文件默认不进版本库（含用户原话 / 本机路径 / 私有项目名）──
+# ★ 要公开这些内容，请**显式删掉**下面这几行 —— 默认挡是因为泄露不可撤销。
+LEDGER.md
+DECISIONS.md
+JOURNAL.md
+GOALS.md
+LESSONS.md
+PRINCIPLES.md
+.dsh-ledger.json
+/decisions/
+/lessons/
+/goals/
+/_ledger-archive/
+/_ledger-log/
+/_stash/
+/_handoff/
+/_backup/
+/extensions/
+decisions
+lessons
+goals
+extensions
+/98-dsh-workspace-ledger-memory/
+
+# dsh-isolated-workspaces 调研提取产物、内部问答报告、本地依赖与发布临时包
+_research/
+docs/问答报告-需求对齐.md
+docs/P0-探针实测结论.md
+docs/架构-工作空间-v0.md
+node_modules/
+*.tgz
+.npmrc
