@@ -26,6 +26,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { safeRemoveDir } from '../lib/fs-utils.js'
@@ -72,7 +73,7 @@ async function verifyClientBundle(mode) {
     head: { appendChild: () => {} },
     body: {},
     getElementById: () => null,
-    createElement: (tag) => ({ tag, id: '', textContent: '' }),
+    createElement: (tag) => ({ tag, id: '', textContent: '', remove() {} }),
     addEventListener: () => {},
     removeEventListener: () => {},
   }
@@ -110,17 +111,7 @@ async function verifyClientBundle(mode) {
   assert.ok(loadedModules['dsh-isolated-workspaces'], 'client.js 必须以 id="dsh-isolated-workspaces" 注册到 __ModuleLoader__')
 
   const fakeRequire = (name) => {
-    if (name === 'react') {
-      return {
-        createElement: () => null,
-        Fragment: Symbol('Fragment'),
-        useState: (v) => [v, () => {}],
-        useEffect: () => {},
-      }
-    }
-    if (name === 'react-dom') {
-      return { createPortal: (node) => node }
-    }
+    if (name === 'react' || name === 'react-dom') return createRequire(import.meta.url)(name)
     throw new Error(`意外 require 了未允许的模块: ${name}`)
   }
 
@@ -255,7 +246,8 @@ try {
   }
   assert.equal(spaceInfo.ok, true)
   assert.equal(spaceInfo.services.credentialsConfigured, true)
-  assert.equal(spaceInfo.services.credentialsWritable, false)
+  assert.equal(spaceInfo.services.credentialsMainReadOnly, true)
+  assert.equal(spaceInfo.services.credentialsWritable, true)
   assert.equal(spaceInfo.services.sandboxRunner, 'windows-acl')
   assert.equal(spaceInfo.services.toolGateMode, 'builtin-l2-l3')
   assert.equal(spaceInfo.services.ledgerMode, 'builtin-vendor')

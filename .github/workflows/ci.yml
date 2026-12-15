@@ -35,5 +35,10 @@ jobs:
       - name: Run offline test suites
         run: npm test
 
+      - name: Run React panel regression tests
+        run: |
+          npm install --ignore-scripts --legacy-peer-deps --no-package-lock
+          npm run test:panels
+
       - name: Check npm pack tarball contents
         run: npm pack --dry-run

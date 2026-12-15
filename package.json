@@ -1,13 +1,14 @@
 {
   "name": "dsh-isolated-workspaces",
-  "version": "1.0.0",
-  "description": "DeepSeek Harness 多工作空间隔离插件：统一侧栏多标签页、白名单式插件/MCP/模型/Skills隔离、主Host共享MCP池、双层只读凭据映射、Windows零补丁多根沙箱、两层可编辑上下文、空间自我认知与三层自扩展。",
+  "version": "1.1.0",
+  "description": "DeepSeek Harness 多工作空间隔离与混合共存插件：近似独立 DSH 体验、放开侧栏上半区、空间独占插件双向合并、双轨 MCP 与官方连接器适配、分层凭据保护、长期常驻与托盘右键自由开关、变更审批中心、独立模板向导与 Fluent 2 UI。",
   "type": "module",
   "main": "lib/index.js",
   "author": "zjh18477514055",
   "license": "MIT",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=20.0.0",
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "repository": {
     "type": "git",
@@ -32,16 +33,23 @@
     "tools",
     "vendor",
     "cordis.patch.yml",
+    "DESIGN_SYSTEM.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs",
+    "test:panels": "node --test tests/client-panels.mjs",
+    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs && node tests/host-audit.mjs && node tests/template-e2e.mjs && node tests/v2-independent-dsh.mjs",
     "install:desktop": "node tools/install-to-desktop.mjs",
     "uninstall:desktop": "node tools/install-to-desktop.mjs --uninstall",
     "patch:desktop": "node tools/patch-desktop.mjs",
     "unpatch:desktop": "node tools/unpatch-desktop.mjs"
+  },
+  "devDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-test-renderer": "18.3.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"
@@ -59,7 +67,7 @@
     },
     "compatibility": {
       "dshReleases": [
-        ">=0.3.0-rc.1 <0.4.0"
+        ">=0.3.0-rc.1 <0.4.0-0"
       ],
       "platforms": [
         "win32",

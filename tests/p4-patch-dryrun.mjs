@@ -42,7 +42,9 @@ try {
   assert.equal(st.fuse.integrityEnabled, false, '0.3.0-rc.1 Fuse #4 应为关闭(0)')
 
   console.log('=== [2/4] 复制 app.asar 副本并执行打补丁 + 幂等性校验 ===')
-  fs.copyFileSync(defaults.asarPath, copyAsar)
+  const backupOrig = path.join(defaults.backupDir, 'app.asar.orig')
+  const sourceAsar = st.patched && fs.existsSync(backupOrig) ? backupOrig : defaults.asarPath
+  fs.copyFileSync(sourceAsar, copyAsar)
   const origHash = sha256File(copyAsar)
   const p1 = applyDesktopPatch({ asarPath: copyAsar, exePath: defaults.exePath, backupDir })
   assert.equal(p1.ok, true)
@@ -55,6 +57,13 @@ try {
   assert.equal(p2.ok, true)
   assert.equal(p2.alreadyPatched, true)
 
+  // --force 原地升级补丁必须干净剥离后重打且语法与原备份哈希完整
+  const p3 = applyDesktopPatch({ asarPath: copyAsar, exePath: defaults.exePath, backupDir, force: true })
+  assert.equal(p3.ok, true)
+  assert.equal(p3.alreadyPatched, false)
+  assert.equal(p3.upgradedFromPrevious, true)
+  assert.equal(p3.originalSha256, origHash)
+
   console.log('=== [3/4] 从补丁后 ASAR 抽出 main.js / preload-app.cjs 做真语法校验与随机文件完整性校验 ===')
   const patchedMain = readAsarEntryUtf8(copyAsar, 'lib/main.js')
   const patchedPre = readAsarEntryUtf8(copyAsar, 'lib/preload-app.cjs')
@@ -62,7 +71,11 @@ try {
   const pkgObj = JSON.parse(pkgJsonText)
   assert.equal(pkgObj.name, '@deepseek-ai/dsh-desktop', '重打包后其他未改文件偏移必须 100% 完好')
   assert.ok(patchedMain.includes('dsh-workspaces:tabs:open'))
+  assert.ok(patchedMain.includes('__dshWorkspacesTrayMenu(this)'))
+  assert.ok(patchedMain.includes('dsh-workspaces:tray:update-spaces'))
   assert.ok(patchedPre.includes('dshWorkspaceTabs'))
+  assert.ok(patchedPre.includes('updateTraySpaces'))
+  assert.ok(patchedPre.includes('onTrayAction'))
 
   // 用 Node 真跑 --check 验证注入后的 main.js (ESM) 与 preload-app.cjs (CJS) 均无任何语法错误！
   const mainCheckFile = path.join(rootTmp, 'check-main.mjs')

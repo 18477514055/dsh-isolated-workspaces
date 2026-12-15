@@ -27,6 +27,8 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..')
 
 const PATCH_MARKER_START = '/* <<< dsh-workspaces:desktop-patch:start >>> */'
 const PATCH_MARKER_END = '/* <<< dsh-workspaces:desktop-patch:end >>> */'
+const PATCH_REVISION = 2
+const PATCH_REV_MARKER = `/* dsh-workspaces-patch-rev:${PATCH_REVISION} */`
 const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii')
 
 export function defaultDesktopPaths() {
@@ -226,6 +228,7 @@ export function rewriteAsarWithReplacements(srcAsar, destAsar, replacements) {
 /** 注入 lib/main.js 的多标签 WebContentsView 管理器代码 */
 const MAIN_INJECTION_SNIPPET = `
 ${PATCH_MARKER_START}
+${PATCH_REV_MARKER}
 ;(function installDshWorkspacesTabs() {
 	const WS_TITLEBAR_H = process.platform === "win32" ? 40 : 0;
 	const wsViews = new Map();
@@ -361,6 +364,74 @@ ${PATCH_MARKER_START}
 		try { mainWindow?.webContents?.send("dsh-workspaces:request-reload", spaceId); } catch {}
 		return { ok: true };
 	});
+
+	// ── 系统托盘右键菜单：工作空间列表与自由开关（支持启动/切换/关闭，关闭前走活跃与定时任务提醒） ──
+	let wsTraySpaces = [];
+	function wsDispatchTrayAction(action, spaceId) {
+		try {
+			if (mainWindow && !mainWindow.isDestroyed()) {
+				if (action === "open" || action === "open-hall") {
+					try { mainWindow.show(); mainWindow.focus(); } catch {}
+				}
+				mainWindow.webContents.send("dsh-workspaces:tray-action", { action, spaceId: spaceId || null });
+			}
+		} catch {}
+	}
+	globalThis.__dshWorkspacesTrayMenu = () => {
+		const list = Array.isArray(wsTraySpaces) ? wsTraySpaces : [];
+		const activeCount = list.filter((s) => s && (s.state === "running" || s.state === "keepalive")).length;
+		const submenu = [];
+		if (list.length === 0) {
+			submenu.push({
+				label: "暂无工作空间（打开大厅创建）",
+				click: () => wsDispatchTrayAction("open-hall", null),
+			});
+		} else {
+			for (const sp of list) {
+				const running = sp.state === "running" || sp.state === "keepalive";
+				const dot = sp.state === "running" ? "●" : (sp.state === "keepalive" ? "◐" : "○");
+				const suffix = sp.state === "running"
+					? "（运行中）"
+					: (sp.state === "keepalive" ? (sp.keepAlive ? "（常驻）" : "（后台保活）") : "（已停止）");
+				submenu.push({
+					label: dot + " " + String(sp.name || sp.id) + suffix,
+					submenu: running
+						? [
+							{ label: "↗ 切换到该工作空间", click: () => wsDispatchTrayAction("open", sp.id) },
+							{ label: "⏹ 关闭该工作空间", click: () => wsDispatchTrayAction("stop", sp.id) },
+						]
+						: [
+							{ label: "▶ 启动并打开", click: () => wsDispatchTrayAction("open", sp.id) },
+							{ label: "▶ 仅在后台启动", click: () => wsDispatchTrayAction("start-bg", sp.id) },
+						],
+				});
+			}
+			submenu.push({ type: "separator" });
+			submenu.push({
+				label: "打开工作空间大厅",
+				click: () => wsDispatchTrayAction("open-hall", null),
+			});
+		}
+		return [
+			{ type: "separator" },
+			{
+				label: "工作空间 (" + activeCount + "/" + list.length + ")",
+				submenu,
+			},
+		];
+	};
+	ipcMain.handle("dsh-workspaces:tray:update-spaces", (_event, spaces) => {
+		wsTraySpaces = Array.isArray(spaces)
+			? spaces.filter((s) => s && s.id && !s.archived).map((s) => ({
+				id: String(s.id),
+				name: String(s.name || s.id),
+				state: String(s.state || "stopped"),
+				keepAlive: Boolean(s.keepAlive),
+			}))
+			: [];
+		try { globalThis.__dshWorkspacesTrayInstance?.relabel?.(); } catch {}
+		return { ok: true, count: wsTraySpaces.length };
+	});
 })();
 ${PATCH_MARKER_END}
 `
@@ -368,6 +439,7 @@ ${PATCH_MARKER_END}
 /** 注入 lib/preload-app.cjs 的 window.dshWorkspaceTabs 桥接代码 */
 const PRELOAD_INJECTION_SNIPPET = `
 ${PATCH_MARKER_START}
+${PATCH_REV_MARKER}
 try {
 	electron.contextBridge.exposeInMainWorld("dshWorkspaceTabs", {
 		isPatched: true,
@@ -392,18 +464,53 @@ try {
 			electron.ipcRenderer.on("dsh-workspaces:request-reload", h);
 			return () => electron.ipcRenderer.off("dsh-workspaces:request-reload", h);
 		},
+		updateTraySpaces: (spaces) => electron.ipcRenderer.invoke("dsh-workspaces:tray:update-spaces", spaces),
+		onTrayAction: (cb) => {
+			const h = (_ev, payload) => { try { cb(payload); } catch {} };
+			electron.ipcRenderer.on("dsh-workspaces:tray-action", h);
+			return () => electron.ipcRenderer.off("dsh-workspaces:tray-action", h);
+		},
 	});
 } catch {}
 ${PATCH_MARKER_END}
 `
 
 /**
- * 将补丁幂等注入 `lib/main.js` 源码。
+ * 清除源码中旧版注入的补丁块（支持跨版本平滑原地升级补丁，还原干净宿主源码）。
  */
-export function patchMainJsSource(source) {
-  if (source.includes(PATCH_MARKER_START)) {
-    return { changed: false, source }
+export function stripPatchedSource(source, kind = 'main') {
+  let out = String(source || '')
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const startRe = esc(PATCH_MARKER_START)
+  const endRe = esc(PATCH_MARKER_END)
+
+  if (kind === 'preload') {
+    // 顶部空间早退守卫（紧跟 \n\n）
+    out = out.replace(new RegExp(`^${startRe}[\\s\\S]*?${endRe}\\r?\\n\\r?\\n`), '')
+    // 尾部桥接块（前有 \n\n，后有 \n\n）
+    out = out.replace(new RegExp(`\\r?\\n\\r?\\n${startRe}[\\s\\S]*?${endRe}\\r?\\n\\r?\\n$`), '')
   }
+
+  // 清除主块及带标记的行内托盘钩子
+  out = out.replace(new RegExp(`\\r?\\n?${startRe}[\\s\\S]*?${endRe}\\r?\\n?`, 'g'), (match) => {
+    // 若前后均为紧贴换行，避免误吞原代码换行
+    return ''
+  })
+  return out
+}
+
+/**
+ * 将补丁幂等注入 `lib/main.js` 源码；若检测到旧版补丁自动先剥离再注入新版。
+ */
+export function patchMainJsSource(source, opts = {}) {
+  const force = Boolean(opts.force)
+  if (source.includes(PATCH_MARKER_START)) {
+    if (!force && source.includes(PATCH_REV_MARKER)) {
+      return { changed: false, source, cleanSource: null }
+    }
+    source = stripPatchedSource(source, 'main')
+  }
+  const cleanSource = source
   const anchor = 'ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease) => {'
   const idx = source.indexOf(anchor)
   if (idx === -1) {
@@ -413,8 +520,27 @@ export function patchMainJsSource(source) {
   const closeIdx = source.indexOf('});', idx)
   if (closeIdx === -1) throw new Error('无法定位 browserRelease 结束位置')
   const insertAt = closeIdx + 3
-  const next = source.slice(0, insertAt) + MAIN_INJECTION_SNIPPET + source.slice(insertAt)
-  return { changed: true, source: next }
+  let next = source.slice(0, insertAt) + MAIN_INJECTION_SNIPPET + source.slice(insertAt)
+
+  // 顺手挂钩 DesktopTray：注册全局实例引用并在右键菜单模板中动态展开「工作空间」自由开关子菜单
+  const trayCtorAnchor = 'this.relabel();\n\t}'
+  const trayClassIdx = next.indexOf('var DesktopTray = class')
+  if (trayClassIdx !== -1) {
+    const relabelCallIdx = next.indexOf(trayCtorAnchor, trayClassIdx)
+    if (relabelCallIdx !== -1 && relabelCallIdx - trayClassIdx < 800) {
+      const trayInstHook = `${PATCH_MARKER_START}globalThis.__dshWorkspacesTrayInstance = this;\n\t\t${PATCH_MARKER_END}`
+      next = `${next.slice(0, relabelCallIdx)}${trayInstHook}${next.slice(relabelCallIdx)}`
+    }
+    const trayMenuAnchor = '{\n\t\t\t\tlabel: messages.openApplication,\n\t\t\t\tclick: () => {\n\t\t\t\t\tthis.options.open();\n\t\t\t\t}\n\t\t\t},'
+    const menuIdx = next.indexOf(trayMenuAnchor, trayClassIdx)
+    if (menuIdx !== -1 && menuIdx - trayClassIdx < 1800) {
+      const mEnd = menuIdx + trayMenuAnchor.length
+      const trayInject = `${PATCH_MARKER_START}\n\t\t\t...(typeof globalThis.__dshWorkspacesTrayMenu === "function" ? globalThis.__dshWorkspacesTrayMenu(this) : []),${PATCH_MARKER_END}`
+      next = next.slice(0, mEnd) + trayInject + next.slice(mEnd)
+    }
+  }
+
+  return { changed: true, source: next, cleanSource }
 }
 
 /** 注入 lib/preload-app.cjs 的空间专用早期返回守卫（避免给 http://127.0.0.1 空间暴露残缺 window.dshDesktop 触发 dsh-client-shortcuts 报错） */
@@ -446,22 +572,28 @@ ${PATCH_MARKER_END}
  *    绝不暴露残缺的 window.dshDesktop（防止 dsh-client-shortcuts 报 Desktop keyboard bridge unavailable）；
  * 2. 主窗口正常执行全部 preload-app.cjs 并在末尾暴露 window.dshWorkspaceTabs。
  */
-export function patchPreloadSource(source) {
+export function patchPreloadSource(source, opts = {}) {
+  const force = Boolean(opts.force)
   if (source.includes(PATCH_MARKER_START)) {
-    return { changed: false, source }
+    if (!force && source.includes(PATCH_REV_MARKER)) {
+      return { changed: false, source, cleanSource: null }
+    }
+    source = stripPatchedSource(source, 'preload')
   }
+  const cleanSource = source
   const next = `${PRELOAD_SPACE_GUARD_SNIPPET}\n${source}\n${PRELOAD_INJECTION_SNIPPET}\n`
-  return { changed: true, source: next }
+  return { changed: true, source: next, cleanSource }
 }
 
 /**
- * 执行补丁安装（含 Fuse 校验、自动备份、SHA-256 清单、原子替换）。
+ * 执行补丁安装（含 Fuse 校验、跨版本升级、自动备份、SHA-256 清单、原子替换）。
  */
 export function applyDesktopPatch(opts = {}) {
   const defaults = defaultDesktopPaths()
   const asarPath = path.resolve(opts.asarPath || defaults.asarPath)
   const exePath = opts.exePath !== undefined ? opts.exePath : defaults.exePath
   const backupDir = path.resolve(opts.backupDir || defaults.backupDir)
+  const force = Boolean(opts.force)
 
   if (!fs.existsSync(asarPath)) {
     throw new Error(`未找到目标 app.asar: ${asarPath}`)
@@ -479,21 +611,47 @@ export function applyDesktopPatch(opts = {}) {
 
   const mainSrc = readAsarEntryUtf8(asarPath, 'lib/main.js')
   const preSrc = readAsarEntryUtf8(asarPath, 'lib/preload-app.cjs')
-  const patchedMain = patchMainJsSource(mainSrc)
-  const patchedPre = patchPreloadSource(preSrc)
+  const wasAlreadyPatched = mainSrc.includes(PATCH_MARKER_START) || preSrc.includes(PATCH_MARKER_START)
+  const patchedMain = patchMainJsSource(mainSrc, { force })
+  const patchedPre = patchPreloadSource(preSrc, { force })
 
   if (!patchedMain.changed && !patchedPre.changed) {
-    return { ok: true, alreadyPatched: true, asarPath }
+    return { ok: true, alreadyPatched: true, patchRevision: PATCH_REVISION, asarPath }
   }
 
   fs.mkdirSync(backupDir, { recursive: true })
   const backupAsar = path.join(backupDir, 'app.asar.orig')
   const stateFile = path.join(backupDir, 'patch-state.json')
-  const origHash = sha256File(asarPath)
+  const prevState = fs.existsSync(stateFile)
+    ? (() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { return {} } })()
+    : {}
 
-  // 仅当尚未存在原版备份时备份（防止二次覆盖丢失干净原版）
-  if (!fs.existsSync(backupAsar)) {
-    fs.copyFileSync(asarPath, backupAsar)
+  let origHash
+  if (!wasAlreadyPatched) {
+    // 当前 app.asar 是干净原版（例如刚升级 DSH 新版）：同步更新原版备份以防保留旧版本备份
+    origHash = sha256File(asarPath)
+    const needBackup = !fs.existsSync(backupAsar) || sha256File(backupAsar) !== origHash
+    if (needBackup) {
+      const tmpBak = `${backupAsar}.tmp-${process.pid}`
+      fs.copyFileSync(asarPath, tmpBak)
+      fs.renameSync(tmpBak, backupAsar)
+    }
+  } else {
+    // 原地升级旧版补丁：若备份缺失或与当前 DSH 版本原哈希不符，则用剥离旧补丁后的纯净版本重建备份
+    const backupExists = fs.existsSync(backupAsar)
+    const backupHash = backupExists ? sha256File(backupAsar) : null
+    if (backupExists && prevState.originalSha256 && backupHash === prevState.originalSha256) {
+      origHash = backupHash
+    } else {
+      const tmpClean = `${backupAsar}.clean-${process.pid}.tmp`
+      const cleanReplacements = new Map([
+        ['lib/main.js', Buffer.from(patchedMain.cleanSource ?? stripPatchedSource(mainSrc, 'main'), 'utf8')],
+        ['lib/preload-app.cjs', Buffer.from(patchedPre.cleanSource ?? stripPatchedSource(preSrc, 'preload'), 'utf8')],
+      ])
+      rewriteAsarWithReplacements(asarPath, tmpClean, cleanReplacements)
+      origHash = sha256File(tmpClean)
+      fs.renameSync(tmpClean, backupAsar)
+    }
   }
 
   const tmpAsar = `${asarPath}.dshws-patch-${process.pid}.tmp`
@@ -508,6 +666,7 @@ export function applyDesktopPatch(opts = {}) {
 
   const state = {
     version: 1,
+    patchRevision: PATCH_REVISION,
     patchedAt: new Date().toISOString(),
     asarPath,
     backupAsar,
@@ -516,7 +675,7 @@ export function applyDesktopPatch(opts = {}) {
   }
   fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
 
-  return { ok: true, alreadyPatched: false, ...state }
+  return { ok: true, alreadyPatched: false, upgradedFromPrevious: wasAlreadyPatched, ...state }
 }
 
 /**
@@ -528,20 +687,35 @@ export function checkDesktopPatchStatus(opts = {}) {
   const exePath = opts.exePath !== undefined ? opts.exePath : defaults.exePath
   const fuse = inspectElectronAsarIntegrityFuse(exePath)
   let patched = false
+  let patchRevision = 0
   if (fs.existsSync(asarPath)) {
     const mainSrc = readAsarEntryUtf8(asarPath, 'lib/main.js')
     patched = mainSrc.includes(PATCH_MARKER_START)
+    if (patched) {
+      const m = mainSrc.match(/dsh-workspaces-patch-rev:(\d+)/)
+      patchRevision = m ? Number(m[1]) : 1
+    }
   }
-  return { asarPath, exists: fs.existsSync(asarPath), patched, fuse }
+  return {
+    asarPath,
+    exists: fs.existsSync(asarPath),
+    patched,
+    patchRevision,
+    latestRevision: PATCH_REVISION,
+    needsUpgrade: patched && patchRevision < PATCH_REVISION,
+    fuse,
+  }
 }
 
 // CLI 入口
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const args = process.argv.slice(2)
   const statusOnly = args.includes('--status')
+  const force = args.includes('--force')
   const targetIdx = args.indexOf('--target')
   const backupIdx = args.indexOf('--backup-dir')
   const opts = {
+    force,
     ...(targetIdx >= 0 && args[targetIdx + 1] ? { asarPath: args[targetIdx + 1], exePath: null } : {}),
     ...(backupIdx >= 0 && args[backupIdx + 1] ? { backupDir: args[backupIdx + 1] } : {}),
   }

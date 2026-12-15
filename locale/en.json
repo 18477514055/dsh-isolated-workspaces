@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Workspaces",
-    "description": "Whitelist-isolated multi-workspace manager with parallel tabs"
+    "description": "Isolated & hybrid multi-workspaces: independent DSH feel, space-exclusive plugins, dual-track MCP, keep-alive, tray menu & templates"
   },
   "nav": {
     "workspaces": "Workspaces",
