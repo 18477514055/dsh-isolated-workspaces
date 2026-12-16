@@ -8,13 +8,16 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { ensureDir, writeFileAtomic, writeJsonAtomic } from '../lib/fs-utils.js'
-import { generateSpaceProfile } from '../lib/generator.js'
+import { installContextEngine } from '../lib/context-engine.js'
+import { generateSpaceProfile, patchSpaceAppSetting } from '../lib/generator.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
 import { MAIN_ORCHESTRATOR_TOOLS, installMainOrchestratorTools } from '../lib/main-orchestrator-tools.js'
 import { resolveDshInstall, resolveSpaceHome } from '../lib/paths.js'
+import { installPresetSwapBridge } from '../lib/preset-swap-bridge.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
 import { handleSpaceDelegateRoute, verifyInternalDelegateToken } from '../lib/space-delegate.js'
 import { TeamBoardStore } from '../lib/team-board.js'
+import { groupIdOfTool, installToolGateBridge } from '../lib/tool-gate-bridge.js'
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-team-orch-'))
 let passed = 0
@@ -75,9 +78,16 @@ try {
   generateSpaceProfile({ space: spA, mainHome, createSnapshot: false })
   generateSpaceProfile({ space: spB, mainHome, createSnapshot: false })
 
-  // 构造仿真空间 Host（真实走 HTTP + handleSpaceDelegateRoute，覆盖选模/workspaceRegistry/steer/fork/pendingInput/respond/context/toolGate）
+  // 准备用户自定义预设目录，验证 custom 来源归类
+  const spAHome = resolveSpaceHome(mainHome, spA.id)
+  ensureDir(path.join(spAHome, '.agent-presets', 'my-custom'))
+
+  // 构造仿真空间 Host（真实走 HTTP + handleSpaceDelegateRoute + 真实 installPresetSwapBridge）
   const fakeState = {
     defaultModel: { provider: 'deepseek-account', model: 'deepseek-flash' },
+    defaultPreset: 'standard',
+    presetEvents: [],
+    toolsChangeEmits: 0,
     sessions: new Map(),
     workspaces: new Map([['ws-dir-1', { id: 'ws-dir-1', title: 'proj-a', path: fs.realpathSync.native(projA), sessionIds: [] }]]),
     pendingRemoteEvents: new Map(),
@@ -87,12 +97,87 @@ try {
   }
 
   const fakeCtx = {
+    emit(ev) {
+      if (ev === 'tools/change') fakeState.toolsChangeEmits++
+    },
     agentDefaultModel: {
       currentSelection: () => ({ ...fakeState.defaultModel }),
       saveSelection: async (sel) => { fakeState.defaultModel = { ...sel } },
     },
     llm: {
+      listProviders: async () => [{ id: 'deepseek-account', name: 'DeepSeek' }, { id: 'openai-codex', name: 'Codex' }],
+      listModels: async (pid) => pid === 'deepseek-account'
+        ? [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }]
+        : [{ id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra' }],
+      resolveModelInfo: async (_pid, mid) => ({
+        reasoning: {
+          efforts: [{ id: 'low', name: '低' }, { id: 'medium', name: '中' }, { id: 'high', name: '高' }],
+          defaultEffort: 'medium',
+        },
+        context: { window: 128000 },
+        inputModalities: ['text', 'image'],
+        id: mid,
+      }),
       resolveCallConfig: async () => ({ ok: true }),
+    },
+    permissionPresets: {
+      catalog: () => ({ presets: [{ id: 'read-only' }, { id: 'workspace-write' }, { id: 'danger-full-access' }], defaultPreset: 'workspace-write' }),
+      setPreset: async ({ sessionId, preset }) => {
+        const s = fakeState.sessions.get(sessionId)
+        if (s) s.permissionPreset = preset
+        return { currentValue: preset }
+      },
+    },
+    planMode: {
+      set: async (agent, active) => {
+        const s = fakeState.sessions.get(agent.id)
+        if (s) s.planMode = active
+      },
+    },
+    agentTeams: {
+      setEnabled: async (agent, enabled) => {
+        const s = fakeState.sessions.get(agent.id)
+        if (s) s.teamMode = enabled
+      },
+    },
+    agentPresets: {
+      config: {
+        default: 'standard',
+        selectedDefault: {
+          get: () => fakeState.defaultPreset,
+          set: (v) => { fakeState.defaultPreset = v },
+        },
+      },
+      get defaultId() { return fakeState.defaultPreset },
+      list: async () => [
+        { id: 'standard' }, // 刻意不带 name/description，验证内置中文补齐
+        { id: 'coder', name: '编程专家', description: '插件注入的强编码预设' },
+        { id: 'my-custom', name: '自定义写作模式', description: '用户自定义预设' },
+        { id: 'broken-one', name: '损坏预设', broken: 'missing plugin foo' },
+      ],
+      compositionInventory: async () => [
+        { id: 'standard', rows: [{ id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' }, { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh' }] },
+        { id: 'coder', rows: [{ id: 'coder-core', name: 'dsh-coder-preset' }] },
+        { id: 'my-custom', rows: [{ id: 'writer-prompt', name: '@deepseek-ai/dsh-persona' }] },
+      ],
+      readDocument: async (pid) => `id: ${pid}\nplugins:\n  - name: mock-row\n`,
+      presetForSession: (session) => session?.preset || fakeState.defaultPreset,
+      select: async (agent, presetId) => {
+        const s = fakeState.sessions.get(agent.id)
+        // 模拟官方内核：已发过消息的会话抛 agent-preset/locked
+        if (s && s.messages.length > 0) {
+          const err = new Error('This session has already started')
+          err.code = 'agent-preset/locked'
+          throw err
+        }
+        if (s) s.preset = presetId
+        return presetId
+      },
+      mount: async (agentCtx, presetId) => {
+        const s = fakeState.sessions.get(agentCtx.sessionId)
+        if (s) s.preset = presetId
+        return { id: presetId }
+      },
     },
     agents: {
       get: (sid) => {
@@ -100,6 +185,14 @@ try {
         if (!s) return undefined
         return {
           id: sid,
+          ctx: { sessionId: sid },
+          session: {
+            get preset() { return s.preset },
+            append(type, data) {
+              fakeState.presetEvents.push({ sid, type, data })
+              if (type === 'agent-preset/selected' && data?.agentPreset) s.preset = data.agentPreset
+            },
+          },
           model: {
             select(sel) { s.model = { ...sel } },
             current: () => s.model,
@@ -135,12 +228,16 @@ try {
         pending.settled = outcome
         fakeState.pendingRemoteEvents.delete(pending.id)
         const s = fakeState.sessions.get(pending.frame.agentId)
-        if (s) s.pendingInput = []
+        if (s) {
+          s.pendingInput = []
+          s.seq++
+          s.messages.push({ role: 'assistant', seq: s.seq, content: `[resumed-after-respond] 收到回应并已收尾` })
+        }
       },
     },
     sessionController: {
       async list() { return { items: [...fakeState.sessions.keys()].map((sessionId) => ({ sessionId })) } },
-      async create({ workspaceId, cwd }) {
+      async create({ workspaceId, cwd, agentPreset }) {
         const ws = workspaceId ? fakeState.workspaces.get(workspaceId) : null
         const id = `sess-${fakeState.sessions.size + 1}`
         fakeState.sessions.set(id, {
@@ -148,6 +245,7 @@ try {
           workspaceId: ws?.id || null,
           cwd: ws?.path || cwd,
           title: '',
+          preset: agentPreset || fakeState.defaultPreset,
           model: { ...fakeState.defaultModel },
           seq: 0,
           messages: [],
@@ -235,6 +333,18 @@ try {
     refreshAllAgents: () => {},
   }
 
+  const fakePresetSwap = installPresetSwapBridge({
+    ctx: fakeCtx,
+    spaceHome: spAHome,
+    getSpaceRecord: () => registry.get(spA.id),
+    persistDefaultPreset: (presetId) => patchSpaceAppSetting({
+      mainHome,
+      spaceId: spA.id,
+      settingId: 'agent-preset-registry',
+      config: { selectedDefault: presetId },
+    }),
+  })
+
   const token = 'tok-team-test'
   fakeServer = http.createServer(async (req, res) => {
     const chunks = []
@@ -260,6 +370,7 @@ try {
       },
       contextEngine: fakeContextEngine,
       toolGate: fakeToolGate,
+      presetSwap: fakePresetSwap,
     })
     res.writeHead(out.status || 200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(out.body))
@@ -296,6 +407,11 @@ try {
     } catch {}
   }
 
+  if (process.env.DSH_WS_REQUIRE_SCHEMA === '1') {
+    assert.equal(typeof realAssertObj, 'function', '桌面验收缺少 assertObjectJsonSchema')
+    assert.equal(typeof realAssertSup, 'function', '桌面验收缺少 assertSupportedJsonSchema')
+  }
+  console.log(`  官方 Schema 校验: ${realAssertObj && realAssertSup ? '已加载' : '未加载，仅执行离线断言'}`)
   const tools = new Map()
   let registeredPromptSection = null
   const mockMainCtx = {
@@ -332,14 +448,14 @@ try {
 
   console.log('=== 主界面 20 专职工具与跨空间智能体团队化 E2E 测试（Q1–Q12）===')
 
-  await runCase('1. 20 个单职责专职工具全量注册通过官方 JSON Schema 校验 + 常驻路由速查卡动态开关', async () => {
+  await runCase('1. 20 个单职责工具全量注册 + 常驻路由速查卡动态开关', async () => {
     assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 20)
     assert.equal(tools.size, 20)
     for (const n of MAIN_ORCHESTRATOR_TOOLS) assert.ok(tools.has(n), `缺少工具 ${n}`)
     assert.ok(registeredPromptSection, '应注册主界面常驻系统提示词路由速查卡')
     const cardText = registeredPromptSection.text()
     assert.match(cardText, /五级阶梯/)
-    assert.match(cardText, /选模铁律/)
+    assert.match(cardText, /选模、思考强度、模式与单对话定制/)
 
     // 在全局设置关闭速查卡 -> 立即返回空串
     teamBoard.updateGlobalSettings({ injectRoutingCard: false })
@@ -421,15 +537,18 @@ try {
     const delegate = tools.get('workspaces_delegate')
     const status = tools.get('workspaces_delegate_status')
 
+    const blocks = [{ id: 'batch', text: 'batch-only' }]
     const batchRes = await delegate.execute({
       tasks: [
-        { spaceId: spA.id, alias: '架构员', prompt: '并行分析架构', mode: 'async' },
+        { spaceId: spA.id, alias: '架构员', prompt: '并行分析架构', mode: 'async', contextBlocks: blocks },
         { spaceId: spB.id, alias: '前端员', prompt: '并行分析界面', mode: 'async' },
       ],
     })
     assert.equal(batchRes.ok, true)
     const bd = JSON.parse(batchRes.data)
     assert.equal(bd.succeeded, 2)
+    assert.deepEqual(bd.results[0].contextApplied.customBlocks, blocks)
+    assert.ok(!bd.results[1].contextApplied)
 
     const roster = JSON.parse((await status.execute({ action: 'roster' })).data)
     assert.ok(roster.roster.some((r) => r.alias === '架构员'))
@@ -476,8 +595,12 @@ try {
       action: 'respond',
       eventId: 'ev-q-1',
       answer: 'Markdown 表格',
+      waitSeconds: 5,
     })
     assert.equal(ansRes.ok, true)
+    const ansData = JSON.parse(ansRes.data)
+    assert.equal(ansData.status, 'completed', 'respond 带 waitSeconds 应自动等待收尾并返回最新助手正文')
+    assert.match(ansData.reply, /resumed-after-respond/)
 
     // 5b. 权限审批：不传 userApproved=true 必须硬拒绝（403）
     const aRes = JSON.parse((await delegate.execute({ spaceId: spA.id, prompt: '[NEED_APPROVAL] 清理构建产物' })).data)
@@ -571,6 +694,285 @@ try {
     assert.ok(snaps.snapshots.length >= 1)
     assert.equal((await tools.get('workspaces_snapshots').execute({ spaceId: spA.id, action: 'rollback', snapshotId: snaps.snapshots[0].snapshotId })).ok, true)
     assert.equal((await tools.get('workspaces_sessions').execute({ spaceId: spA.id, action: 'rename', sessionId: firstSessionId, title: '新标题' })).ok, true)
+  })
+
+  await runCase('8. 回归修复：内置组名大小写对齐 + 思考强度独立选配/校验 + 权限/计划/团队模式 + 空间App设置与凭据写入', async () => {
+    // 8a. 大小写内置工具名精准归组（修复 lead 实测问题 #1）
+    assert.equal(groupIdOfTool('Read'), 'builtin:filesystem')
+    assert.equal(groupIdOfTool('Edit'), 'builtin:filesystem')
+    assert.equal(groupIdOfTool('PowerShell'), 'builtin:shell')
+    assert.equal(groupIdOfTool('Subagent'), 'builtin:subagent')
+    assert.equal(groupIdOfTool('Skill'), 'builtin:skills')
+    assert.equal(groupIdOfTool('ledger_write'), 'plugin:dsh-ledger-memory')
+    assert.equal(groupIdOfTool('workspace_inspect'), 'plugin:dsh-isolated-workspaces')
+
+    // 8b. 查询目标空间实时能力清单（含每个模型支持的思考强度档位、权限预设与 Agent 预设）
+    const sessTool = tools.get('workspaces_sessions')
+    const caps = JSON.parse((await sessTool.execute({ spaceId: spA.id, action: 'capabilities' })).data)
+    assert.ok(caps.models.length >= 2)
+    assert.deepEqual(caps.models[0].reasoningEfforts.map((e) => e.id), ['low', 'medium', 'high'])
+    assert.equal(caps.supportsPlanMode, true)
+    assert.equal(caps.supportsAgentTeams, true)
+    assert.ok(caps.agentPresets.some((p) => p.id === 'coder'))
+
+    // 8c. 新建委托对话仅传 reasoningEffort（不改 model）+ 传无效档位校验 + 权限/计划/团队模式生效
+    const delegate = tools.get('workspaces_delegate')
+    const badEff = await delegate.execute({ spaceId: spA.id, prompt: '测非法档位', reasoningEffort: 'ultra' })
+    assert.equal(badEff.ok, false)
+    assert.match(badEff.error, /不支持思考强度.*low、medium、high/)
+
+    const effOnly = JSON.parse((await delegate.execute({
+      spaceId: spA.id,
+      prompt: '深度思考分析',
+      reasoningEffort: 'high',
+      permissionPreset: 'danger-full-access',
+      planMode: true,
+      teamMode: true,
+    })).data)
+    assert.equal(effOnly.modelApplied.selected.model, 'deepseek-flash')
+    assert.equal(effOnly.modelApplied.selected.reasoningEffort, 'high')
+    assert.equal(effOnly.controlsApplied.permissionPreset, 'danger-full-access')
+    assert.equal(effOnly.controlsApplied.planMode, true)
+    assert.equal(effOnly.controlsApplied.teamMode, true)
+
+    // 8d. configure 调整已有会话的思考强度（保持原模型不变）与权限预设
+    const cfgRes = JSON.parse((await sessTool.execute({
+      spaceId: spA.id,
+      action: 'configure',
+      sessionId: effOnly.sessionId,
+      reasoningEffort: 'low',
+      permissionPreset: 'read-only',
+    })).data)
+    assert.equal(cfgRes.modelApplied.selected.model, 'deepseek-flash')
+    assert.equal(cfgRes.modelApplied.selected.reasoningEffort, 'low')
+    assert.equal(cfgRes.controlsApplied.permissionPreset, 'read-only')
+
+    // 8e. 直接读写空间官方 App 设置（permission.defaultPreset 联动托管块）+ 空间私有凭据写入不碰主凭据
+    const appTool = tools.get('workspaces_app_settings')
+    const patched = JSON.parse((await appTool.execute({
+      spaceId: spA.id,
+      action: 'patch_space_setting',
+      settingId: 'permission',
+      settingConfig: { defaultPreset: 'danger-full-access' },
+    })).data)
+    assert.equal(patched.permissionDefaults.sandbox, 'danger-full-access')
+    const readApp = JSON.parse((await appTool.execute({ spaceId: spA.id, action: 'read_space_settings' })).data)
+    assert.ok(readApp.entries.some((e) => e.id === 'permission' && e.config.defaultPreset === 'danger-full-access'))
+
+    const setCred = await appTool.execute({
+      spaceId: spA.id,
+      action: 'set_space_credential',
+      credentialKey: 'OPENAI_API_KEY',
+      credentialValue: 'sk-space-only-secret-1234',
+    })
+    assert.equal(setCred.ok, true)
+    assert.ok(!setCred.text.includes('sk-space-only-secret-1234'), '返回值严禁回显明文密钥')
+    const credStat = JSON.parse((await appTool.execute({ spaceId: spA.id, action: 'credentials_status' })).data)
+    assert.ok(credStat.summary.localRefKeys.includes('OPENAI_API_KEY'))
+    assert.ok(!fs.readFileSync(path.join(mainHome, '.credentials.yaml'), 'utf8').includes('OPENAI_API_KEY'), '主界面凭据严禁被污染')
+  })
+
+  await runCase('9. 内置预设切换器融合（内置/插件/自定义全来源、说明详情、已聊会话热切、修改默认模式、外置检测与4级冷读）', async () => {
+    const sessTool = tools.get('workspaces_sessions')
+    const delegate = tools.get('workspaces_delegate')
+
+    // 9a. capabilities 返回全来源预设、自动补齐内置中文说明、含 defaultAgentPreset 与 presetSwapMode
+    const caps = JSON.parse((await sessTool.execute({ spaceId: spA.id, action: 'capabilities' })).data)
+    assert.equal(caps.defaultAgentPreset, 'standard')
+    assert.equal(caps.presetSwapMode, 'builtin-fallback')
+    const std = caps.agentPresets.find((p) => p.id === 'standard')
+    const cod = caps.agentPresets.find((p) => p.id === 'coder')
+    const cus = caps.agentPresets.find((p) => p.id === 'my-custom')
+    assert.equal(std.name, '标准模式')
+    assert.ok(std.description.length > 10)
+    assert.equal(std.sourceKind, 'builtin')
+    assert.equal(std.isDefault, true)
+    assert.equal(cod.sourceKind, 'plugin')
+    assert.equal(cus.sourceKind, 'custom')
+
+    // 9b. 查看单模式完整详情（插件构成 + YAML 文档）
+    const det = JSON.parse((await sessTool.execute({ spaceId: spA.id, action: 'preset_detail', agentPreset: 'coder' })).data)
+    assert.equal(det.preset.id, 'coder')
+    assert.ok(det.preset.plugins.includes('dsh-coder-preset'))
+    assert.match(det.preset.document, /id: coder/)
+
+    // 9c. 修改空间默认模式（热更新 selectedDefault + 持久化落盘到 cordis.patch.yml）
+    const setDef = JSON.parse((await sessTool.execute({ spaceId: spA.id, action: 'set_default_preset', agentPreset: 'my-custom' })).data)
+    assert.equal(setDef.defaultId, 'my-custom')
+    assert.equal(setDef.liveApplied, true)
+    assert.equal(setDef.persisted, true)
+    assert.equal(fakeState.defaultPreset, 'my-custom')
+    // 禁止把 broken 预设设为默认
+    const badDef = await sessTool.execute({ spaceId: spA.id, action: 'set_default_preset', agentPreset: 'broken-one' })
+    assert.equal(badDef.ok, false)
+
+    // 9d. 对已聊过会话执行模式热切（越过官方 agent-preset/locked，走 mount + append + emit('tools/change')）
+    const prevToolsEmits = fakeState.toolsChangeEmits
+    const swapRes = JSON.parse((await sessTool.execute({
+      spaceId: spA.id,
+      action: 'configure',
+      sessionId: firstSessionId,
+      agentPreset: 'coder',
+    })).data)
+    assert.equal(swapRes.presetApplied.ok, true)
+    assert.equal(swapRes.presetApplied.mode, 'live-swap')
+    assert.equal(swapRes.presetApplied.current, 'coder')
+    assert.ok(fakeState.toolsChangeEmits > prevToolsEmits, '热切后必须 emit tools/change 刷新工具表')
+    assert.ok(fakeState.presetEvents.some((e) => e.sid === firstSessionId && e.type === 'agent-preset/selected' && e.data.agentPreset === 'coder'))
+
+    // 9e. 续聊 delegate 同时热切模式 + 首轮前注入单对话工具与提示词
+    const runWithAll = JSON.parse((await delegate.execute({
+      spaceId: spA.id,
+      prompt: '首轮定制测试',
+      agentPreset: 'standard',
+      disabledToolGroups: ['builtin:shell'],
+      disabledTools: ['WebSearch'],
+      sessionPrompt: '只输出 JSON 摘要',
+      contextOverrides: { 'ledger:active': { disabled: true } },
+    })).data)
+    assert.equal(runWithAll.presetApplied.current, 'standard')
+    assert.deepEqual(runWithAll.toolGateApplied.hiddenGroups, ['builtin:shell'])
+    assert.deepEqual(runWithAll.toolGateApplied.hiddenTools, ['WebSearch'])
+    assert.equal(runWithAll.contextApplied.sessionPrompt, '只输出 JSON 摘要')
+
+    // 9f. 检测外部 dsh-agent-preset-swap 时自动切为 external-plugin；4 级冷读不让 header 压过 projcache
+    const projCacheDir = path.join(spAHome, 'storages', 'session_projcache', 'sessions')
+    ensureDir(projCacheDir)
+    writeJsonAtomic(path.join(projCacheDir, 'sess-cold-1.json'), {
+      record: { rows: { agentPreset: { val: 'my-custom' } } },
+    })
+    const extSwap = installPresetSwapBridge({
+      ctx: {
+        agentPresets: fakeCtx.agentPresets,
+        sessionPersistence: { stat: async () => ({ header: { agentPreset: 'standard' } }) },
+        get(k) { return this[k] || null },
+      },
+      spaceHome: spAHome,
+      getSpaceRecord: () => ({ ...spA, plugins: ['dsh-agent-preset-swap'] }),
+    })
+    assert.equal(extSwap.externalSwapDetected, true)
+    assert.equal(extSwap.engineMode, 'external-plugin')
+    const coldState = await extSwap.readSessionPresetState('sess-cold-1')
+    assert.equal(coldState.current, 'my-custom', '冷读必须优先取 projcache，禁止被 header 初值覆盖')
+    assert.equal(coldState.source, 'projcache-file')
+  })
+
+  await runCase('批量派发与单条派发参数一致，configure 可写入和清空上下文块', async () => {
+    const props = tools.get('workspaces_delegate').parameters.properties
+    assert.deepEqual(Object.keys(props.tasks.items.properties).sort(), Object.keys(props).filter(k => k !== 'tasks').sort())
+    const sessions = tools.get('workspaces_sessions')
+    assert.ok(sessions.parameters.properties.contextBlocks)
+    for (const contextBlocks of [[{ id: 'qa', text: 'test' }], []]) {
+      const res = await sessions.execute({ action: 'configure', spaceId: spA.id, sessionId: firstSessionId, contextBlocks })
+      assert.deepEqual(JSON.parse(res.data).contextApplied.customBlocks, contextBlocks)
+    }
+  })
+
+  await runCase('超过 500 项不淘汰活跃任务或被引用的归档记录，显式归档筛选可用', async () => {
+    const store = new TeamBoardStore(path.join(tmpRoot, 'large-board'))
+    const tasks = Array.from({ length: 503 }, (_, i) => ({ id: String(i), subject: `job ${i}`, status: 'archived' }))
+    Object.assign(tasks[0], { status: 'pending', blockedBy: ['1'] })
+    store.save({ tasks })
+    assert.equal(store.getTask('0')?.ready, true)
+    assert.equal(store.listTasks().length, 1)
+    assert.ok(store.listTasks({ status: 'archived' }).some(t => t.id === '1'))
+    assert.equal(store.getTask('2'), null)
+  })
+
+  await runCase('任务板拒绝未知依赖和循环，失败不改版本，历史缺失依赖不可就绪', async () => {
+    const a = teamBoard.createTask({ subject: 'A' })
+    const b = teamBoard.createTask({ subject: 'B', blockedBy: [a.id] })
+    const c = teamBoard.createTask({ subject: 'C', blockedBy: [b.id] })
+    assert.equal(teamBoard._decorateTasks([b])[0].ready, false)
+    assert.throws(() => teamBoard.createTask({ subject: 'D', blockedBy: ['missing'] }), /依赖/)
+    for (const dep of [a.id, c.id, 'missing']) assert.throws(() => teamBoard.updateTask(a.id, { blockedBy: [dep] }), /依赖/)
+    assert.equal(teamBoard.getTask(a.id).revision, a.revision)
+    teamBoard.updateTask(a.id, { status: 'completed' })
+    teamBoard.archiveCompletedTasks()
+    assert.equal(teamBoard.getTask(b.id).ready, true)
+    assert.equal(teamBoard.getTask(c.id).ready, false)
+  })
+
+  await runCase('10. 真实引擎回归：单对话 L3 工具门控（双格式+外置门控共存生效）+ 单对话提示词/块真正注入 system-prompt', async () => {
+    // 10a. 真实 installToolGateBridge：即使空间装了外置 dsh-int-tool-visibility-gate，单对话 L3 禁用仍走 restrict 生效
+    const restrictedLog = []
+    let registeredAgentCb = null
+    const mockToolCtx = {
+      tools: { names: () => ['Read', 'Write', 'PowerShell', 'mcp__context7__query', 'workspace_inspect'] },
+      on(ev, fn) { if (ev === 'agent/created') registeredAgentCb = fn; return () => {} },
+      get(k) { return this[k] || null },
+    }
+    const gate = installToolGateBridge({
+      ctx: mockToolCtx,
+      mainHome,
+      spaceHome: spAHome,
+      getSpaceRecord: () => ({
+        ...spA,
+        plugins: ['dsh-int-tool-visibility-gate'], // 故意启用外置门控！
+        allowedGroups: ['builtin:filesystem', 'builtin:shell', 'mcp:context7'],
+      }),
+    })
+    assert.equal(gate.externalGateDetected, true)
+    const mockAgent = {
+      status: 'idle',
+      session: { header: { id: 'sess-gate-real' } },
+      ctx: {
+        tools: {
+          restrict(rule) {
+            restrictedLog.push(rule.deny)
+            return () => {}
+          },
+        },
+      },
+    }
+    registeredAgentCb(mockAgent)
+    // 支持布尔映射语法（修复 Bug #1）+ 外置存在时依然生效（修复 Bug #2）
+    const savedL3 = gate.setL3ForSession('sess-gate-real', { 'mcp:context7': false, 'tool:PowerShell': false })
+    assert.ok(savedL3.hiddenGroups.includes('mcp:context7'))
+    assert.ok(savedL3.hiddenTools.includes('PowerShell'))
+    const lastDeny = restrictedLog[restrictedLog.length - 1] || []
+    assert.ok(lastDeny.includes('mcp__context7__query'), '外置门控共存下，单对话 L3 禁用的 MCP 组仍须走 restrict 生效')
+    assert.ok(lastDeny.includes('PowerShell'), '外置门控共存下，单对话 L3 禁用的单工具仍须走 restrict 生效')
+    assert.ok(!lastDeny.includes('Read'), '未禁用的工具应保持放行')
+    // 支持传 true 恢复启用
+    gate.setL3ForSession('sess-gate-real', { 'mcp:context7': true })
+    assert.ok(!gate.getL3ForSession('sess-gate-real').hiddenGroups.includes('mcp:context7'))
+    const sid = 'sess-gate-real'
+    gate.setL3ForSession(sid, { lazyGroups: ['mcp:other'], lazyTools: ['Read'] })
+    const edited = gate.setL3ForSession(sid, { disabledTools: ['PowerShell', 'powershell'] })
+    assert.deepEqual(edited.lazyGroups, ['mcp:other'])
+    assert.deepEqual(edited.lazyTools, ['Read'])
+    assert.deepEqual(edited.hiddenTools, ['PowerShell'])
+    assert.deepEqual(gate.setL3ForSession(sid, { 'tool:POWERSHELL': true }).hiddenTools, [])
+    assert.deepEqual(gate.setL3ForSession(sid, { reset: true }).lazyTools, [])
+    gate.dispose()
+
+    // 10b. 真实 installContextEngine：saveSessionContext 正式接收 sessionPrompt 与 extraBlocks 并注入 system-prompt/assemble
+    const realCtxEng = installContextEngine({
+      ctx: { on: () => () => {}, get: () => null },
+      spaceHome: spAHome,
+      primaryDir: projA,
+      extraDirs: [],
+      getSpaceRecord: () => registry.get(spA.id),
+      updateSpaceRecord: (p) => registry.update(spA.id, p),
+    })
+    realCtxEng.saveSessionContext('sess-ctx-real', {
+      sessionPrompt: '本会话必须使用英文回答',
+      extraBlocks: [{ title: '验收清单', text: '检查所有边界用例' }],
+      sourceOverrides: { 'workspace:directories': { disabled: true } },
+    })
+    const assembled = await realCtxEng.handleSystemPromptAssemble(
+      { sections: [], contexts: [] },
+      { agent: { session: { header: { id: 'sess-ctx-real' } } } },
+    )
+    const spBlk = assembled.contexts.find((c) => c.name === 'dsh-workspaces:session-prompt')
+    const extraBlk = assembled.contexts.find((c) => c.name.startsWith('dsh-workspaces:session-block:'))
+    assert.equal(spBlk?.text, '本会话必须使用英文回答', 'sessionPrompt 必须真正注入 system-prompt')
+    assert.equal(extraBlk?.text, '检查所有边界用例', 'extraBlocks 必须规范化合入 customBlocks 并真正注入')
+    assert.ok(!assembled.contexts.some((c) => c.name === 'dsh-workspaces:directories'), 'sourceOverrides 禁用应生效')
+    const preview = realCtxEng.previewContext('sess-ctx-real')
+    assert.ok(preview.blocks.some((b) => b.sourceId === 'workspace:session-prompt' && b.effectiveText.includes('英文')))
+    realCtxEng.dispose()
   })
 
   orch.dispose()

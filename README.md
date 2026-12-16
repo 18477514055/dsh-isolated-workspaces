@@ -1,8 +1,8 @@
 # dsh-isolated-workspaces
 
-> **DeepSeek Harness (DSH) 多工作空间隔离与混合共存插件** — 让每个工作空间近似等同于一个独立的 DeepSeek Harness：既能零冗余复用主界面插件与共享 MCP 池，又支持在空间内自由安装独占插件、直连主界面未启用或空间专属 MCP、分层读写局部凭据、配置独立自动化任务与长期常驻保活，并配有主界面 AI 编排（12 个单职责工具）、空间体检医生、跨空间会话检索与远程委托、系统托盘快捷开关、大厅变更审批中心与全维度模板体系。
+> **DeepSeek Harness (DSH) 多工作空间插件** — 普通模式可以复用主界面插件与共享 MCP 池，隔离模式可使用独立的插件副本与凭据。主界面提供空间管理、跨空间委托与团队任务看板。
 
-[![npm version](https://img.shields.io/badge/npm-v1.2.1-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
+[![npm version](https://img.shields.io/badge/npm-v1.3.0-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1%20%3C0.4.0-16a34a.svg)](https://github.com/18477514055/dsh-isolated-workspaces)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20First%20%7C%20macOS%20%7C%20Linux-64748b.svg)](#兼容性与平台支持)
@@ -11,7 +11,17 @@
 
 ## 核心特性
 
-### 0. 1.2.0 新增：主界面 AI 编排、空间体检医生与跨空间委托
+### 0. 1.3.0 新增：普通 / 隔离双模式、20 个编排工具、跨空间团队看板与预设切换
+- **普通模式（默认）与隔离模式双轨**：普通模式复用主界面插件配置与共享 MCP 池；隔离模式使用独立的插件副本、独立凭据快照与独立端口（`18800+`，智能避让 `playwright` 用户目录与 `dsh-opencode-pool`），不注入桥接令牌、不挂载共享 MCP 代理，凭据可在运行期完全不读取主界面文件。创建时可展开 6 项隔离高级选项，并支持两种模式双向平滑迁移。
+- **主界面 20 个单职责编排工具**：在 1.2.0 的 12 个工具基础上，新增 `workspaces_snapshots`、`workspaces_in_space_dirs`、`workspaces_context`、`workspaces_tool_gate`、`workspaces_ledger`、`workspaces_local_tools`、`workspaces_app_settings` 与 `workspaces_team_tasks`。`workspaces_delegate` 与 `workspaces_sessions({ action: "configure" })` 对齐输入框底栏的全部运行态开关：模型与思考强度、Agent 预设、权限预设、计划模式、团队模式、单对话禁用工具、单对话提示词与上下文块；`workspaces_catalog` 输出精确的内置工具分组。
+- **跨空间智能体团队**：`workspaces_delegate` 支持批量并行 `tasks[]`、`steer` 插队、`fork`、`rename`、`archive` 与角色别名；`wait_any` / `wait_all` / `roster` / `respond` 按审批级别回应（权限审批永不静默放行）。大厅新增第 7 张「跨空间团队看板」卡片，管理角色、任务依赖、共享任务板（乐观锁，拒绝未知依赖与循环）及全局 / 单空间策略。
+- **内置预设切换器**：自动检测外置 `dsh-agent-preset-swap`，未安装时在空间输入框右侧启用内置切换器（展示内置、插件、自定义来源与完整说明、构成及 YAML 详情），支持已聊会话热切与一键设为空间默认模式。
+- **空间专属凭据与 App 设置**：`workspaces_app_settings` 可读写空间官方 App 设置（如 `permission.defaultPreset`）并自动联动托管沙箱 / 审批块；`credentials_status` 只返回脱敏键名摘要，`set_space_credential` 仅原子写入空间私有 `.credentials.local.yaml`，不碰主界面凭据、不回显明文。
+- **本轮修复**：内置工具分组名大小写对齐（`Read` / `Write` / `Edit` / `PowerShell` / `Subagent` / `Skill` 等不再误落 `builtin:core`）；新建空间默认白名单改为 7 个核心组；`input-required` 回执补齐已产出的助手正文，`respond` 支持 `waitSeconds` 自动等待续跑收尾；单对话工具门控兼容两种入参格式并与外置门控共存生效；单对话上下文引擎正式支持 `sessionPrompt`、`customBlocks` / `extraBlocks` 与 `mergeOverrides`。
+
+单条委托、批量委托的每一项和会话 `configure` 均支持 `contextBlocks`：省略保留原有块，传数组替换，传 `[]` 清空。单独修改禁用工具不会清空延迟加载设置。
+
+### 0.1 1.2.0 新增：主界面 AI 编排、空间体检医生与跨空间委托
 - **12 个单职责主编排工具（始终可在主界面会话中调用）**：`workspaces_list` / `workspaces_catalog` / `workspaces_create` / `workspaces_update` / `workspaces_lifecycle` / `workspaces_archive_delete` / `workspaces_templates` / `workspaces_events` / `workspaces_doctor` / `workspaces_sessions` / `workspaces_delegate` / `workspaces_delegate_status`。它们不编入需在白名单里放行的插件组，而是留在 `ungrouped`，所以**已有会话与套用模板的新会话都能直接看到**；主界面任意对话都能像人一样按需枚举资产、挑选现有模型写白名单、定制创建/微调空间、启停/重载、归档与软删除（软删除只进回收区，永远不碰项目代码与台账）。
   - 配套按需技能 `dsh-workspace-architect`（自动同步至 `~/.dsh/skills/`），说明调查资产池、挑最小够用白名单、处理 `confirmToken` 与委托协作的流程。
   - **硬令牌二次确认**：删除空间、强制关闭活跃或带定时任务的空间、删除模板，首次调用只返回待确认摘要与一次性 `confirmToken`（带 TTL），必须带同一 `confirmToken` 二次调用才执行。
@@ -33,12 +43,14 @@
 
 ### 2. 工作空间大厅控制台、审批中心与系统托盘快捷开关
 - **Fluent 2 桌面级视觉体系**（见 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)）：深度绑定 DSH 亮/暗双主题语义变量，零原生 `window.prompt()`，全站统一自定义模态弹窗（支持回车确认与 Esc 取消）。
-- **五张核心功能卡**：
+- **七张核心功能卡**：
   - **创建工作空间**：支持 3 步向导 / 快速创建 / 原生系统目录选择器；顶部提供极简「使用工作空间模板」下拉选择，**选中即自动顶替后续全部步骤配置**，可直接创建或进入下一步自由微调。
   - **快速进入空间**：实时运行态启动台，一键进入或安全模式启动。
   - **管理与配置工作空间**：六维详情总览、长期常驻开关、手动启停、一键「存为模板」、克隆（完整复刻独占插件与直连 MCP）、归档、快照回滚与目录重定位。
   - **创建工作空间模板**：独立 3 步模板向导，无需先创建工作空间即可直接定制并保存通用模板。
   - **变更审批与历史中心**：升格为第 5 张独立入口卡片，可查看待处理事件与持久化历史（最多 200 条）。
+  - **空间体检医生**：查看诊断结果和历史报告。
+  - **跨空间团队看板**：管理角色、任务依赖和编排策略。前置任务必须存在且不能形成循环。任务超过 500 条时，只清理最早且未被引用的归档项；只查归档任务可指定 `status: "archived"`。
 - **大厅「变更事件与审批中心」**：自动扫描并汇总跨主界面与各空间的联动事件（主界面删插件影响复用空间、主界面共享 MCP 下线可一键转本空间直连、空间新装独占插件确认保留或彻底移除、空间启用定时任务提醒开启长期常驻、目录丢失、运行崩溃告警等），全部交由用户显式审批处理。
 - **长期常驻与后台/定时任务关闭守护**：每空间支持独立开启「长期常驻（后台保活）」与手动开关；关闭存在活跃对话、后台任务或已启用定时任务（`schedule.json`）的空间时，自动弹窗列出明细供选择「强制中断并关闭 / 后台继续运行 / 取消不关闭」。
 - **系统托盘右键菜单自由开关**（桌面增强补丁）：在 Windows 系统托盘图标右键菜单中动态展示所有工作空间及其运行态圆点，支持直接启动并打开、后台启动、切换窗口或关闭空间（关闭同样走任务守护弹窗）。

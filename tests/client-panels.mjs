@@ -27,7 +27,7 @@ function fixture(models = [model]) {
     },
   }
   runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/,
-    'return { store, WorkspaceHallMain, SpaceSettingsPanel, ModelWhitelistEditor, SpaceWebViewPane, requestCloseTab, guardedPanel, refreshSpaces,'), env)
+    'return { store, WorkspaceHallMain, SpaceSettingsPanel, SessionQuickTools, ModelWhitelistEditor, SpaceWebViewPane, requestCloseTab, guardedPanel, refreshSpaces,'), env)
   const api = factory(require)
   let view
   return { ...api, requests, responses, window: env.window,
@@ -594,4 +594,53 @@ test('hall card #7 TeamBoardView renders aliases, tasks, global policy and per-s
 
   await f.click('按空间策略覆写')
   assert.match(f.text(), /跟随全局策略（默认）/)
+})
+
+test('space quick bar renders builtin preset switcher when external plugin absent and hides it when external plugin detected', async t => {
+  const f1 = fixture()
+  t.after(f1.close)
+  f1.store.set({
+    mode: 'space',
+    spaceInfo: {
+      ok: true,
+      mode: 'space',
+      spaceId: 'ws-sp1',
+      spaceName: '研发空间',
+      primaryDir: 'D:\\mock-proj',
+      extraDirs: [],
+      services: { externalPresetSwapDetected: false, presetSwapMode: 'builtin-fallback' },
+      record: { id: 'ws-sp1', name: '研发空间', primaryDir: 'D:\\mock-proj', extraDirs: [] },
+    },
+  })
+  f1.responses['/preset-swap/state?sessionId=sess-ui-1'] = {
+    ok: true,
+    live: true,
+    current: 'standard',
+    defaultId: 'standard',
+    presets: [
+      { id: 'standard', name: '标准模式', description: '通用模式说明', sourceKind: 'builtin', isDefault: true, pluginCount: 2 },
+      { id: 'coder', name: '编程专家', description: '插件注入说明', sourceKind: 'plugin', isDefault: false, pluginCount: 1 },
+    ],
+  }
+  await f1.mount(f1.SessionQuickTools, { sessionId: 'sess-ui-1' })
+  assert.match(f1.text(), /标准模式/, '未安装外部预设切换器时应展示内置模式切换按钮')
+
+  // 外置 dsh-agent-preset-swap 存在时，自动隐藏内置按钮防重复
+  const f2 = fixture()
+  t.after(f2.close)
+  f2.store.set({
+    mode: 'space',
+    spaceInfo: {
+      ok: true,
+      mode: 'space',
+      spaceId: 'ws-sp2',
+      spaceName: '研发空间2',
+      primaryDir: 'D:\\mock-proj',
+      extraDirs: [],
+      services: { externalPresetSwapDetected: true, presetSwapMode: 'external-plugin' },
+      record: { id: 'ws-sp2', name: '研发空间2', primaryDir: 'D:\\mock-proj', extraDirs: [] },
+    },
+  })
+  await f2.mount(f2.SessionQuickTools, { sessionId: 'sess-ui-2' })
+  assert.doesNotMatch(f2.text(), /对话模式|标准模式/, '检测到外部预设切换器插件时必须自动让位不重复渲染')
 })

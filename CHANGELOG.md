@@ -2,6 +2,37 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.3.0] - 2026-12-16
+
+### Added
+- **普通模式（默认）与隔离模式双轨架构**（`lib/registry.js`、`lib/generator.js`、`lib/credentials-ro.js`、`lib/host-manager.js`、`lib/index.js`、`lib/space-doctor.js`）：
+  - 空间与模板新增 `isolationMode: "normal" | "isolated"` 与 6 项 `isolationOptions`（凭据断连策略、初始凭据快照、物理复制资产、智能冲突避让、插件配置留白、控制面范围），持久化 `isolatedPorts`，克隆自动清空端口防碰撞；支持两种模式双向平滑迁移。
+  - 隔离空间运行期零读取主界面 `.credentials.yaml`；提供增量合并 / 全量覆盖的凭据快照同步（始终保留空间 Web 鉴权）。隔离模式默认不写主界面第三方插件配置、不自动拷贝 `plugin-data`，按需勾选同步并自动保护隔离端口；物理复制第三方插件、外部依赖、Skills 与轻量工具（免疫主界面升级 / 卸载），可主动刷新。
+  - 智能防冲突覆写 `playwright` 的 `--user-data-dir`、`dsh-opencode-pool` 独立端口（`18800+`）与 `llm-pi-ai` 的 `baseURL`。隔离空间不注入 `DSH_WORKSPACES_BRIDGE_URL/TOKEN`、不挂载共享 MCP 代理，`verifyMcpProxyToken` 硬拒隔离空间，实现零共享业务进程。
+  - 体检医生新增隔离专项诊断（空凭据快照、端口碰撞、外部目录锁、物理副本缺失）；创建向导、详情页、空间设置与全部编排工具接入双模式与隔离徽章。
+- **主界面 AI 编排扩至 20 个单职责工具**（`lib/main-orchestrator-tools.js`）：新增 `workspaces_snapshots`、`workspaces_in_space_dirs`、`workspaces_context`、`workspaces_tool_gate`、`workspaces_ledger`、`workspaces_local_tools`、`workspaces_app_settings` 与 `workspaces_team_tasks`；`workspaces_catalog` 输出精确的内置工具分组清单；`workspaces_app_settings` 新增 `read_space_settings` / `patch_space_setting`（读写空间官方 App 设置并自动联动托管沙箱 / 审批块）/ `credentials_status`（脱敏摘要）/ `set_space_credential`（仅原子写空间私有 `.credentials.local.yaml`）。
+- **跨空间智能体团队**（`lib/team-board.js`、`lib/space-delegate.js`、`lib/index.js`、`lib/client.js`）：
+  - `workspaces_delegate` 支持批量并行 `tasks[]`、`alias` 角色别名、`deliveryMode: "steer" | "queue"`、`fork`、`rename`、`archive` 与 `respond`；`workspaces_delegate_status` 新增 `roster` / `wait_any` / `wait_all` / `respond`；`workspaces_sessions` 支持 `rename` / `fork` / `archive` / `configure` 与会话工作区管理。
+  - `workspaces_delegate` 与 `configure` 补齐输入框底栏全部运行态开关：`model`、`reasoningEffort`（可单独调整，沿用空间默认模型并按 `resolveModelInfo` 校验可选档位）、`agentPreset`、`permissionPreset`、`planMode`、`teamMode`、单对话禁用工具 `disabledToolGroups` / `disabledTools`、`sessionPrompt`、`contextBlocks` / `contextOverrides`（首轮发送前即生效）。
+  - 大厅新增第 7 张「跨空间团队看板」卡片：角色别名句柄、共享跨空间任务板（`blockedBy` 依赖、`ready` 筛选、`expectedRevision` 乐观锁、拒绝未知依赖与循环）与全局 / 按空间覆写策略。
+- **内置预设切换器**（`lib/preset-swap-bridge.js`，融合 `dsh-agent-preset-swap`）：自动检测外置插件并在已安装时让位；未安装时在空间输入框右侧以内置切换器展示内置 / 插件 / 自定义来源、完整说明、构成与 YAML 详情；支持已聊会话热切与设为空间默认模式。后端与主界面工具始终全量可用，`workspaces_sessions` 新增 `capabilities`、`preset_detail`、`set_default_preset`。
+
+### Fixed
+- **内置工具分组误判**：`lib/tool-gate-bridge.js` 的 `groupIdOfTool` 正则改为大小写不敏感，修复 `Read` / `Write` / `Edit` / `PowerShell` / `Subagent` / `Skill` 等首字母大写工具全部误落 `builtin:core`；`buildTriStateView` 将常驻 `plugin:dsh-isolated-workspaces` 标为默认放行。
+- **新空间默认白名单**：`lib/client.js` 与 `workspaces_create` 的默认 `allowedGroups` 升级为完整核心 7 组（含 `builtin:core` 与 `plugin:dsh-ledger-memory`）。
+- **委托回执**：`input-required` 时回填已产出的助手回复正文；`respond` 路由与 `workspaces_delegate_status(respond)` 新增 `waitSeconds`（默认 60s），自动等待续跑并返回最终回复。仅调整 `reasoningEffort` 时不再被静默跳过。
+- **单对话工具门控**：`setL3ForSession` 兼容 `hiddenGroups` / `disabledGroups` / `hiddenTools` / `disabledTools`、布尔开关映射与 `{ reset: true }`；即使启用外置门控，显式下发的单对话禁用项仍通过内核 `toolsLayer.restrict()` 交集生效。
+- **单对话提示词注入**（`lib/context-engine.js`）：`saveSessionContext` 正式支持 `sessionPrompt`（`dsh-workspaces:session-prompt`，order 145）、`customBlocks` / `extraBlocks` 归一化与 `mergeOverrides`，并在上下文预览中计入 Token 预算。
+- **任务板边界**：前置任务必须存在且不能成环；失败不改版本；超过 500 条时只清理最早且未被引用的归档项；`status: "archived"` 可显式查询归档任务。
+- **无安装锚点环境**：模型目录与预设 / 门控兼容路径在缺少 DSH 安装锚点时仍可工作（含 `yaml` 回退与纯 Node 测试夹具）。
+
+### Tests
+- 发版前复跑（本次发布会话）：`npm test` 全部通过（exit 0，stderr 空；含 `main-orchestrator` 6/6、`isolated-mode` 9/9、`team-orchestration` 13/13），`npm run test:panels` 21/21 通过。
+- 代码贡献会话的完整回归（`_backup/qa1538-verified.log`）：44 项语法、95 项去重功能、31 项 Electron 复测；无安装锚点环境下离线套件 61 + 21 项亦全部通过。
+
+### Docs
+- `README.md`：版本徽章升至 `1.3.0`，新增「1.3.0 新增」章节（双模式、20 工具、跨空间团队、内置预设切换器、空间凭据与 App 设置、修复清单），并将大厅卡片、未发布标注更新为已发布口径。
+
 ## [1.2.1] - 2026-12-16
 
 ### Fixed

@@ -73,7 +73,7 @@ try {
   const mainCredPath = path.join(mainHome, '.credentials.yaml')
   const mainCredInit = 'version: 1\nrefs:\n  MAIN_SHARED_KEY: sk-main-1234567890\nrecords:\n  codex/main:\n    kind: grant\n    payload:\n      token: main-tok\n'
   writeFileAtomic(mainCredPath, mainCredInit)
-  if (installInfo.installAnchor) {
+  {
     const localCredPath = path.join(tmpRoot, 'space.credentials.local.yaml')
     const cred = new WorkspaceCredentialsProvider(null, {
       mainPath: mainCredPath,
@@ -94,8 +94,6 @@ try {
     assert.ok(cred.getSummary().localRefKeys.includes('SPACE_ONLY_KEY'))
     cred.dispose()
     console.log('  PASS  分层凭据读写与主文件零污染全部通过')
-  } else {
-    console.log('  SKIP  无本机 installAnchor，跳过 yaml 凭据单测')
   }
 
   // ── 2. 空间独占插件双向合并保护 + 未启用插件检索 ──
@@ -168,7 +166,7 @@ try {
     '        url: http://127.0.0.1:8888/mcp/',
     '',
   ].join('\n'))
-  if (installInfo.installAnchor) {
+  {
     const mainMcps = collectMainConfiguredMcpServers(mainHome, installInfo.installAnchor)
     const c7 = mainMcps.find((m) => m.server === 'context7')
     const hs = mainMcps.find((m) => m.server === 'hindsight')

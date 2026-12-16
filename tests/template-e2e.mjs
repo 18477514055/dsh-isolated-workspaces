@@ -241,7 +241,7 @@ try {
   const patchCPath = path.join(spaceCHome, 'profiles', 'web', 'cordis.patch.yml')
   fs.appendFileSync(patchCPath, '\n- id: permission\n  config:\n    defaultPreset: workspace-write\n')
   const installInfo = resolveDshInstall({})
-  if (installInfo.installAnchor) {
+  {
     const syncRes = syncAppSettingsFromMain({ space: spaceC, mainHome, installAnchor: installInfo.installAnchor })
     assert.equal(syncRes.ok, true)
     assert.equal(syncRes.presetsCopied, 0)
@@ -259,11 +259,9 @@ try {
     const afterRegen = fs.readFileSync(patchCPath, 'utf8')
     assert.ok(afterRegen.includes("process.env.DSH_PERMISSION_MODE ?? 'danger-full-access'"), '重载重生托管块后权限联动必须保持')
     console.log('  PASS  主界面全量设置同步、权限联动与防反覆盖全部验证通过')
-  } else {
-    console.log('  SKIP  无本机 DSH installAnchor，跳过 YAML 同步校验')
   }
 
-  console.log(installInfo.installAnchor ? '5/5 PASS' : '4/5 PASS, 1 SKIP')
+  console.log('5/5 PASS')
 } finally {
   safeRemoveDir(tmpRoot)
 }

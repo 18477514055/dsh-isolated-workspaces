@@ -22,8 +22,8 @@ console.log(`语法检查 ${checked} 项通过`)
 run(process.execPath, [process.env.npm_execpath, 'test'])
 run(process.execPath, ['--test', 'tests/client-panels.mjs'])
 run(process.execPath, ['tests/p4-patch-dryrun.mjs'])
-for (const file of ['p1-verify', 'template-e2e', 'v2-independent-dsh', 'main-orchestrator', 'p5-full-e2e']) {
+for (const file of ['p1-verify', 'template-e2e', 'v2-independent-dsh', 'main-orchestrator', 'team-orchestration', 'p5-full-e2e']) {
   console.log(`Electron: ${file}`)
-  run(executablePath, [`tests/${file}.mjs`], { ...process.env, ELECTRON_RUN_AS_NODE: '1' })
+  run(executablePath, [`tests/${file}.mjs`], { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_WS_REQUIRE_SCHEMA: '1' })
 }
 console.log('Desktop suite PASS')
