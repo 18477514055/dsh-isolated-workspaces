@@ -15,6 +15,8 @@ import {
   applyTemplateAppSettings,
   captureSpaceAppSettings,
   generateSpaceProfile,
+  readSpaceExclusivePlugins,
+  syncSharedPluginDataJunctions,
   syncAppSettingsFromMain,
 } from '../lib/generator.js'
 import { resolveDshInstall, resolveSpaceHome } from '../lib/paths.js'
@@ -38,12 +40,13 @@ writeJsonAtomic(path.join(mainHome, 'profiles', 'desktop', 'package.json'), {
 })
 
 try {
-  console.log('=== [1/4] 构造全维度已有空间并捕获 12 维完整模板 ===')
+  console.log('=== [1/5] 构造全维度已有空间并捕获 12 维完整模板 ===')
   const registry = new WorkspaceRegistry({ mainHome })
   const spaceA = registry.create({
     name: '全维度源空间',
     primaryDir: dirA,
     plugins: ['demo-plugin'],
+    keepAlive: true,
     allowedGroups: ['builtin:filesystem', 'mcp:context7'],
     allowedSkills: ['frontend-design'],
     allowedLocalTools: ['my_helper'],
@@ -51,6 +54,7 @@ try {
     guideSkillExtra: '源空间自定义必载技能补充段',
     models: {
       allowed: ['provider-a/model-1', 'provider-a/model-2'],
+      spaceCustomProviders: ['provider-a'],
       defaultModel: 'provider-a/model-1',
       allowSubagentOtherModels: true,
       subagentAllowedModels: ['provider-a/model-2'],
@@ -71,6 +75,12 @@ try {
   const spaceAHome = resolveSpaceHome(mainHome, spaceA.id)
   const patchAPath = path.join(spaceAHome, 'profiles', 'web', 'cordis.patch.yml')
   const rawPatchA = fs.readFileSync(patchAPath, 'utf8')
+  const pkgAPath = path.join(path.dirname(patchAPath), 'package.json')
+  const pkgA = JSON.parse(fs.readFileSync(pkgAPath, 'utf8'))
+  pkgA.dependencies['exclusive-test'] = '1.2.3'
+  pkgA.dependencies['@demo/disabled'] = '2.0.0'
+  pkgA.dsh.profile.bundles.push('exclusive-test')
+  writeJsonAtomic(pkgAPath, pkgA)
   const customAppYaml = '- id: ui-theme\n  config:\n    fontSize: 18\n    preference: dark\n'
   writeFileAtomic(patchAPath, `${rawPatchA.trimEnd()}\n\n${customAppYaml}`)
   ensureDir(path.join(spaceAHome, '.agent-presets'))
@@ -97,9 +107,22 @@ try {
   assert.equal(tpl.appSettings.presetFileCount, 1)
   console.log('  PASS  12 维全量配置与独立 App 设置/预设全部捕获进模板')
 
-  console.log('=== [2/4] 路径 A：第一步套用模板后直接创建新空间 ===')
+  console.log('=== [2/5] 路径 A：第一步套用模板后直接创建新空间 ===')
   const loadedTpl = registry.getTemplate('架构师全量模板')
   assert.ok(loadedTpl)
+  assert.equal(capturedApp.exclusivePlugins.length, 2)
+  assert.deepEqual(loadedTpl.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  assert.deepEqual(loadedTpl.models.spaceCustomProviders, ['provider-a'])
+  assert.equal(loadedTpl.keepAlive, true)
+  const onlyPlugins = registry.saveTemplate('only-plugins', { appSettings: { exclusivePlugins: capturedApp.exclusivePlugins } })
+  assert.deepEqual(onlyPlugins.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  assert.equal(registry.getTemplate('constructor'), null)
+  assert.throws(() => registry.importTemplate({ name: '__proto__' }), /保留键/)
+  const namesOnly = registry.saveTemplate('names-only', { appSettings: {
+    directMcpServers: ['test-server'], localCredentialKeys: ['TEST_REF'],
+  } })
+  assert.deepEqual(namesOnly.appSettings.directMcpServers, ['test-server'])
+  assert.deepEqual(namesOnly.appSettings.localCredentialKeys, ['TEST_REF'])
   const spaceB = registry.create({
     ...loadedTpl,
     id: undefined,
@@ -112,6 +135,9 @@ try {
   const applied = applyTemplateAppSettings({ mainHome, spaceId: spaceB.id, appSettings: loadedTpl.appSettings })
   assert.equal(applied.appliedYaml, true)
   assert.equal(applied.presetsRestored, 1)
+  assert.equal(applied.exclusivePluginsRestored, 2)
+  generateSpaceProfile({ space: spaceB, mainHome, createSnapshot: false })
+  assert.deepEqual(readSpaceExclusivePlugins({ mainHome, spaceId: spaceB.id }), capturedApp.exclusivePlugins)
 
   const spaceBHome = resolveSpaceHome(mainHome, spaceB.id)
   const patchBText = fs.readFileSync(path.join(spaceBHome, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
@@ -124,9 +150,14 @@ try {
   assert.equal(spaceB.context.mandatoryBlocks[0].title, '代码风格')
   assert.equal(spaceB.ledger.protocol, 'v4')
   assert.notEqual(spaceB.ledger.customMemoryRoot, spaceA.ledger.customMemoryRoot, '独立台账子目录应自动分配独立目录名')
+  const edited = registry.update(spaceB.id, { ledger: { autoInit: false }, context: { spacePrompt: 'changed' } })
+  assert.deepEqual(edited.ledger, { ...spaceB.ledger, autoInit: false })
+  assert.deepEqual(edited.context, { ...spaceB.context, spacePrompt: 'changed' })
+  registry.update(spaceB.id, { ledger: { mode: 'shared-primary' } })
+  assert.equal(registry.update(spaceB.id, { ledger: { mode: 'isolated-subdir' } }).ledger.customMemoryRoot, spaceB.ledger.customMemoryRoot)
   console.log('  PASS  套用模板直建空间 1:1 复刻全部 12 维配置与独立 App 设置')
 
-  console.log('=== [3/4] 路径 B：套用模板后微调部分字段再创建（不污染原模板） ===')
+  console.log('=== [3/5] 路径 B：套用模板后微调部分字段再创建（不污染原模板） ===')
   const spaceC = registry.create({
     ...loadedTpl,
     id: undefined,
@@ -155,6 +186,33 @@ try {
   assert.equal(exported.env.MY_SECRET_TOKEN, undefined, '导出模板必须剥离敏感环境变量')
   assert.deepEqual(exported.strippedEnvKeys, ['MY_SECRET_TOKEN'])
   assert.equal(exported.appSettings.presetFileCount, 1)
+  const imported = registry.importTemplate(JSON.parse(JSON.stringify(exported)))
+  assert.deepEqual(imported.template.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  const withLocal = registry.exportTemplate(spaceA.id, { appSettings: {
+    exclusivePlugins: [...capturedApp.exclusivePlugins, { name: 'local-demo', spec: `link:${dirA}` }],
+  } })
+  assert.deepEqual(withLocal.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  const linkedDir = path.join(tmpRoot, 'other-data')
+  ensureDir(linkedDir)
+  writeFileAtomic(path.join(linkedDir, 'outside.txt'), 'unchanged')
+  fs.symlinkSync(linkedDir, path.join(spaceBHome, '.agent-presets', 'external'), 'junction')
+  const restored = applyTemplateAppSettings({ mainHome, spaceId: spaceB.id, appSettings: {
+    agentPresets: { 'external/outside.txt': 'changed', 'nested/inside.txt': 'ok', '../escape': 'ignored', '/absolute': 'ignored' },
+  } })
+  assert.equal(restored.presetsRestored, 1)
+  assert.equal(fs.readFileSync(path.join(linkedDir, 'outside.txt'), 'utf8'), 'unchanged')
+  assert.equal(fs.readFileSync(path.join(spaceBHome, '.agent-presets', 'nested', 'inside.txt'), 'utf8'), 'ok')
+  const sibling = path.join(mainHome, 'plugin-data-other')
+  ensureDir(sibling)
+  const unrelated = path.join(spaceBHome, 'plugin-data', 'unrelated')
+  fs.symlinkSync(sibling, unrelated, 'junction')
+  const unlinked = syncSharedPluginDataJunctions({ mainHome, spaceHome: spaceBHome, sharedPluginData: [] })
+  assert.deepEqual(unlinked.unlinked, ['dsh-prompt-palette'])
+  assert.ok(fs.lstatSync(unrelated).isSymbolicLink())
+  fs.symlinkSync(linkedDir, path.join(spaceCHome, '.agent-presets'), 'junction')
+  assert.equal(captureSpaceAppSettings({ mainHome, spaceId: spaceC.id }).presetFileCount, 0)
+  ensureDir(path.join(mainHome, '.agent-presets'))
+  writeFileAtomic(path.join(mainHome, '.agent-presets', 'outside.txt'), 'main-preset')
   console.log('  PASS  脱敏导出保留全维度同时自动剥离敏感环境变量')
 
   console.log('=== [5/5] 主界面设置全量同步（含 permission 联动托管沙箱、ui-settings-account、防旧尾部条目反覆盖） ===')
@@ -186,6 +244,8 @@ try {
   if (installInfo.installAnchor) {
     const syncRes = syncAppSettingsFromMain({ space: spaceC, mainHome, installAnchor: installInfo.installAnchor })
     assert.equal(syncRes.ok, true)
+    assert.equal(syncRes.presetsCopied, 0)
+    assert.equal(fs.readFileSync(path.join(linkedDir, 'outside.txt'), 'utf8'), 'unchanged')
     assert.ok(syncRes.ids.includes('ui-settings-account'), '必须同步 ui-settings-account')
     assert.ok(syncRes.ids.includes('permission'), '必须同步 permission')
     assert.ok(syncRes.ids.includes('agent-loop'), '必须自动覆盖官方设置 agent-loop')
@@ -203,7 +263,7 @@ try {
     console.log('  SKIP  无本机 DSH installAnchor，跳过 YAML 同步校验')
   }
 
-  console.log('\n🎉 全维度模板与设置同步端到端测试 5/5 全部 PASS！')
+  console.log(installInfo.installAnchor ? '5/5 PASS' : '4/5 PASS, 1 SKIP')
 } finally {
   safeRemoveDir(tmpRoot)
 }

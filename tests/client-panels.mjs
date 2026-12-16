@@ -124,18 +124,20 @@ test('webview retries after a synchronous acquire failure and releases its lease
   assert.deepEqual(released, ['retry'])
 })
 
-test('all settings sections render; changing section preserves model draft', async t => {
+test('all settings sections render; changing section preserves model draft (ledger tab removed)', async t => {
   const f = fixture()
   t.after(f.close)
   await f.mount(f.SpaceSettingsPanel)
-  await f.click('模型与子代理白名单')
+  const navLabels = f.root().findAllByType('button').map(b => b.children.join(''))
+  assert.equal(navLabels.includes('项目台账记忆'), false, '空间设置侧栏已移除项目台账记忆页签')
+  await f.click('模型与提供商管理')
   await f.click('全选/反选本组')
-  for (const section of ['插件白名单', 'Skills 白名单', '目录与环境变量', '项目台账记忆', '空间详情与状态', '工具与 MCP 白名单']) {
+  for (const section of ['插件白名单', 'Skills 白名单', '目录与环境变量', '空间详情与状态', '工具与 MCP 白名单']) {
     await f.click(section)
-    assert.ok(f.root().findAllByType('button').length >= 8)
+    assert.ok(f.root().findAllByType('button').length >= 7)
   }
   await f.click('保存轻量工具白名单')
-  await f.click('模型与子代理白名单')
+  await f.click('模型与提供商管理')
   assert.match(f.text(), /已选 1/)
 })
 
@@ -148,7 +150,7 @@ for (const mode of ['main', 'space']) {
       if (mode === 'main') {
         await f.click('dshws-card')
         await f.click('下一步 →')
-      } else await f.click('模型与子代理白名单')
+      } else await f.click('模型与提供商管理')
       assert.match(f.text(), models.length ? /Example/ : /未自动探测到模型/)
       assert.doesNotMatch(f.text(), /保存轻量工具白名单/)
       if (mode === 'space') {
@@ -258,7 +260,7 @@ test('standalone create-template wizard saves template without directory', async
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 4, '大厅应展示 4 张功能卡（含创建工作空间模板）')
+  assert.equal(cards.length, 6, '大厅应展示 6 张功能卡（含创建工作空间模板、变更审批与历史中心、空间体检医生）')
   await act(async () => { cards[3].props.onClick() })
   assert.match(f.text(), /创建通用工作空间模板/)
   const nameInput = f.root().findAllByType('input').find(i => i.props.placeholder && i.props.placeholder.includes('通用研发模板'))
@@ -271,7 +273,7 @@ test('standalone create-template wizard saves template without directory', async
   assert.equal(JSON.parse(saveReq[1]).name, '通用研发模板')
 })
 
-test('hall events approval center renders pending events and dispatches resolution', async t => {
+test('hall events approval center renders pending events, history tab, and dispatches resolution', async t => {
   const f = fixture()
   t.after(f.close)
   f.responses['/events'] = {
@@ -287,16 +289,155 @@ test('hall events approval center renders pending events and dispatches resoluti
       payload: { count: 1 },
       actions: [{ id: 'enable-keepalive', label: '为该空间开启长期常驻', style: 'primary' }],
     }],
+    history: [{
+      id: 'eh-1',
+      eventId: 'evt-old',
+      spaceName: '测试空间',
+      title: '过往测试变更事件',
+      actionId: 'dismiss',
+      actionLabel: '确认仅留在本空间',
+      message: '已标记为已处理/忽略',
+      at: '2026-12-15T10:00:00.000Z',
+    }],
   }
   f.responses['/events/resolve'] = { ok: true, message: '已开启常驻' }
 
   await f.mount(f.WorkspaceHallMain)
+  assert.match(f.text(), /变更审批与历史中心/)
   assert.match(f.text(), /有 1 条跨空间变更事件等待审批/)
   await f.click('立即前往审批')
-  assert.match(f.text(), /变更事件与审批中心/)
+  assert.match(f.text(), /变更审批与历史中心/)
+  await f.click('过往历史记录 (1)')
+  assert.match(f.text(), /过往测试变更事件/)
+  await f.click('待处理事件 (1)')
   await f.click('为该空间开启长期常驻')
 
   const resolveReq = f.requests.find(([r]) => r === '/events/resolve')
   assert.ok(resolveReq, '应调用 /events/resolve 执行用户审批')
-  assert.equal(JSON.parse(resolveReq[1]).actionId, 'enable-keepalive')
+  const body = JSON.parse(resolveReq[1])
+  assert.equal(body.actionId, 'enable-keepalive')
+  assert.equal(body.actionLabel, '为该空间开启长期常驻')
+})
+
+test('select workspace cards show hardware metrics and inline reload/close buttons', async t => {
+  const f = fixture()
+  t.after(f.close)
+  f.responses['/spaces'] = {
+    ok: true,
+    spaces: [{
+      id: 'ws-live',
+      name: '运行中空间',
+      primaryDir: 'D:\\demo-proj',
+      extraDirs: [],
+      plugins: ['p1'],
+      allowedGroups: ['builtin:filesystem'],
+      keepAlive: true,
+      runtime: { state: 'running', busy: false, pid: 12345 },
+      dirHealth: { ok: true },
+    }],
+  }
+  f.responses['/spaces/metrics'] = {
+    ok: true,
+    metrics: {
+      'ws-live': { pid: 12345, memoryMB: 218.5, cpuPercent: 2.4, processCount: 3, uptimeMs: 125000, diskBytes: 15 * 1024 * 1024 },
+    },
+  }
+  f.responses['/spaces/reload'] = { ok: true, runtime: { state: 'running', port: 40002, launchUrl: 'http://127.0.0.1:40002/?token=x' } }
+
+  await f.mount(f.WorkspaceHallMain)
+  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
+  await act(async () => { cards[1].props.onClick() })
+  assert.match(f.text(), /内存 218\.5 MB/)
+  assert.match(f.text(), /CPU 2\.4%/)
+  assert.match(f.text(), /进程 3/)
+  assert.match(f.text(), /磁盘 15\.0 MB/)
+  assert.match(f.text(), /↻ 重载/)
+  assert.match(f.text(), /⏹ 关闭/)
+})
+
+test('space settings models tab supports adding space-exclusive custom provider', async t => {
+  const f = fixture([model])
+  t.after(f.close)
+  f.responses['/space-providers'] = { ok: true, providers: [] }
+  f.responses['/space-providers/save'] = { ok: true, provider: { id: 'my-relay' }, needsReload: true }
+
+  await f.mount(f.SpaceSettingsPanel)
+  await f.click('模型与提供商管理')
+  assert.match(f.text(), /本空间专属模型提供商/)
+  await f.click('＋ 添加空间专属模型提供商')
+  const inputs = f.root().findAllByType('input')
+  const idInput = inputs.find(i => i.props.placeholder === '如 my-relay')
+  const urlInput = inputs.find(i => i.props.placeholder === 'https://api.example.com/v1')
+  const keyInput = inputs.find(i => i.props.placeholder === 'sk-...')
+  const modelsTa = f.root().findAllByType('textarea').find(ta => ta.props.placeholder && ta.props.placeholder.includes('gpt-4o-mini'))
+  await act(async () => {
+    idInput.props.onChange({ target: { value: 'my-relay' } })
+    urlInput.props.onChange({ target: { value: 'https://relay.example.com/v1' } })
+    keyInput.props.onChange({ target: { value: 'sk-test-secret' } })
+    modelsTa.props.onChange({ target: { value: 'my-model | My Model' } })
+  })
+  await f.click('保存提供商')
+  const saveReq = f.requests.find(([r]) => r === '/space-providers/save')
+  assert.ok(saveReq, '应提交 /space-providers/save')
+  const payload = JSON.parse(saveReq[1])
+  assert.equal(payload.provider.id, 'my-relay')
+  assert.equal(payload.provider.baseURL, 'https://relay.example.com/v1')
+  assert.equal(payload.provider.models[0].id, 'my-model')
+})
+
+test('hall card #6 SpaceDoctorView renders saved reports and runs new check', async t => {
+  const f = fixture()
+  t.after(f.close)
+  const sampleReport = {
+    reportId: 'dr-10001-abc',
+    checkedAt: '2026-12-16T01:20:00.000Z',
+    source: 'ai-tool',
+    scopeLabel: '全部空间 (1)',
+    checkedCount: 1,
+    overallHealth: 'warning',
+    reports: [{
+      spaceId: 'ws-a',
+      spaceName: '示例空间',
+      health: 'warning',
+      runtimeState: 'running',
+      metrics: { memoryMB: 160, cpuPercent: 1.5, diskBytes: 8 * 1024 * 1024 },
+      summary: { errors: 0, warnings: 1, pendingEvents: 0, exclusivePlugins: 0, directMcpServers: 1, scheduledTasks: 0, snapshotsAvailable: 2 },
+      findings: [{ severity: 'warning', code: 'missing_plugins', title: '1 个白名单插件已在主界面移除', detail: '失效插件：old-pkg', fixAction: 'prune_missing_plugins' }],
+      suggestedFixes: [{ action: 'prune_missing_plugins', spaceId: 'ws-a', reason: '1 个白名单插件已在主界面移除' }],
+    }],
+  }
+  f.responses['/doctor/reports?limit=100'] = {
+    ok: true,
+    reportsDir: 'D:\\mock-dsh\\plugin-data\\dsh-isolated-workspaces\\doctor-reports',
+    reports: [{
+      reportId: sampleReport.reportId,
+      checkedAt: sampleReport.checkedAt,
+      source: 'ai-tool',
+      scopeLabel: '全部空间 (1)',
+      checkedCount: 1,
+      overallHealth: 'warning',
+      totalErrors: 0,
+      totalWarnings: 1,
+      appliedFixCount: 0,
+      spaceIds: ['ws-a'],
+    }],
+    latestReport: sampleReport,
+  }
+  f.responses['/doctor/run'] = {
+    ok: true,
+    report: { ...sampleReport, reportId: 'dr-10002-def', overallHealth: 'healthy', reports: [{ ...sampleReport.reports[0], health: 'healthy', findings: [], suggestedFixes: [] }] },
+    reports: [{ reportId: 'dr-10002-def', checkedAt: '2026-12-16T01:25:00.000Z', source: 'ui', scopeLabel: '全部空间 (1)', checkedCount: 1, overallHealth: 'healthy', totalErrors: 0, totalWarnings: 0, appliedFixCount: 0, spaceIds: ['ws-a'] }],
+  }
+
+  await f.mount(f.WorkspaceHallMain)
+  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
+  assert.equal(cards.length, 6)
+  await act(async () => { cards[5].props.onClick() })
+  assert.match(f.text(), /空间体检医生/)
+  assert.match(f.text(), /1 个白名单插件已在主界面移除/)
+  assert.match(f.text(), /修复：清理失效插件/)
+  await f.click('🩺 立即全面体检')
+  const runReq = f.requests.find(([r]) => r === '/doctor/run')
+  assert.ok(runReq, '点击立即全面体检应提交 /doctor/run')
+  assert.match(f.text(), /全部 8 项健康体检通过/)
 })

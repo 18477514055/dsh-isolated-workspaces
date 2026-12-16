@@ -2,6 +2,45 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **主界面 AI 编排：12 个单职责工具**（`lib/main-orchestrator-tools.js`）：
+  - `workspaces_list` / `workspaces_catalog` / `workspaces_create` / `workspaces_update` / `workspaces_lifecycle` / `workspaces_archive_delete` / `workspaces_templates` / `workspaces_events` / `workspaces_doctor` / `workspaces_sessions` / `workspaces_delegate` / `workspaces_delegate_status`，主界面任意对话都能枚举资产、挑现有模型写白名单、创建/克隆/套模板微调、增量改配置、启停/重载/安全模式、归档/软删除、管理模板、审批事件、体检、检索会话与委托任务。
+  - 工具不登记为 Tool Gate 的 `plugin:*` 组，留在 `ungrouped`（模板与存量会话白名单都放行 `ungrouped`），解决新工具被旧白名单集体隐藏的问题；原有三层工具模型（全局接入 → 空间白名单 → 对话选择）不变。
+  - 配套按需技能 `dsh-workspace-architect` 自动同步至 `~/.dsh/skills/`。
+  - 一次性 `confirmToken` 硬令牌二次确认（删除/软删除/删模板/强关活跃或带定时任务空间；带 TTL、绑定动作与目标）；`workspaces_update` 修改前自动快照。
+- **空间体检医生**（`lib/space-doctor.js`，`workspaces_doctor`）：默认只读诊断目录健康、崩溃 `stderr`、硬件占用、失效插件、离线共享 MCP、挂起审批、配置语法（只验 YAML 结构、不执行 `!!js`）与分层凭据概况；报告持久化到 `plugin-data/dsh-isolated-workspaces/doctor-reports/`；仅显式 `autoFix` / 指定动作时执行安全修复并先拍快照；不自动删除新空锁、主界面锁与非空锁。
+- **跨空间会话检索与远程委托**（`lib/space-delegate.js`）：
+  - `workspaces_sessions`：运行态走 `sessionController.list()`，休眠态多帧 Zstd 解压 `session.v4.jsonl.zstd` + v4 事件解析，支持列表、关键词搜索与摘要读取。
+  - `workspaces_delegate` / `workspaces_delegate_status`：`sync`（默认 180s，可调至 600s，超时平滑转异步并返回 `sessionId`）与 `async`；支持新建委托对话或续聊已有 `sessionId`、多空间并行；休眠空间按需拉起且不自动休眠；在目标空间的沙箱、MCP、模型、插件与台账中真实执行并留下会话记录；绝不抢切前端视图；目标空间无跨空间工具，单向委托树防递归。
+  - 空间侧 `/internal/delegate/*` 采用 `x-workspace-token`（`timingSafeEqual`）+ 登录 Cookie 双重鉴权。
+- **大厅第 5 张独立卡片「变更审批与历史中心」**：审批中心持久化 200 条历史并升格为独立入口卡片。
+
+### Changed
+- **7 项体验升级**：
+  - 工作空间卡片展示实时进程树硬件指标（RAM MB / CPU% / 进程数 / 运行时长 / 磁盘占用），并带卡片级「启动/进入」「↻ 重载」「⏹ 关闭」「详情」按钮；
+  - 模型与提供商管理收口至「空间设置 → 模型与提供商管理」，支持空间专属 Provider 增/改/删，API Key 仅原子写入空间 `.credentials.local.yaml`；`model-guard` 同步过滤官方模型页的越权项；
+  - 上下文详情弹窗拉宽至 `min(1680px, 96vw)`；左侧空间列表可直接启动休眠空间；移除空间设置里多余的「项目台账记忆」页签；`skills-guard` 自动放行空间本地非软链自建 Skill。
+- **白名单驱动连接器 MCP 行**：原生适配 `0.3.0-rc.2` `@deepseek-ai/dsh-mcp-manager/server`，按 `allowedGroups` 动态初始化/增减；主界面已启用走共享池代理、未启用自动直连、空间独属 MCP 永久保留；空间直连优先、同名共享池代理退让。
+- **主界面设置全量同步**：覆盖全部官方 `@deepseek-ai/*` 设置项并兜底 `locale-cache`，托管块 `sandbox-policy`/`approval` 与 `permission.defaultPreset` 联动；写入时剔除外部重复旧条目防反覆盖。
+- **兼容 Purge 解包宿主与 ASAR 双布局**：`lib/paths.js`、`lib/host-manager.js`、`lib/index.js`、`tools/patch-desktop.mjs`、`tools/unpatch-desktop.mjs` 自动识别 `resources/app` 与 `app.asar`，解包态幂等修补 `resources/app/lib/{main.js,preload-app.cjs}`，回滚遇外部补丁走 `marker-strip` 保全。
+
+### Fixed
+- **Host 生命周期**：按 `agents.turnBoundaryOf` 与按所有者 `jobs.list` 去重判断忙碌，补齐忙碌刷新与延迟休眠复核；重开使旧计时器失效；探测未知不自动停止；忙碌时保护模式切换、重载、界面归档/删除；限制启动日志缓存。
+- **跨空间委托**：修复多帧 Zstd、v4 事件、明文精确查找、实际控制器返回结构、超时、等待输入、游标去重与取消错误。
+- **编排实现**：创建即启动时重新生成带内部认证的配置；复用保活实例时取消倒计时；克隆不共享独立台账目录；无效直连配置先检查再改名；工具定义使用官方扁平注册契约；回执去除运行登录链接与错误尾部并遮盖常见敏感环境变量。
+- **注册表与生成器**：修复模板元数据丢失、局部更新覆盖、独占插件与预设还原及联接边界；修复修后编排工具被旧 Tool Gate 白名单隐藏的问题。
+- 修复共享模型编辑器白屏遗留问题，补齐 `PanelErrorBoundary` 与更完整的面板恢复覆盖。
+
+### Tests
+- 新增 `tests/main-orchestrator.mjs`（6 项）与 `tests/desktop-suite.mjs`（`npm run test:desktop`：语法 + Node 全套 + React 面板 + P4 补丁副本 + Electron 五套 E2E）。
+- 合计：语法 40/40；Node 39 项（P2 4 + P3 3 + V1.1 5 + host-audit 9 + template-e2e 5 + v2-independent-dsh 7 + main-orchestrator 6）；React 面板 17/17；P4 补丁 5/5；Electron P1 5/5、P5 3/3，另重复验证模板 5/5、独立空间 7/7、主编排 6/6。按顶层项计 87 次通过，去重 69 项（不含语法）。
+- **未测边界**：完整对话生成/等待/取消在自动化测试中用本地 HTTP + 模拟控制器验证，未调用付费模型；未在其他操作系统复测。
+
+### Docs
+- 更新 `README.md`（版本徽章、1.2.0 能力、五张卡片、测试步骤、文档索引）、`docs/架构-工作空间-v1.md`（新增第八节 1.2.0 增量）；新增 `docs/主界面编排与跨空间委托.md` 与 `docs/工作空间修复与实测-20261216.md`。
+
 ## [1.1.0] - 2026-12-15
 
 ### Added

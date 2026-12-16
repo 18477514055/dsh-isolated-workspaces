@@ -61,10 +61,62 @@ function fixture(t) {
       assert.equal(result?.ok, expectedStatus === 200)
       return result
     }
-    return { call, manager: ctx.workspacesManager?.hostManager }
+    return { call, ctx, manager: ctx.workspacesManager?.hostManager }
   }
   return { id, dirs, registry, mount }
 }
+
+test('活动探测覆盖第零序号回合、会话任务及重复的无主任务', async t => {
+  const { ctx, call } = fixture(t).mount('space')
+  ctx.agents = { list: () => [{ id: 'a', session: {} }, { id: 'b', session: {} }], turnBoundaryOf: () => ({ openTurnStartSeq: 0 }) }
+  ctx.jobs = { list: id => [{ id: 'global', status: 'running' }, { id, status: id === 'b' ? 'stopping' : 'completed' }] }
+  const data = await call('/activity')
+  assert.equal(data.activeTurns, 2)
+  assert.deepEqual(data.activeJobs.map(j => j.id), ['global', 'b'])
+  assert.equal(data.busy, true)
+})
+
+test('延迟关闭复查新任务，重开后迟到的探测不得终止进程', async t => {
+  const { id, mount } = fixture(t)
+  const { manager } = mount('main')
+  const inst = { spaceId: id, state: 'running', safeMode: false, busy: false }
+  manager.instances.set(id, inst)
+  manager.keepAliveMs = 10
+  let stops = 0, probes = 0
+  manager.stop = async () => { stops++ }
+  function deferred() {
+    const d = {}
+    d.promise = new Promise((resolve, reject) => Object.assign(d, { resolve, reject }))
+    return d
+  }
+  const pending = deferred()
+  const started = deferred()
+  manager.inspectSpaceActivity = async () => {
+    if (++probes === 3) { started.resolve(); return pending.promise }
+    return { hasBlockingWork: probes === 2 }
+  }
+  const timeout = setTimeout(() => started.reject(new Error('缺少二次复查')), 1500)
+  t.after(() => { clearTimeout(timeout); clearTimeout(inst.keepAliveTimer); manager.instances.clear() })
+  await manager.closeTab(id)
+  await started.promise
+  await manager.start(id)
+  pending.resolve({ hasBlockingWork: false })
+  await tick()
+  assert.equal(stops, 0)
+  assert.equal(inst.state, 'running')
+})
+
+test('忙碌时禁止通过重载、模式切换、归档或删除间接停机', async t => {
+  const { id, mount, registry } = fixture(t)
+  const { manager, call } = mount('main')
+  manager.instances.set(id, { state: 'running', busy: true, safeMode: false })
+  await assert.rejects(manager.reload(id), /空闲/)
+  await assert.rejects(manager.start(id, { safeMode: true }), /空闲/)
+  await call('/spaces/archive', { id, archived: true }, 500)
+  await call('/spaces/delete', { id }, 500)
+  assert.equal(registry.get(id).archived, false)
+  assert.equal(manager.getStatus(id).state, 'running')
+})
 
 test('上下文重置要求明确作用域与有效对话 ID', async t => {
   const { mount } = fixture(t)

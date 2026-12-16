@@ -27,7 +27,10 @@ extensions
 _research/
 docs/问答报告-需求对齐.md
 docs/问答报告-独立DSH演进对齐.md
+docs/问答报告-主界面AI编排与跨空间委托对齐.md
+docs/验收测试报告-*.md
 docs/白屏审计-2026-12-15.md
+docs/解包宿主与Purge兼容修复记录-2026-12-15.md
 docs/P0-探针实测结论.md
 docs/架构-工作空间-v0.md
 node_modules/

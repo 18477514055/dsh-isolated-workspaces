@@ -93,7 +93,7 @@ try {
     name: '空间 Alpha',
     primaryDir: dirA,
     extraDirs: [dirB],
-    plugins: ['dsh-mcp-connector'], // 故意勾选，验证生成器会强制剔除原生 MCP connector
+    plugins: ['dsh-mcp-connector'], // 显式勾选：普通模式保留，安全模式移除
     allowedGroups: ['mcp:context7'],
     models: {
       allowed: ['deepseek-official/deepseek-flash'],
@@ -135,9 +135,9 @@ try {
   assert.ok(fs.existsSync(path.join(dirA, '.dsh-ledger.json')))
   console.log('✓ [1/5] 注册表测试全部通过')
 
-  console.log('=== [2/5] 测试配置生成器（幂等保留手改 / 快照回滚 / 安全模式 / 三处原生 MCP 清零） ===')
+  console.log('=== [2/5] 测试配置生成器（幂等保留手改 / 快照回滚 / 安全模式 / 连接器） ===')
   const gen1 = generateSpaceProfile({ space: s1, mainHome, installAnchor: install.installAnchor })
-  assert.ok(!gen1.bundles.includes('dsh-mcp-connector'), '必须剔除原生 dsh-mcp-connector')
+  assert.ok(gen1.bundles.includes('dsh-mcp-connector'), '应保留已选连接器')
   assert.ok(!gen1.bundles.includes('@deepseek-ai/dsh-desktop-host'), '必须剔除 desktop-host')
   assert.ok(gen1.bundles.includes('dsh-isolated-workspaces'), '必须包含 dsh-isolated-workspaces')
 
@@ -148,6 +148,7 @@ try {
   // 二次生成应保留用户标记并产生快照
   const gen2 = generateSpaceProfile({ space: s1, mainHome, safeMode: true, installAnchor: install.installAnchor })
   assert.ok(gen2.snapshotDir && fs.existsSync(gen2.snapshotDir), '二次生成应创建快照')
+  assert.ok(!gen2.bundles.includes('dsh-mcp-connector'))
   const patchAfter = fs.readFileSync(patchPath, 'utf8')
   assert.ok(patchAfter.includes('USER_HAND_EDITED_MARKER_OK'), '必须保留托管块外的用户手改内容')
   assert.ok(patchAfter.includes('safeMode: true'), '安全模式标记应写入')
@@ -163,6 +164,7 @@ try {
   const credProvider = new WorkspaceCredentialsProvider(null, {
     mainPath: mainCredPath,
     localPath: localCredPath,
+    strictReadOnly: true,
     watch: false,
     installAnchor: install.installAnchor,
   })
@@ -272,12 +274,14 @@ try {
   assert.equal(info1.spaceId, 'ws-alpha')
   assert.equal(info1.extraDirs.length, 1)
   assert.equal(info1.services.credentialsConfigured, true, 'ws-alpha 应实时读到主 home 的 DEEPSEEK_API_KEY')
-  assert.equal(info1.services.credentialsWritable, false, 'ws-alpha 凭据必须为只读映射')
+  assert.equal(info1.services.credentialsWritable, true)
+  assert.equal(info1.services.credentialsMainReadOnly, true)
   assert.equal(info1.services.sandboxRunner, 'windows-acl', 'ws-alpha 应挂载零补丁多根 windows-acl 沙箱')
   assert.equal(info2.ok, true)
   assert.equal(info2.spaceId, 'ws-beta')
   assert.equal(info2.services.credentialsConfigured, true, 'ws-beta 应实时读到主 home 的 DEEPSEEK_API_KEY')
-  assert.equal(info2.services.credentialsWritable, false, 'ws-beta 凭据必须为只读映射')
+  assert.equal(info2.services.credentialsWritable, true)
+  assert.equal(info2.services.credentialsMainReadOnly, true)
 
   // 关键验证：双空间启动并完成 Web 登录后，主 home .credentials.yaml 依然 0 污染，且各自局部文件独立落盘、不生成 .credentials.yaml
   assert.equal(fs.readFileSync(mainCredPath, 'utf8'), initialMainCredContent, '双空间登录后主 home 凭据必须零污染')

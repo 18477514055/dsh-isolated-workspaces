@@ -25,8 +25,8 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const PLUGIN_ROOT = path.resolve(__dirname, '..')
 
-const PATCH_MARKER_START = '/* <<< dsh-workspaces:desktop-patch:start >>> */'
-const PATCH_MARKER_END = '/* <<< dsh-workspaces:desktop-patch:end >>> */'
+export const PATCH_MARKER_START = '/* <<< dsh-workspaces:desktop-patch:start >>> */'
+export const PATCH_MARKER_END = '/* <<< dsh-workspaces:desktop-patch:end >>> */'
 const PATCH_REVISION = 2
 const PATCH_REV_MARKER = `/* dsh-workspaces-patch-rev:${PATCH_REVISION} */`
 const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii')
@@ -34,11 +34,77 @@ const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii')
 export function defaultDesktopPaths() {
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
   const appDir = path.join(localAppData, 'Programs', 'DeepSeek Harness')
+  const resourcesDir = path.join(appDir, 'resources')
   return {
     appDir,
     exePath: path.join(appDir, 'DeepSeek Harness.exe'),
-    asarPath: path.join(appDir, 'resources', 'app.asar'),
+    resourcesDir,
+    unpackedAppDir: path.join(resourcesDir, 'app'),
+    asarPath: path.join(resourcesDir, 'app.asar'),
     backupDir: path.join(PLUGIN_ROOT, '_backup'),
+  }
+}
+
+/**
+ * 解析当前桌面补丁目标模式：
+ * - `unpacked`：已解包目录 `resources/app`（如安装了 dsh-purge-community 并应用宿主补丁后的常见布局），
+ *   直接修补 `lib/main.js` 与 `lib/preload-app.cjs`，绝不改写 `app.asar`（避免破坏 Purge 的 signedSidecars 校验）。
+ * - `asar`：官方密封 `resources/app.asar` 归档布局。
+ */
+export function resolvePatchTarget(opts = {}) {
+  const defaults = defaultDesktopPaths()
+  if (opts.appDir) {
+    const dir = path.resolve(opts.appDir)
+    return { mode: 'unpacked', targetPath: dir, unpackedAppDir: dir, asarPath: null }
+  }
+  if (opts.asarPath) {
+    const p = path.resolve(opts.asarPath)
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+        return { mode: 'unpacked', targetPath: p, unpackedAppDir: p, asarPath: null }
+      }
+    } catch {}
+    return { mode: 'asar', targetPath: p, asarPath: p, unpackedAppDir: null }
+  }
+
+  const hasAsarFile = (() => {
+    try {
+      return fs.existsSync(defaults.asarPath) && fs.statSync(defaults.asarPath).isFile()
+    } catch {
+      return false
+    }
+  })()
+  const hasUnpackedMain = fs.existsSync(path.join(defaults.unpackedAppDir, 'lib', 'main.js'))
+
+  if (hasUnpackedMain && !hasAsarFile) {
+    return {
+      mode: 'unpacked',
+      targetPath: defaults.unpackedAppDir,
+      unpackedAppDir: defaults.unpackedAppDir,
+      asarPath: defaults.asarPath,
+    }
+  }
+  if (hasAsarFile) {
+    return {
+      mode: 'asar',
+      targetPath: defaults.asarPath,
+      asarPath: defaults.asarPath,
+      unpackedAppDir: defaults.unpackedAppDir,
+    }
+  }
+  if (hasUnpackedMain) {
+    return {
+      mode: 'unpacked',
+      targetPath: defaults.unpackedAppDir,
+      unpackedAppDir: defaults.unpackedAppDir,
+      asarPath: defaults.asarPath,
+    }
+  }
+  return {
+    mode: 'asar',
+    targetPath: defaults.asarPath,
+    asarPath: defaults.asarPath,
+    unpackedAppDir: defaults.unpackedAppDir,
   }
 }
 
@@ -586,17 +652,98 @@ export function patchPreloadSource(source, opts = {}) {
 }
 
 /**
- * 执行补丁安装（含 Fuse 校验、跨版本升级、自动备份、SHA-256 清单、原子替换）。
+ * 执行补丁安装（自动兼容已解包 `resources/app` 与密封 `app.asar` 双模式；含 Fuse 校验、跨版本升级、自动备份、SHA-256 清单、原子替换）。
  */
 export function applyDesktopPatch(opts = {}) {
   const defaults = defaultDesktopPaths()
-  const asarPath = path.resolve(opts.asarPath || defaults.asarPath)
+  const target = resolvePatchTarget(opts)
   const exePath = opts.exePath !== undefined ? opts.exePath : defaults.exePath
   const backupDir = path.resolve(opts.backupDir || defaults.backupDir)
   const force = Boolean(opts.force)
 
+  // ── 分支 A：已解包目录 resources/app 模式（与 dsh-purge-community 天然共存，不改写 app.asar） ──
+  if (target.mode === 'unpacked') {
+    const appDir = target.targetPath
+    const mainPath = path.join(appDir, 'lib', 'main.js')
+    const prePath = path.join(appDir, 'lib', 'preload-app.cjs')
+    if (!fs.existsSync(mainPath) || !fs.existsSync(prePath)) {
+      throw new Error(`未在解包目录中找到 lib/main.js 或 lib/preload-app.cjs: ${appDir}`)
+    }
+
+    const mainSrc = fs.readFileSync(mainPath, 'utf8')
+    const preSrc = fs.readFileSync(prePath, 'utf8')
+    const wasAlreadyPatched = mainSrc.includes(PATCH_MARKER_START) || preSrc.includes(PATCH_MARKER_START)
+    const patchedMain = patchMainJsSource(mainSrc, { force })
+    const patchedPre = patchPreloadSource(preSrc, { force })
+
+    if (!patchedMain.changed && !patchedPre.changed) {
+      return { ok: true, mode: 'unpacked', alreadyPatched: true, patchRevision: PATCH_REVISION, appDir, targetPath: appDir }
+    }
+
+    fs.mkdirSync(backupDir, { recursive: true })
+    const unpackedOrigDir = path.join(backupDir, 'unpacked-orig')
+    fs.mkdirSync(unpackedOrigDir, { recursive: true })
+    const stateFile = path.join(backupDir, 'patch-state.json')
+    const prevState = fs.existsSync(stateFile)
+      ? (() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { return {} } })()
+      : {}
+
+    const writeAtomicUtf8 = (dest, content) => {
+      const tmp = `${dest}.dshws-patch-${process.pid}.tmp`
+      fs.writeFileSync(tmp, content, 'utf8')
+      fs.renameSync(tmp, dest)
+    }
+
+    const mainClean = patchedMain.cleanSource ?? stripPatchedSource(mainSrc, 'main')
+    const preClean = patchedPre.cleanSource ?? stripPatchedSource(preSrc, 'preload')
+    const bakMain = path.join(unpackedOrigDir, 'main.js')
+    const bakPre = path.join(unpackedOrigDir, 'preload-app.cjs')
+
+    if (!wasAlreadyPatched || !fs.existsSync(bakMain)) {
+      writeAtomicUtf8(bakMain, mainClean)
+    }
+    if (!wasAlreadyPatched || !fs.existsSync(bakPre)) {
+      writeAtomicUtf8(bakPre, preClean)
+    }
+
+    const origMainSha = sha256File(bakMain)
+    const origPreSha = sha256File(bakPre)
+
+    if (patchedMain.changed) writeAtomicUtf8(mainPath, patchedMain.source)
+    if (patchedPre.changed) writeAtomicUtf8(prePath, patchedPre.source)
+
+    const patchedMainSha = sha256File(mainPath)
+    const patchedPreSha = sha256File(prePath)
+
+    const state = {
+      ...prevState,
+      version: 2,
+      mode: 'unpacked',
+      patchRevision: PATCH_REVISION,
+      patchedAt: new Date().toISOString(),
+      appDir,
+      unpackedOrigDir,
+      files: {
+        'lib/main.js': { originalSha256: origMainSha, patchedSha256: patchedMainSha },
+        'lib/preload-app.cjs': { originalSha256: origPreSha, patchedSha256: patchedPreSha },
+      },
+    }
+    fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+
+    return {
+      ok: true,
+      mode: 'unpacked',
+      alreadyPatched: false,
+      upgradedFromPrevious: wasAlreadyPatched,
+      targetPath: appDir,
+      ...state,
+    }
+  }
+
+  // ── 分支 B：官方密封 app.asar 模式 ──
+  const asarPath = target.targetPath
   if (!fs.existsSync(asarPath)) {
-    throw new Error(`未找到目标 app.asar: ${asarPath}`)
+    throw new Error(`未找到目标 app.asar 或解包目录 resources/app: ${asarPath}`)
   }
 
   if (exePath && fs.existsSync(exePath)) {
@@ -616,7 +763,7 @@ export function applyDesktopPatch(opts = {}) {
   const patchedPre = patchPreloadSource(preSrc, { force })
 
   if (!patchedMain.changed && !patchedPre.changed) {
-    return { ok: true, alreadyPatched: true, patchRevision: PATCH_REVISION, asarPath }
+    return { ok: true, mode: 'asar', alreadyPatched: true, patchRevision: PATCH_REVISION, asarPath, targetPath: asarPath }
   }
 
   fs.mkdirSync(backupDir, { recursive: true })
@@ -665,7 +812,8 @@ export function applyDesktopPatch(opts = {}) {
   fs.renameSync(tmpAsar, asarPath)
 
   const state = {
-    version: 1,
+    version: 2,
+    mode: 'asar',
     patchRevision: PATCH_REVISION,
     patchedAt: new Date().toISOString(),
     asarPath,
@@ -675,30 +823,48 @@ export function applyDesktopPatch(opts = {}) {
   }
   fs.writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
 
-  return { ok: true, alreadyPatched: false, upgradedFromPrevious: wasAlreadyPatched, ...state }
+  return { ok: true, mode: 'asar', alreadyPatched: false, upgradedFromPrevious: wasAlreadyPatched, targetPath: asarPath, ...state }
 }
 
 /**
- * 只读检查当前补丁与 Fuse 状态。
+ * 只读检查当前补丁与 Fuse 状态（自动识别解包目录 `resources/app` 与密封 `app.asar`）。
  */
 export function checkDesktopPatchStatus(opts = {}) {
   const defaults = defaultDesktopPaths()
-  const asarPath = path.resolve(opts.asarPath || defaults.asarPath)
+  const target = resolvePatchTarget(opts)
   const exePath = opts.exePath !== undefined ? opts.exePath : defaults.exePath
   const fuse = inspectElectronAsarIntegrityFuse(exePath)
+  let exists = false
   let patched = false
   let patchRevision = 0
-  if (fs.existsSync(asarPath)) {
-    const mainSrc = readAsarEntryUtf8(asarPath, 'lib/main.js')
-    patched = mainSrc.includes(PATCH_MARKER_START)
-    if (patched) {
-      const m = mainSrc.match(/dsh-workspaces-patch-rev:(\d+)/)
-      patchRevision = m ? Number(m[1]) : 1
+  if (target.mode === 'unpacked') {
+    const mainPath = path.join(target.targetPath, 'lib', 'main.js')
+    exists = fs.existsSync(mainPath)
+    if (exists) {
+      const mainSrc = fs.readFileSync(mainPath, 'utf8')
+      patched = mainSrc.includes(PATCH_MARKER_START)
+      if (patched) {
+        const m = mainSrc.match(/dsh-workspaces-patch-rev:(\d+)/)
+        patchRevision = m ? Number(m[1]) : 1
+      }
+    }
+  } else {
+    exists = fs.existsSync(target.targetPath)
+    if (exists) {
+      const mainSrc = readAsarEntryUtf8(target.targetPath, 'lib/main.js')
+      patched = mainSrc.includes(PATCH_MARKER_START)
+      if (patched) {
+        const m = mainSrc.match(/dsh-workspaces-patch-rev:(\d+)/)
+        patchRevision = m ? Number(m[1]) : 1
+      }
     }
   }
   return {
-    asarPath,
-    exists: fs.existsSync(asarPath),
+    mode: target.mode,
+    targetPath: target.targetPath,
+    asarPath: target.asarPath || defaults.asarPath,
+    appDir: target.unpackedAppDir || defaults.unpackedAppDir,
+    exists,
     patched,
     patchRevision,
     latestRevision: PATCH_REVISION,

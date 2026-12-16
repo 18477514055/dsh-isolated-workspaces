@@ -31,6 +31,8 @@ import { fileURLToPath } from 'node:url'
 
 import { safeRemoveDir } from '../lib/fs-utils.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
+import { installMainOrchestratorTools } from '../lib/main-orchestrator-tools.js'
+import { callSpaceInternalDelegate } from '../lib/space-delegate.js'
 import { resolveDshInstall } from '../lib/paths.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
 
@@ -237,6 +239,14 @@ try {
     return r.json()
   }
 
+  // 校验真实空间 Host 的 /health 无任何挂载/工具注册失败（包括 6 个 workspace_* 管理工具）
+  const health = await apiGet('/health')
+  const activity = await hostManager.inspectSpaceActivity('ws-e2e')
+  assert.equal(activity.unknown, false, '主 Host 必须能独立认证并探测已登录的空间')
+  assert.equal(activity.hasBlockingWork, false)
+  assert.equal((await apiGet('/activity')).busy, false)
+  assert.deepEqual(health.failures, [], `真实空间 Host 不应有任何挂载或工具注册失败: ${JSON.stringify(health.failures)}`)
+
   // 等待内置异步台账挂载完成
   let spaceInfo = null
   for (let i = 0; i < 15; i++) {
@@ -290,6 +300,31 @@ try {
   assert.ok(html.includes('__DSH_BOOT__'))
 
   await hostManager.stopAll()
+  // 仅替代工具注册容器；执行器、配置生成、空间进程及内部鉴权均走真路径。
+  const tools = new Map()
+  const svc = { register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } }
+  const orch = installMainOrchestratorTools({
+    ctx: { get: key => key === 'tools' ? svc : undefined }, mainHome, registry, hostManager,
+    config: { installAnchor: install.installAnchor },
+  })
+  try {
+    assert.equal(tools.size, 12)
+    const result = await tools.get('workspaces_create').execute({
+      name: 'isolated-create', primaryDir: dirPrimary, startAfterCreate: true, safeMode: true,
+      ledger: { autoInit: false }, syncAppSettingsFromMain: false,
+    }, {})
+    assert.ok(result.ok, result.error)
+    assert.ok(!result.text.includes('?token='))
+    const spaceId = JSON.parse(result.data).space.id
+    const inst = hostManager.instances.get(spaceId)
+    const sessions = await callSpaceInternalDelegate({ hostManager, spaceId, subroute: 'sessions', method: 'GET', timeoutMs: 8000 })
+    assert.ok(Array.isArray(sessions.sessions))
+    const info = await fetch(`${inst.origin}/dsh-isolated-workspaces/space-info`, { headers: { cookie: inst._internalCookie } })
+    assert.equal((await info.json()).safeMode, true)
+    const stopped = await tools.get('workspaces_lifecycle').execute({ spaceId, action: 'stop' }, {})
+    assert.equal(JSON.parse(stopped.data).runtime.state, 'stopped')
+    console.log('✓ 编排创建即启动、安全模式、内部委托会话查询、空闲停止通过')
+  } finally { orch.dispose() }
   console.log('✓ [3/3] 真实空间 Host 全栈 E2E 验收 100% 通过！')
   console.log('\n🎉🎉🎉 P5 全量端到端综合集成验收全部 PASS！')
 } finally {

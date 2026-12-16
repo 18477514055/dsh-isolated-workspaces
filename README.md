@@ -1,8 +1,8 @@
 # dsh-isolated-workspaces
 
-> **DeepSeek Harness (DSH) 多工作空间隔离与混合共存插件** — 让每个工作空间近似等同于一个独立的 DeepSeek Harness：既能零冗余复用主界面插件与共享 MCP 池，又支持在空间内自由安装独占插件、直连主界面未启用或空间专属 MCP、分层读写局部凭据、配置独立自动化任务与长期常驻保活，并配有系统托盘快捷开关、大厅变更审批中心与全维度模板体系。
+> **DeepSeek Harness (DSH) 多工作空间隔离与混合共存插件** — 让每个工作空间近似等同于一个独立的 DeepSeek Harness：既能零冗余复用主界面插件与共享 MCP 池，又支持在空间内自由安装独占插件、直连主界面未启用或空间专属 MCP、分层读写局部凭据、配置独立自动化任务与长期常驻保活，并配有主界面 AI 编排（12 个单职责工具）、空间体检医生、跨空间会话检索与远程委托、系统托盘快捷开关、大厅变更审批中心与全维度模板体系。
 
-[![npm version](https://img.shields.io/badge/npm-v1.1.0-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
+[![npm version](https://img.shields.io/badge/npm-v1.2.0-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1%20%3C0.4.0-16a34a.svg)](https://github.com/18477514055/dsh-isolated-workspaces)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20First%20%7C%20macOS%20%7C%20Linux-64748b.svg)](#兼容性与平台支持)
@@ -10,6 +10,17 @@
 ---
 
 ## 核心特性
+
+### 0. 1.2.0 新增：主界面 AI 编排、空间体检医生与跨空间委托
+- **12 个单职责主编排工具（始终可在主界面会话中调用）**：`workspaces_list` / `workspaces_catalog` / `workspaces_create` / `workspaces_update` / `workspaces_lifecycle` / `workspaces_archive_delete` / `workspaces_templates` / `workspaces_events` / `workspaces_doctor` / `workspaces_sessions` / `workspaces_delegate` / `workspaces_delegate_status`。它们不编入需在白名单里放行的插件组，而是留在 `ungrouped`，所以**已有会话与套用模板的新会话都能直接看到**；主界面任意对话都能像人一样按需枚举资产、挑选现有模型写白名单、定制创建/微调空间、启停/重载、归档与软删除（软删除只进回收区，永远不碰项目代码与台账）。
+  - 配套按需技能 `dsh-workspace-architect`（自动同步至 `~/.dsh/skills/`），说明调查资产池、挑最小够用白名单、处理 `confirmToken` 与委托协作的流程。
+  - **硬令牌二次确认**：删除空间、强制关闭活跃或带定时任务的空间、删除模板，首次调用只返回待确认摘要与一次性 `confirmToken`（带 TTL），必须带同一 `confirmToken` 二次调用才执行。
+  - 每次 `workspaces_update` 修改前自动拍配置快照，可一键回滚。
+- **空间体检医生（`workspaces_doctor`）**：默认只读诊断 —— 目录健康、崩溃 `stderr`、硬件占用告警、失效插件、离线共享 MCP、挂起审批、配置语法（只做 YAML 结构校验，不执行 `!!js` 表达式）、分层凭据概况，输出结构化报告；仅在显式 `autoFix: true` 或指定修复动作，或用户同意时才执行安全修复，修复前自动快照。新空锁、主界面锁与非空锁不会自动删除。
+- **跨空间会话检索（`workspaces_sessions`）**：运行态读 `sessionController.list()`，休眠态用 Node 原生 Zstd 解压 `$spaceHome/sessions/**/session.v4.jsonl.zstd`（支持多帧），列出、关键词搜索并摘要读取任意空间的对话（含休眠空间）。
+- **跨空间远程委托（`workspaces_delegate` / `workspaces_delegate_status`）**：向任意工作空间派发任务，任务真正跑在目标空间的沙箱、MCP、模型、插件与台账里，并在目标空间的会话列表留下真实记录。支持 `sync`（默认 180s，可调至 600s，超时平滑转异步并返回 `sessionId`）与 `async`，支持新建委托对话或传入已有 `sessionId` 续聊，支持多空间并行；休眠空间会按需自动拉起且不自动休眠；**绝不抢切前端视图**。目标空间没有跨空间总控工具，天然形成单向委托树。
+- **7 项体验升级**：审批中心持久化 200 条历史并升格为大厅第 5 张独立卡片；工作空间卡片展示实时进程树硬件指标（RAM MB / CPU% / 进程数 / 运行时长 / 磁盘占用）及卡片级「启动/进入」「↻ 重载」「⏹ 关闭」「详情」；模型与提供商管理收口到「空间设置 → 模型与提供商管理」（API Key 仅原子写 `.credentials.local.yaml`）；上下文详情弹窗加宽到 `min(1680px, 96vw)`；左侧空间列表可直接启动休眠空间；移除空间设置里多余的「项目台账记忆」页签；`skills-guard` 自动放行空间本地非软链自建 Skill。
+- **稳定性修复**：按 `agents.turnBoundaryOf` 与 `jobs.list` 精确判断忙碌并补齐延迟休眠复核（探测未知不自动停止，忙碌时保护模式切换/重载/归档）；委托链路支持多帧 Zstd、v4 事件、精确查找与游标去重；注册表修复模板元数据丢失、局部更新覆盖与独占插件/预设还原；`collect` 回执去除运行登录链接并遮盖常见敏感环境变量；同时兼容 Purge 解包宿主（`resources/app`）与 `app.asar` 双布局。
 
 ### 1. 近似独立 DSH + 混合共存（放开侧栏上半部分，仅隔离工作区与对话）
 - **完整保留侧边栏上半部分**：空间内自然展示官方「**插件**」「**插件市场**」「**连接器**」「**自动化任务**」「**更多**」及左下角「**应用设置**」，全部操作仅作用于当前工作空间（`$spaceHome`），绝不污染主界面；侧栏下半部分严格仅保留本空间独立的工作区与对话历史。
@@ -22,11 +33,12 @@
 
 ### 2. 工作空间大厅控制台、审批中心与系统托盘快捷开关
 - **Fluent 2 桌面级视觉体系**（见 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)）：深度绑定 DSH 亮/暗双主题语义变量，零原生 `window.prompt()`，全站统一自定义模态弹窗（支持回车确认与 Esc 取消）。
-- **四张核心功能卡**：
+- **五张核心功能卡**：
   - **创建工作空间**：支持 3 步向导 / 快速创建 / 原生系统目录选择器；顶部提供极简「使用工作空间模板」下拉选择，**选中即自动顶替后续全部步骤配置**，可直接创建或进入下一步自由微调。
   - **快速进入空间**：实时运行态启动台，一键进入或安全模式启动。
   - **管理与配置工作空间**：六维详情总览、长期常驻开关、手动启停、一键「存为模板」、克隆（完整复刻独占插件与直连 MCP）、归档、快照回滚与目录重定位。
   - **创建工作空间模板**：独立 3 步模板向导，无需先创建工作空间即可直接定制并保存通用模板。
+  - **变更审批与历史中心**：升格为第 5 张独立入口卡片，可查看待处理事件与持久化历史（最多 200 条）。
 - **大厅「变更事件与审批中心」**：自动扫描并汇总跨主界面与各空间的联动事件（主界面删插件影响复用空间、主界面共享 MCP 下线可一键转本空间直连、空间新装独占插件确认保留或彻底移除、空间启用定时任务提醒开启长期常驻、目录丢失、运行崩溃告警等），全部交由用户显式审批处理。
 - **长期常驻与后台/定时任务关闭守护**：每空间支持独立开启「长期常驻（后台保活）」与手动开关；关闭存在活跃对话、后台任务或已启用定时任务（`schedule.json`）的空间时，自动弹窗列出明细供选择「强制中断并关闭 / 后台继续运行 / 取消不关闭」。
 - **系统托盘右键菜单自由开关**（桌面增强补丁）：在 Windows 系统托盘图标右键菜单中动态展示所有工作空间及其运行态圆点，支持直接启动并打开、后台启动、切换窗口或关闭空间（关闭同样走任务守护弹窗）。
@@ -96,18 +108,18 @@ node tools/unpatch-desktop.mjs
 所有测试均在系统临时目录隔离运行，**不会修改你的 `~/.dsh` 与官方安装目录**：
 
 ```powershell
-# 运行纯 Node 离线验证套件（P2 / P3 / V1.1 / host-audit / template-e2e / v2-independent-dsh）
+# 安装开发依赖（npm run test:panels 与 test:desktop 需要 React 18 测试渲染依赖）
+npm install
+
+# 运行 Node 验证套件（含主界面编排和多帧 Zstd 会话，建议 Node 24）
 npm test
 
-# 运行 React 18 前端面板与弹窗交互测试（14 项）
+# 运行 React 18 前端面板与弹窗交互测试（需要 devDependencies）
 npm run test:panels
 
-# 使用 DSH 内置 Electron Node 运行时执行真机全栈 E2E 测试
-$env:ELECTRON_RUN_AS_NODE="1"
-$exe = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\DeepSeek Harness.exe"
-& $exe tests/template-e2e.mjs
-& $exe tests/v2-independent-dsh.mjs
-& $exe tests/p5-full-e2e.mjs
+# Windows 完整验收：语法、以上两套、补丁副本回滚、Electron 双空间与全栈 E2E
+# 需本机 DSH 桌面安装、可读的 ASAR 副本及 vendor 上游校验源；任一步失败即退出。
+npm run test:desktop
 ```
 
 ---
@@ -116,6 +128,8 @@ $exe = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\DeepSeek Harness.exe"
 
 - [设计系统规范 DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)
 - [架构设计文档 v1](docs/架构-工作空间-v1.md)
+- [主界面编排与跨空间委托](docs/主界面编排与跨空间委托.md)
+- [1.2.0 修复与实测记录](docs/工作空间修复与实测-20261216.md)
 - [变更日志 CHANGELOG](CHANGELOG.md)
 
 ## License

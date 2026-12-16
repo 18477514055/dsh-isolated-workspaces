@@ -112,9 +112,11 @@ async function main() {
       waterfall: () => () => {},
     }
     const toolSvc = {
-      register: ({ definition, execute }) => {
-        registeredTools.set(definition.name, { definition, execute })
-        return () => { registeredTools.delete(definition.name) }
+      register: (tool) => {
+        assert.equal(typeof tool.name, 'string', 'ToolsService.register 要求扁平 tool.name')
+        assert.equal(tool.definition, undefined, 'ToolsService.register 禁止 definition 嵌套壳')
+        registeredTools.set(tool.name, tool)
+        return () => { registeredTools.delete(tool.name) }
       },
       visible: () => registeredTools,
     }
@@ -232,14 +234,13 @@ async function main() {
     localLoader.dispose()
     console.log('  PASS  6 工具与三层自扩展（Skill/轻量工具/完整插件）全部闭环')
 
-    // ── 3. Tool Gate catalog.json 分组校验 ───────────────────────────────
-    console.log('=== [3/5] Tool Gate catalog.json 「工作空间管理」分组校验 ===')
+    // ── 3. Tool Gate catalog.json 防误分组校验（非 MCP 插件工具必须留在 ungrouped） ──
+    console.log('=== [3/5] Tool Gate catalog.json 非 MCP 工具不分组校验 ===')
     syncSpaceGateCatalog(mainHome, spaceHome, registry.get(space.id))
     const gateCat = readJsonSafe(path.join(spaceHome, 'plugin-data', 'dsh-int-tool-visibility-gate', 'catalog.json'), {})
-    assert.equal(gateCat.plugins['dsh-isolated-workspaces'].label, '工作空间管理')
-    assert.deepEqual(gateCat.plugins['dsh-isolated-workspaces'].tools, WORKSPACE_MANAGEMENT_TOOLS)
-    assert.deepEqual(gateCat.plugins['dsh-isolated-workspaces-local-tools'].tools, ['demo_checksum'])
-    console.log('  PASS  catalog.json 正确登记「工作空间管理」与轻量工具组')
+    assert.equal(gateCat.plugins['dsh-isolated-workspaces'], undefined, '非 MCP 插件工具不应编入 plugin 分组')
+    assert.equal(gateCat.plugins['dsh-isolated-workspaces-local-tools'], undefined, '非 MCP 轻量工具不应编入 plugin 分组')
+    console.log('  PASS  catalog.json 保持非 MCP 插件工具在 ungrouped（不因模板集体不可见）')
 
     // ── 4. 通用 plugin-data 共享 Junction 与桥接保护校验 ─────────────────
     console.log('=== [4/5] 通用 plugin-data 共享 Junction 与安全摘除校验 ===')
