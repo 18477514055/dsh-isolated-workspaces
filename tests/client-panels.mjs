@@ -644,3 +644,72 @@ test('space quick bar renders builtin preset switcher when external plugin absen
   await f2.mount(f2.SessionQuickTools, { sessionId: 'sess-ui-2' })
   assert.doesNotMatch(f2.text(), /对话模式|标准模式/, '检测到外部预设切换器插件时必须自动让位不重复渲染')
 })
+
+test('details view applies template overwrite via ApplyTemplateModal and space L2 separates MCP from builtin groups', async t => {
+  const f = fixture()
+  t.after(f.close)
+  f.responses['/spaces'] = {
+    ok: true,
+    spaces: [{
+      id: 'ws-a',
+      name: '示例空间',
+      primaryDir: 'D:\\mock-a',
+      extraDirs: [],
+      archived: false,
+      plugins: [],
+      allowedGroups: ['builtin:core', 'mcp:playwright'],
+      runtime: { state: 'stopped' },
+    }],
+  }
+  f.responses['/templates'] = {
+    ok: true,
+    templates: [{
+      name: '研发通用模板',
+      isolationMode: 'isolated',
+      description: '全栈研发模板',
+      plugins: ['p1'],
+      allowedGroups: ['builtin:core', 'mcp:context7'],
+      models: { allowed: ['m1'] },
+      appSettings: { cordisOutsideYaml: '' },
+    }],
+  }
+  f.responses['/spaces/apply-template'] = { ok: true, templateName: '研发通用模板', needsReload: false }
+
+  await f.mount(f.WorkspaceHallMain)
+  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
+  await act(async () => { cards[2].props.onClick() }) // 进入详情页
+  await f.click('📋 套用模板覆盖设置')
+  assert.match(f.text(), /套用模板覆盖「示例空间」设置/)
+  assert.match(f.text(), /研发通用模板/)
+  await f.click('确认用模板覆盖设置')
+  const applyReq = f.requests.find(([r]) => r === '/spaces/apply-template')
+  assert.ok(applyReq, '应提交 /spaces/apply-template')
+  assert.equal(JSON.parse(applyReq[1]).templateName, '研发通用模板')
+
+  // 空间 L2 面板：明确区分 MCP 服务器白名单 vs 内置与插件工具组白名单，并提示共享池未连通
+  const fs2 = fixture()
+  t.after(fs2.close)
+  fs2.responses['/space-info'] = {
+    ok: true,
+    spaceId: 'ws-a',
+    spaceName: '示例空间',
+    primaryDir: 'D:\\mock-a',
+    extraDirs: [],
+    record: { id: 'ws-a', name: '示例空间', isolationMode: 'normal', primaryDir: 'D:\\mock-a', extraDirs: [], allowedGroups: ['builtin:core', 'mcp:playwright'] },
+  }
+  fs2.responses['/tools/tristate'] = {
+    ok: true,
+    proxyCatalogReady: false,
+    groups: [
+      { groupId: 'builtin:core', kind: 'builtin', connected: true, l2Allowed: true, toolCount: 49, triState: 'enabled' },
+      { groupId: 'mcp:playwright', server: 'playwright', kind: 'mcp', connected: false, l2Allowed: true, toolCount: 0, triState: 'disconnected', disconnectedReason: '共享 MCP 代理暂未连通（请重载空间）' },
+    ],
+    l3: {},
+  }
+  await fs2.mount(fs2.SpaceSettingsPanel)
+  await fs2.click('工具与 MCP 白名单')
+  assert.match(fs2.text(), /MCP 服务器白名单/)
+  assert.match(fs2.text(), /内置与插件工具组白名单（非 MCP · 高级开关）/)
+  assert.match(fs2.text(), /共享 MCP 代理暂未连通/)
+  assert.match(fs2.text(), /playwright/)
+})

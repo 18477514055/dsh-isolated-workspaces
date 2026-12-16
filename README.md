@@ -2,7 +2,7 @@
 
 > **DeepSeek Harness (DSH) 多工作空间插件** — 普通模式可以复用主界面插件与共享 MCP 池，隔离模式可使用独立的插件副本与凭据。主界面提供空间管理、跨空间委托与团队任务看板。
 
-[![npm version](https://img.shields.io/badge/npm-v1.3.0-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
+[![npm version](https://img.shields.io/badge/npm-v1.3.1-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1%20%3C0.4.0-16a34a.svg)](https://github.com/18477514055/dsh-isolated-workspaces)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20First%20%7C%20macOS%20%7C%20Linux-64748b.svg)](#兼容性与平台支持)
@@ -11,7 +11,15 @@
 
 ## 核心特性
 
-### 0. 1.3.0 新增：普通 / 隔离双模式、20 个编排工具、跨空间团队看板与预设切换
+### 0. 1.3.1 新增与修复：模板覆盖已有空间、共享 MCP 代理容错与白名单分区清晰化
+- **用模板覆盖已有工作空间设置（人类 UI + AI 编排工具双开放）**：
+  - 大厅「管理与配置工作空间 → 详情页」与空间内「空间设置 → 空间详情与状态」均新增「📋 套用模板覆盖设置」入口，可将任意已保存模板的全 12 维配置与独立官方 App 设置 / Agent 预设覆盖到已有空间（跨普通 / 隔离模式自动平滑迁移，彻底清理模板外旧插件）；**严格保留原空间的绑定目录、历史对话与项目台账，覆盖前自动留一份配置快照供随时回滚**。
+  - 主界面 AI 工具全面同步开放：`workspaces_update` 新增 `applyTemplateName` / `applyTemplateAppSettings`（支持先模板覆盖再在同一次调用中叠加任意微调参数），`workspaces_templates` 新增 `action: "apply_to_space"`。
+- **根治普通模式共享 MCP 代理断链与白名单分区混淆**：
+  - 主 Host 共享 MCP 代理地址解析升级为 4 级兜底（`webServer.getOrigin()` → `port`/`listenedPort` → 主控 HTTP 请求 `Host` 头观测缓存 → 告警日志），空间侧同步支持 `DSH_WORKSPACES_BRIDGE_URL`/`TOKEN` 环境变量兜底。
+  - 空间侧 `buildTriStateView` 新增主界面已配置 MCP 与空间已选 `mcp:*` 兜底展示；空间设置「工具与 MCP 白名单」拆分为**「MCP 服务器白名单」**与**「内置与插件工具组白名单（非 MCP · 高级开关）」**两个独立分区，配中文说明并在共享代理未连通时提供一键重载恢复提示。
+
+### 0.1 1.3.0 新增：普通 / 隔离双模式、20 个编排工具、跨空间团队看板与预设切换
 - **普通模式（默认）与隔离模式双轨**：普通模式复用主界面插件配置与共享 MCP 池；隔离模式使用独立的插件副本、独立凭据快照与独立端口（`18800+`，智能避让 `playwright` 用户目录与 `dsh-opencode-pool`），不注入桥接令牌、不挂载共享 MCP 代理，凭据可在运行期完全不读取主界面文件。创建时可展开 6 项隔离高级选项，并支持两种模式双向平滑迁移。
 - **主界面 20 个单职责编排工具**：在 1.2.0 的 12 个工具基础上，新增 `workspaces_snapshots`、`workspaces_in_space_dirs`、`workspaces_context`、`workspaces_tool_gate`、`workspaces_ledger`、`workspaces_local_tools`、`workspaces_app_settings` 与 `workspaces_team_tasks`。`workspaces_delegate` 与 `workspaces_sessions({ action: "configure" })` 对齐输入框底栏的全部运行态开关：模型与思考强度、Agent 预设、权限预设、计划模式、团队模式、单对话禁用工具、单对话提示词与上下文块；`workspaces_catalog` 输出精确的内置工具分组。
 - **跨空间智能体团队**：`workspaces_delegate` 支持批量并行 `tasks[]`、`steer` 插队、`fork`、`rename`、`archive` 与角色别名；`wait_any` / `wait_all` / `roster` / `respond` 按审批级别回应（权限审批永不静默放行）。大厅新增第 7 张「跨空间团队看板」卡片，管理角色、任务依赖、共享任务板（乐观锁，拒绝未知依赖与循环）及全局 / 单空间策略。

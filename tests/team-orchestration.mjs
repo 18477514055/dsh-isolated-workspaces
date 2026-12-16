@@ -975,6 +975,86 @@ try {
     realCtxEng.dispose()
   })
 
+  await runCase('11. 用模板覆盖已有空间设置（workspaces_update applyTemplateName + 微调 & workspaces_templates apply_to_space）+ 共享MCP断链兜底展示', async () => {
+    const tplTool = tools.get('workspaces_templates')
+    const updTool = tools.get('workspaces_update')
+
+    // 11a. 创建一个隔离模式模板（含特定插件/工具组/模型/系统指令）
+    const saveTpl = await tplTool.execute({
+      action: 'create_standalone',
+      name: '全能研究模板',
+      description: '用于覆盖已有空间的模板',
+      template: {
+        isolationMode: 'isolated',
+        plugins: ['demo-plug-x'],
+        allowedGroups: ['builtin:core', 'builtin:filesystem', 'mcp:context7', 'mcp:playwright'],
+        models: { allowed: ['deepseek-account/deepseek-flash'], defaultModel: 'deepseek-account/deepseek-flash' },
+        context: { spacePrompt: '来自模板的统一研究规范', mandatoryBlocks: [], sourceOverrides: {} },
+        keepAlive: true,
+      },
+    })
+    assert.equal(saveTpl.ok, true)
+
+    // 11b. 用 workspaces_update 套用模板覆盖已有空间 spB，并同步叠加微调（addGroups: ['mcp:github'], spacePrompt 保持模板值）
+    const origDirB = registry.get(spB.id).primaryDir
+    const origNameB = registry.get(spB.id).name
+    const ovRes = JSON.parse((await updTool.execute({
+      spaceId: spB.id,
+      applyTemplateName: '全能研究模板',
+      addGroups: ['mcp:github'],
+    })).data)
+    assert.equal(ovRes.templateApplied.name, '全能研究模板')
+    assert.equal(ovRes.templateApplied.modeMigrated, true)
+    assert.equal(ovRes.space.primaryDir, origDirB, '模板覆盖必须严格保留原空间主目录')
+    assert.equal(ovRes.space.name, origNameB, '未传 name 微调时必须保留原空间名称')
+    assert.equal(ovRes.space.isolationMode, 'isolated')
+    assert.equal(ovRes.space.keepAlive, true)
+    assert.equal(ovRes.space.context.spacePrompt, '来自模板的统一研究规范')
+    assert.ok(ovRes.space.allowedGroups.includes('mcp:playwright'))
+    assert.ok(ovRes.space.allowedGroups.includes('mcp:github'), '覆盖后叠加的微调 addGroups 必须生效')
+
+    // 11c. 用 workspaces_templates(apply_to_space) 将另一个模板覆盖回普通模式
+    await tplTool.execute({
+      action: 'create_standalone',
+      name: '轻量普通模板',
+      template: {
+        isolationMode: 'normal',
+        plugins: [],
+        allowedGroups: ['builtin:core', 'mcp:playwright'],
+        keepAlive: false,
+      },
+    })
+    const backRes = JSON.parse((await tplTool.execute({
+      action: 'apply_to_space',
+      name: '轻量普通模板',
+      spaceId: spB.id,
+    })).data)
+    assert.equal(backRes.space.isolationMode, 'normal')
+    assert.equal(backRes.space.keepAlive, false)
+    assert.equal(backRes.space.primaryDir, origDirB)
+    assert.deepEqual(backRes.removedPlugins, ['demo-plug-x'])
+
+    // 11d. 共享 MCP 代理断链（getMcpCatalog 返回空）时，toolGate.buildTriStateView 仍兜底展示主界面配置与已选 MCP
+    const gateFallback = installToolGateBridge({
+      ctx: { tools: { names: () => ['Read', 'PowerShell', 'workspace_inspect'] }, on: () => () => {}, get: () => null },
+      mainHome,
+      spaceHome: spAHome,
+      getSpaceRecord: () => ({ ...spA, isolationMode: 'normal', allowedGroups: ['builtin:core', 'mcp:playwright'] }),
+      getMcpCatalog: () => ({ servers: [], tools: [] }),
+      getFallbackConfiguredMcps: () => [
+        { server: 'playwright', groupId: 'mcp:playwright', mainDisabled: false },
+        { server: 'context7', groupId: 'mcp:context7', mainDisabled: false },
+      ],
+    })
+    const tri = gateFallback.buildTriStateView('')
+    assert.equal(tri.proxyCatalogReady, false)
+    const pw = tri.groups.find((g) => g.groupId === 'mcp:playwright')
+    const c7 = tri.groups.find((g) => g.groupId === 'mcp:context7')
+    assert.ok(pw && pw.kind === 'mcp' && pw.l2Allowed === true, '即使共享池断链也必须兜底显示已勾 MCP')
+    assert.ok(c7 && c7.kind === 'mcp' && c7.l2Allowed === false, '即使共享池断链也必须兜底显示主界面其余已配置 MCP')
+    gateFallback.dispose()
+  })
+
   orch.dispose()
   console.log(`\n结果: ${passed} 通过, ${failed} 失败`)
   if (failed > 0) process.exitCode = 1

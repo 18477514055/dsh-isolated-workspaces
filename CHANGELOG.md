@@ -2,6 +2,24 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.3.1] - 2026-12-16
+
+### Added
+- **用模板覆盖已有工作空间设置（人类 UI + 主界面 AI 工具双开放）**：
+  - `lib/registry.js` 新增 `applyTemplateToSpace(spaceId, templateName)`、`lib/generator.js` 新增 `applyTemplateConfigurationToSpace`：全量覆盖 12 维配置与独立官方 App 设置 / `.agent-presets` 预设（跨普通 ⇄ 隔离模式自动平滑迁移，彻底清理模板外旧插件防残余为独占插件），**严格保留原空间的绑定目录、历史对话与项目台账，覆盖前自动拍快照以便一键回滚**。
+  - `lib/index.js` 新增主控路由 `POST /spaces/apply-template` 与空间侧路由 `GET /templates`、`POST /apply-template`。
+  - `lib/main-orchestrator-tools.js`：`workspaces_update` 新增 `applyTemplateName` 与 `applyTemplateAppSettings`（支持先模板覆盖再在同一次调用里叠加任意微调参数）；`workspaces_templates` 新增 `action: "apply_to_space"`。
+  - `lib/client.js`：新增通用弹窗 `ApplyTemplateModal`，在大厅空间详情页与空间内「空间设置 → 空间详情与状态」双端开放「📋 套用模板覆盖设置」按钮。
+
+### Fixed
+- **根治普通模式空间共享 MCP 代理断链与 L2 白名单混淆**：
+  - `lib/index.js`：主 Host `resolveMainMcpProxyUrl()` 升级为 4 级兜底（`webServer.getOrigin()` → `port`/`listenedPort` → 本机回环请求 `Host` 头观测缓存 → 告警日志），避免个别路径下 `mcpProxyUrl` 落空；空间侧 `mcpClient` 增加 `DSH_WORKSPACES_BRIDGE_URL`/`TOKEN` 环境变量兜底。
+  - `lib/tool-gate-bridge.js`：`buildTriStateView` 新增 `proxyCatalogReady` 与 `getFallbackConfiguredMcps` 兜底，即使共享池暂未连通或处于隔离模式，也始终展示主界面已配置与空间已选的全部 `mcp:*` 服务器及工具数量。
+  - `lib/client.js`：空间设置「工具与 MCP 白名单」拆分为**「MCP 服务器白名单」**与**「内置与插件工具组白名单（非 MCP · 高级开关）」**两个独立分区，为内置与插件工具组补充中文说明，并在共享 MCP 代理未连通时弹出橙色告警条与一键重载恢复入口。
+
+### Tests
+- `npm test` 62/62 PASS（含 `tests/team-orchestration.mjs` 14/14 新增 Case 11：模板覆盖已有空间 + 叠加微调 + 跨模式迁移 + 保留原目录 + 共享 MCP 断链兜底展示）；`npm run test:panels` 22/22 PASS；脱敏扫描 0 命中。
+
 ## [1.3.0] - 2026-12-16
 
 ### Added
