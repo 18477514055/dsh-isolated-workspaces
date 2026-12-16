@@ -250,7 +250,7 @@ try {
 
   // ── [1/6] 工具注册、主界面技能与不编入 Tool Gate 插件组（保持 ungrouped 始终可见） ──
   console.log('=== [1/6] 主界面 12 工具注册、dsh-workspace-architect 技能与 ungrouped 保护 ===')
-  assert.equal(registeredTools.size, 12, '必须精确注册 12 个单职责工具')
+  assert.equal(registeredTools.size, MAIN_ORCHESTRATOR_TOOLS.length, `必须精确注册 ${MAIN_ORCHESTRATOR_TOOLS.length} 个单职责工具`)
   for (const tn of MAIN_ORCHESTRATOR_TOOLS) {
     assert.ok(registeredTools.has(tn), `缺少工具 ${tn}`)
   }

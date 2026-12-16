@@ -41,7 +41,7 @@
   "scripts": {
     "test:desktop": "node tests/desktop-suite.mjs",
     "test:panels": "node --test tests/client-panels.mjs",
-    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs && node tests/host-audit.mjs && node tests/template-e2e.mjs && node tests/v2-independent-dsh.mjs && node tests/main-orchestrator.mjs",
+    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs && node tests/host-audit.mjs && node tests/template-e2e.mjs && node tests/v2-independent-dsh.mjs && node tests/main-orchestrator.mjs && node tests/isolated-mode.mjs && node tests/team-orchestration.mjs",
     "install:desktop": "node tools/install-to-desktop.mjs",
     "uninstall:desktop": "node tools/install-to-desktop.mjs --uninstall",
     "patch:desktop": "node tools/patch-desktop.mjs",

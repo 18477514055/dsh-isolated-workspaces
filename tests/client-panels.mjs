@@ -260,7 +260,7 @@ test('standalone create-template wizard saves template without directory', async
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 6, '大厅应展示 6 张功能卡（含创建工作空间模板、变更审批与历史中心、空间体检医生）')
+  assert.equal(cards.length, 7, '大厅应展示 7 张功能卡（含创建工作空间模板、变更审批与历史中心、空间体检医生、跨空间团队看板）')
   await act(async () => { cards[3].props.onClick() })
   assert.match(f.text(), /创建通用工作空间模板/)
   const nameInput = f.root().findAllByType('input').find(i => i.props.placeholder && i.props.placeholder.includes('通用研发模板'))
@@ -431,7 +431,7 @@ test('hall card #6 SpaceDoctorView renders saved reports and runs new check', as
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 6)
+  assert.equal(cards.length, 7)
   await act(async () => { cards[5].props.onClick() })
   assert.match(f.text(), /空间体检医生/)
   assert.match(f.text(), /1 个白名单插件已在主界面移除/)
@@ -440,4 +440,158 @@ test('hall card #6 SpaceDoctorView renders saved reports and runs new check', as
   const runReq = f.requests.find(([r]) => r === '/doctor/run')
   assert.ok(runReq, '点击立即全面体检应提交 /doctor/run')
   assert.match(f.text(), /全部 8 项健康体检通过/)
+})
+
+test('CreateWorkspaceView renders dual-mode selector and collapsible 6-option isolated advanced panel', async t => {
+  const f = fixture()
+  t.after(f.close)
+  await f.mount(f.WorkspaceHallMain)
+  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
+  await act(async () => { cards[0].props.onClick() }) // 打开创建工作空间
+  assert.match(f.text(), /普通模式（默认）/)
+  assert.match(f.text(), /隔离模式/)
+  assert.doesNotMatch(f.text(), /1\. 凭据隔离策略/, '未选隔离模式前不展开高级选项')
+
+  // 切换到隔离模式 -> 出现默认折叠的高级选项入口
+  const isoCard = f.root().findAllByType('button').find(b => b.props?.['data-isolated'] === 'true')
+  assert.ok(isoCard, '应存在隔离模式选择卡片')
+  await act(async () => { isoCard.props.onClick() })
+  assert.match(f.text(), /隔离模式高级选项（折叠）/)
+  assert.doesNotMatch(f.text(), /1\. 凭据隔离策略/, '高级选项默认折叠')
+
+  // 点击展开 -> 6 项开关全部可见
+  await f.click('▸ 隔离模式高级选项（折叠）')
+  const expandedText = f.text()
+  assert.match(expandedText, /1\. 凭据隔离策略/)
+  assert.match(expandedText, /2\. 创建时自动拍一次主界面凭据快照/)
+  assert.match(expandedText, /3\. 彻底物理复制插件、Skills 与轻量工具/)
+  assert.match(expandedText, /4\. 智能冲突避让/)
+  assert.match(expandedText, /5\. 创建时自动继承主界面插件配置与 plugin-data/)
+  assert.match(expandedText, /6\. 管理控制面范围/)
+})
+
+test('Isolated SpaceSettingsPanel hides shared MCP sync and opens selectable PluginConfigSyncModal', async t => {
+  const f = fixture({ mode: 'space' })
+  t.after(f.close)
+  f.responses['/space-info'] = {
+    ok: true,
+    mode: 'space',
+    spaceId: 'ws-iso',
+    spaceName: '隔离实验室',
+    primaryDir: 'D:\\proj-iso',
+    extraDirs: [],
+    services: {
+      credentialsConfigured: true,
+      credentialsMainReadOnly: true,
+      credentialsSummary: { isolatedLocalOnly: true, localRefKeys: ['DEEPSEEK_API_KEY'] },
+      sandboxRunner: 'multi-root',
+      toolGateMode: 'builtin-l2-l3',
+    },
+    record: {
+      id: 'ws-iso',
+      name: '隔离实验室',
+      primaryDir: 'D:\\proj-iso',
+      extraDirs: [],
+      isolationMode: 'isolated',
+      isolationOptions: {
+        credentialsPolicy: 'isolated-snapshot',
+        initialCredentialsSnapshot: true,
+        physicalCopyAssets: true,
+        smartConflictAvoidance: true,
+        inheritPluginConfigsOnCreate: false,
+        controlPlaneScope: 'full',
+      },
+      isolatedPorts: { 'dsh-opencode-pool': 18800 },
+      plugins: ['demo-plug-a', 'dsh-opencode-pool'],
+      allowedGroups: ['builtin:filesystem'],
+      models: { allowed: [], defaultModel: null },
+      env: {},
+    },
+  }
+  f.responses['/syncable-plugin-configs'] = {
+    ok: true,
+    items: [
+      { id: 'demo-plug-a', title: '示例插件A', hasCordisConfig: true, hasPluginData: true, pluginDataFiles: 2, assignedPort: null },
+      { id: 'dsh-opencode-pool', title: '多号聚合', hasCordisConfig: true, hasPluginData: true, pluginDataFiles: 3, assignedPort: 18800 },
+    ],
+  }
+  f.responses['/sync-plugin-configs'] = {
+    ok: true,
+    syncedCordisIds: ['demo-plug-a', 'dsh-opencode-pool'],
+    syncedDataIds: ['demo-plug-a', 'dsh-opencode-pool'],
+    filesCopied: 5,
+    preservedIsolatedPorts: { 'dsh-opencode-pool': 18800 },
+  }
+
+  await f.mount(f.SpaceSettingsPanel)
+  assert.match(f.text(), /隔离/)
+
+  // 切到工具与 MCP 白名单 -> 不应显示「刷新并同步共享 MCP 池」按钮
+  await f.click('工具与 MCP 白名单')
+  assert.doesNotMatch(f.text(), /刷新并同步共享 MCP 池/)
+  assert.match(f.text(), /不连接主界面共享 MCP 池/)
+
+  // 切到空间详情与状态 -> 看到独立端口、按需同步插件配置按钮、凭据快照同步按钮
+  await f.click('空间详情与状态')
+  assert.match(f.text(), /dsh-opencode-pool → 127\.0\.0\.1:18800/)
+  assert.match(f.text(), /极致文件断连/)
+  assert.match(f.text(), /同步官方 App 设置/)
+
+  // 打开按需同步插件配置弹窗并提交
+  await f.click('⚙ 从主界面同步插件配置（按需勾选）')
+  assert.match(f.text(), /从主界面按需同步插件配置/)
+  assert.match(f.text(), /端口 18800 已保护/)
+  await f.click('确认同步选中项')
+  const syncReq = f.requests.find(([r]) => r === '/sync-plugin-configs')
+  assert.ok(syncReq, '应提交 /sync-plugin-configs')
+  const body = JSON.parse(syncReq[1])
+  assert.deepEqual(body.pluginIds, ['demo-plug-a', 'dsh-opencode-pool'])
+  assert.equal(body.syncCordisConfig, true)
+  assert.equal(body.syncPluginData, true)
+})
+
+test('hall card #7 TeamBoardView renders aliases, tasks, global policy and per-space custom override', async t => {
+  const f = fixture()
+  t.after(f.close)
+  f.responses['/spaces'] = {
+    ok: true,
+    spaces: [{ id: 'ws-a', name: '示例空间', primaryDir: 'D:\\mock-a', extraDirs: [], archived: false, runtime: { state: 'running' } }],
+  }
+  f.responses['/team-board'] = {
+    ok: true,
+    aliases: [{ alias: '后端排查员', spaceId: 'ws-a', spaceName: '示例空间', sessionId: 'sess-1', model: 'deepseek-account/deepseek-flash', status: 'idle', spaceRuntimeState: 'running', lastReplySnippet: '接口检查完毕' }],
+    tasks: [{ id: 'tt-1', revision: 1, subject: '排查并发锁', status: 'pending', ready: true, ownerSpaceId: 'ws-a', ownerSpaceName: '示例空间', ownerAlias: '后端排查员' }],
+    settings: {
+      global: {
+        injectRoutingCard: true,
+        sessionReusePolicy: 'tri-mode',
+        workspaceRoutingPolicy: 'five-tier',
+        sandboxBoundaryPolicy: 'auto-inside-decide-outside',
+        newSessionModelPolicy: 'whitelist-session-only',
+        inputRequiredPolicy: 'tiered',
+        autoStartSleepingOnWrite: true,
+        defaultWaitSeconds: 180,
+      },
+      perSpace: {},
+    },
+    effectiveBySpace: {},
+  }
+  f.responses['/team-board/settings/global'] = { ok: true, settings: f.responses['/team-board'].settings }
+  f.responses['/team-board/settings/space'] = { ok: true, spaceId: 'ws-a', override: { mode: 'custom', allowDelegation: true } }
+
+  await f.mount(f.WorkspaceHallMain)
+  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
+  assert.equal(cards.length, 7)
+  await act(async () => { cards[6].props.onClick() })
+  assert.match(f.text(), /跨空间团队看板/)
+  assert.match(f.text(), /@后端排查员/)
+  assert.match(f.text(), /排查并发锁/)
+
+  await f.click('全局团队策略')
+  assert.match(f.text(), /主界面常驻注入「跨空间团队路由速查卡」/)
+  await f.click('保存全局团队策略')
+  assert.ok(f.requests.find(([r]) => r === '/team-board/settings/global'))
+
+  await f.click('按空间策略覆写')
+  assert.match(f.text(), /跟随全局策略（默认）/)
 })

@@ -308,7 +308,7 @@ try {
     config: { installAnchor: install.installAnchor },
   })
   try {
-    assert.equal(tools.size, 12)
+    assert.equal(tools.size, 20)
     const result = await tools.get('workspaces_create').execute({
       name: 'isolated-create', primaryDir: dirPrimary, startAfterCreate: true, safeMode: true,
       ledger: { autoInit: false }, syncAppSettingsFromMain: false,

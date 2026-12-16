@@ -27,7 +27,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..')
 
 export const PATCH_MARKER_START = '/* <<< dsh-workspaces:desktop-patch:start >>> */'
 export const PATCH_MARKER_END = '/* <<< dsh-workspaces:desktop-patch:end >>> */'
-const PATCH_REVISION = 2
+const PATCH_REVISION = 3
 const PATCH_REV_MARKER = `/* dsh-workspaces-patch-rev:${PATCH_REVISION} */`
 const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'ascii')
 
@@ -459,8 +459,9 @@ ${PATCH_REV_MARKER}
 				const suffix = sp.state === "running"
 					? "（运行中）"
 					: (sp.state === "keepalive" ? (sp.keepAlive ? "（常驻）" : "（后台保活）") : "（已停止）");
+				const isoTag = sp.isolationMode === "isolated" ? " [隔离]" : "";
 				submenu.push({
-					label: dot + " " + String(sp.name || sp.id) + suffix,
+					label: dot + " " + String(sp.name || sp.id) + isoTag + suffix,
 					submenu: running
 						? [
 							{ label: "↗ 切换到该工作空间", click: () => wsDispatchTrayAction("open", sp.id) },
@@ -493,6 +494,7 @@ ${PATCH_REV_MARKER}
 				name: String(s.name || s.id),
 				state: String(s.state || "stopped"),
 				keepAlive: Boolean(s.keepAlive),
+				isolationMode: s.isolationMode === "isolated" ? "isolated" : "normal",
 			}))
 			: [];
 		try { globalThis.__dshWorkspacesTrayInstance?.relabel?.(); } catch {}
