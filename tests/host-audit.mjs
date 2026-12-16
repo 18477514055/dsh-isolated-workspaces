@@ -22,7 +22,9 @@ function fixture(t) {
   const dirs = ['primary', 'extra1', 'extra2', 'relocated'].map(item => {
     const dir = path.join(root, item)
     fs.mkdirSync(dir)
-    return fs.realpathSync(dir)
+    // 与 lib/paths.js canonicalizeDirectory 的 fs.realpathSync.native 保持同一口径：
+    // GitHub Windows runner 的临时目录同时存在 8.3 短名（RUNNER~1）与长名，非 native 版本会返回短名。
+    return fs.realpathSync.native(dir)
   })
   const mainHome = path.join(root, 'main')
   const registry = new WorkspaceRegistry({ mainHome })

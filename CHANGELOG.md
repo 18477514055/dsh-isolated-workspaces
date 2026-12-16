@@ -2,6 +2,15 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.2.1] - 2026-12-16
+
+### Fixed
+- **CI 跨平台离线测试**：
+  - 新增 `yaml` 作为运行时依赖。`lib/paths.js` 新增 `getYamlModule()`：优先使用 DSH 安装锚点自带的 `yaml`（行为与内核一致），锚点缺失（无 DSH 安装的 macOS/Linux 或 CI runner）时回退到插件自身依赖，两者都不可用才返回 `null` 由调用方降级。`lib/generator.js`、`lib/credentials-ro.js`、`lib/space-doctor.js` 的 YAML 读写改用该入口，不再因缺少 `installAnchor` 直接抛错。
+  - `tests/host-audit.mjs` 夹具的目录规范化改用 `fs.realpathSync.native`，与 `lib/paths.js` 的 `canonicalizeDirectory` 同一口径，修复 GitHub Windows runner 上 8.3 短名（`RUNNER~1`）与长名比较不一致导致的两项失败。
+  - `.github/workflows/ci.yml`：依赖安装（`npm install --ignore-scripts --legacy-peer-deps --no-package-lock`）提前到 `npm test` 之前，三平台先装 `yaml` 与 React 18 测试依赖再跑离线套件与面板测试。
+- 本地复现验证：隐藏 DSH 安装锚点（模拟 Linux CI）下 `npm test` 全套通过；正常环境 `npm test`、`npm run test:panels`（17/17）、`npm pack --dry-run`（79 文件）通过。
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

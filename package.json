@@ -1,6 +1,6 @@
 {
   "name": "dsh-isolated-workspaces",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "DeepSeek Harness 多工作空间隔离与混合共存插件：主界面 12 个 AI 编排工具、空间体检医生、跨空间会话检索与远程委托、近似独立 DSH 体验、白名单驱动连接器与共享 MCP 池、空间独占插件双向合并、分层凭据保护、长期常驻与托盘自由开关、变更审批中心、全维度模板与 Fluent 2 UI。",
   "type": "module",
   "main": "lib/index.js",
@@ -51,6 +51,9 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-test-renderer": "18.3.1"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"

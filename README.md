@@ -2,7 +2,7 @@
 
 > **DeepSeek Harness (DSH) 多工作空间隔离与混合共存插件** — 让每个工作空间近似等同于一个独立的 DeepSeek Harness：既能零冗余复用主界面插件与共享 MCP 池，又支持在空间内自由安装独占插件、直连主界面未启用或空间专属 MCP、分层读写局部凭据、配置独立自动化任务与长期常驻保活，并配有主界面 AI 编排（12 个单职责工具）、空间体检医生、跨空间会话检索与远程委托、系统托盘快捷开关、大厅变更审批中心与全维度模板体系。
 
-[![npm version](https://img.shields.io/badge/npm-v1.2.0-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
+[![npm version](https://img.shields.io/badge/npm-v1.2.1-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1%20%3C0.4.0-16a34a.svg)](https://github.com/18477514055/dsh-isolated-workspaces)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20First%20%7C%20macOS%20%7C%20Linux-64748b.svg)](#兼容性与平台支持)
