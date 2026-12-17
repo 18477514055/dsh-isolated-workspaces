@@ -2,7 +2,7 @@
 
 > **DeepSeek Harness (DSH) 多工作空间插件** — 普通模式可以复用主界面插件与共享 MCP 池，隔离模式可使用独立的插件副本与凭据。主界面提供空间管理、跨空间委托与团队任务看板。
 
-[![npm version](https://img.shields.io/badge/npm-v1.3.1-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
+[![npm version](https://img.shields.io/badge/npm-v1.3.2-cb3837.svg)](https://www.npmjs.com/package/dsh-isolated-workspaces)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1%20%3C0.4.0-16a34a.svg)](https://github.com/18477514055/dsh-isolated-workspaces)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20First%20%7C%20macOS%20%7C%20Linux-64748b.svg)](#兼容性与平台支持)
@@ -10,6 +10,13 @@
 ---
 
 ## 核心特性
+
+### 0. 1.3.2 最新：主界面写入审批与目录边界加固 + 残留 MCP 过滤
+- **向主界面安装 / 覆盖 / 删除扩展前必须取得用户明确批准（fail-closed）**：`workspace_extensions` 的 `skill`（写入 `~/.dsh/skills`）、`local_tool`（写入共享轻量工具库）、`plugin`（写入插件文件并注册进主界面 `desktop/package.json` 的 `dependencies` 与 `dsh.profile.bundles`、建立 `node_modules` 链接）以及带 `deleteFromMain: true` 的删除操作，都会先通过 DSH 原生 `approval` 服务在当前工具调用上弹出审批卡，展示目标路径与影响。只有用户点「允许一次」（`allowed-once`）才继续；用户拒绝、取消、通道不可用、缺少审批服务或发起 Agent 时一律拒绝且不产生任何写入（`list` 与仅改本空间白名单的操作不受影响）。
+- **插件文件写入限制在授权目录**：`kind: "plugin"` 的目标目录必须严格位于主界面插件库 `~/.dsh/local-plugins/` 之内（默认 `~/.dsh/local-plugins/<插件名>`）；任意绝对路径、`..` 目录穿越、以及通过已有符号链接 / Junction 指向授权目录之外的路径一律拒绝。所有计划写入的相对路径在请求审批与任何落盘之前完成边界校验，插件名在写文件前校验。
+- **修复已卸载 `dsh-mcp-connector` 的历史残留污染**：仅当主界面 `profiles/desktop/package.json` 的 `dsh.profile.bundles` 仍实际包含 `dsh-mcp-connector`（或无该清单的旧环境）时才补充扫描 `storages/mcp_connector.json`；迁移到官方连接器后的旧记录（如重复的 `mcp-playwright`、`GitHub` 等）不再出现在空间 MCP 白名单。
+- **共享池 / 直连生效状态清晰化**：空间设置的 MCP 列表顶部显示绿色「共享池已生效 X 个（Y 工具）」（隔离空间显示「已生效」），下方独立直连区标明「已独立直连 N 个」并说明上方已勾选项走共享池生效，避免把 0 个独立直连误认为没有生效。
+- **配套文档与提示更新**：`dsh-workspace-guide` 技能与 `workspace_extensions` 工具说明已同步审批要求、授权目录与目录逃逸拒绝规则。
 
 ### 0. 1.3.1 新增与修复：模板覆盖已有空间、共享 MCP 代理容错与白名单分区清晰化
 - **用模板覆盖已有工作空间设置（人类 UI + AI 编排工具双开放）**：
@@ -67,7 +74,7 @@
 - **Windows 零补丁多根 Win32 沙箱**：一个主目录 + 多个附加目录全部平等可读写；支持每空间独立 App 设置（含 `permission.defaultPreset` 与托管块 `sandbox-policy`/`approval` 自动联动对齐、`ui-settings-account` 与 `locale` 兜底全量同步、防外部旧条目反覆盖）。
 - **模型白名单 6 层联防 + 空间自有 Provider 追加**：既支持按白名单精细限制主界面复用模型与子代理模型，又允许空间在官方「设置 → 模型」中独立追加本空间专属 Provider。
 - **两层可编辑上下文引擎 & 项目台账双轨融合**：内置打包 `dsh-int-tool-visibility-gate` 与 `dsh-ledger-memory`（外置优先、内置兜底），支持空间必注层 + 单对话独立层预览与内存覆写（绝不改原文件）。
-- **空间自我认知、必载技能与 6 个常驻管理工具**：永久放行 `dsh-workspace-guide`；内置 `workspace_inspect` / `workspace_catalog` / `workspace_context` / `workspace_dirs` / `workspace_whitelist`（含 `direct_mcp` 一键直连主界面未启用 MCP）/ `workspace_extensions`（Skill / 轻量 JS 工具 / 完整插件三层自扩展）。
+- **空间自我认知、必载技能与 6 个常驻管理工具**：永久放行 `dsh-workspace-guide`；内置 `workspace_inspect` / `workspace_catalog` / `workspace_context` / `workspace_dirs` / `workspace_whitelist`（含 `direct_mcp` 一键直连主界面未启用 MCP）/ `workspace_extensions`（Skill / 轻量 JS 工具 / 完整插件三层自扩展；向主界面安装扩展需用户明确批准，插件写入仅限 `~/.dsh/local-plugins/`）。
 
 ---
 

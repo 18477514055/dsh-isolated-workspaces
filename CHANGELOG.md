@@ -2,6 +2,25 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.3.2] - 2026-12-17
+
+### Security
+- **向主界面配置写入扩展前必须取得用户明确批准（fail-closed）**（`lib/workspace-tools.js`）：
+  - `workspace_extensions` 的 `skill` 安装/覆盖（写入主界面 `~/.dsh/skills/<name>/SKILL.md`）、`local_tool` 安装/覆盖（写入共享轻量工具库）、`plugin` 安装（写入插件文件并注册进主界面 `desktop/package.json` 的 `dependencies` 与 `dsh.profile.bundles`、建立 `node_modules` 链接与加入白名单），以及带 `deleteFromMain: true` 的 `skill` / `local_tool` 删除，均先在当前工具调用上调用 DSH 原生 `approval` 服务请求用户明确批准。
+  - 审批请求携带发起 `agent`、`callId`、可中止 `signal`、英文审计 `reason` 与中英文 `displayReason`，明确列出工作空间、操作、目标路径与写入影响。只有 `allowed-once` 才继续；`rejected`、`cancelled`、`unavailable`、缺失审批服务或缺失发起 Agent、以及审批调用异常一律拒绝且不产生任何主界面写入。`list` 与仅修改本空间白名单 / 只读诊断不需要审批。
+- **插件写入目录限制到授权目录**（`lib/workspace-tools.js`）：
+  - `kind: "plugin"` 的目标目录必须严格位于主界面插件库 `<DSH_HOME>/local-plugins/` 之内（默认 `<DSH_HOME>/local-plugins/<插件名>`）；拒绝任意其他绝对路径、`..` 目录穿越，以及已有符号链接 / Junction 指向目录外的逃逸（路径经真实路径规范化后再做包含判断）。
+  - 所有计划写入的相对路径在请求用户审批与任何落盘之前先行校验；插件 `package.json` 的 `name` 在写文件前校验；不再在授权检查前创建目录或写文件。
+- **技能与工具说明同步**：`lib/workspace-skill.js` 内置 `dsh-workspace-guide` 与 `workspace_extensions` 工具说明更新为「主界面写入必须先获用户明确批准、审批未通过不写入、插件只能写入授权插件库」。
+
+### Fixed
+- **已卸载 `dsh-mcp-connector` 历史残留污染 MCP 列表**（`lib/mcp-proxy-server.js`）：仅当主界面 `profiles/desktop/package.json` 仍实际包含 `dsh-mcp-connector` bundle（或无该清单的旧环境）时才扫描 `storages/mcp_connector.json`；迁移至官方连接器后的旧重复记录不再出现在空间 MCP 白名单。
+- **共享池 / 直连生效状态文案**（`lib/client.js`）：MCP 白名单顶部显示「共享池已生效 X 个（Y 工具）」（隔离空间显示「已生效」），独立直连区标明「已独立直连 N 个」并解释上方已勾选的走共享池生效。
+
+### Tests
+- `tests/v11-verify.mjs` 新增审批与目录边界回归：用户拒绝（`rejected`）不写 Skill；审批服务缺失与 `unavailable` 均 fail-closed 不写轻量工具；授权目录外绝对路径在请求审批前即被拒绝且不创建目录、不修改主界面清单；`files` 相对路径穿越被拒；Junction / 符号链接逃逸被拒且不写目标目录；插件审批被拒时不写任何文件、不写 `dependencies`、不入白名单；获批后 `allowed-once` 正常安装并自动加入本空间白名单，检查审批请求携带正确 `toolName`、`callId`、包名与授权目录原因。
+- 发布前实测：`npm test` 全绿 exit 0（含 `tests/v11-verify.mjs` 5/5、`team-orchestration` 14/14、`isolated-mode` 9/9、`main-orchestrator` 6/6 与既有套件）、`npm run test:panels` 22/22 PASS。
+
 ## [1.3.1] - 2026-12-16
 
 ### Added

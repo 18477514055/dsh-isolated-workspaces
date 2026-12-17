@@ -105,12 +105,26 @@ async function main() {
     // ── 2. 6 个工作空间管理工具 + 三层自扩展闭环 ─────────────────────────
     console.log('=== [2/5] 6 个工作空间管理工具与三层自扩展（Skill / 轻量工具 / 完整插件） ===')
     const registeredTools = new Map()
+    const approvalRequests = []
+    let approvalDecision = 'allowed-once'
+    let approvalAvailable = true
+    const approvalSvc = {
+      request: async (req) => {
+        approvalRequests.push(req)
+        return typeof approvalDecision === 'function' ? approvalDecision(req) : approvalDecision
+      },
+    }
     const toolCtx = {
-      get: (k) => (k === 'tools' ? toolSvc : null),
+      get: (k) => {
+        if (k === 'tools') return toolSvc
+        if (k === 'approval') return approvalAvailable ? approvalSvc : null
+        return null
+      },
       on: () => () => {},
       emit: () => {},
       waterfall: () => () => {},
     }
+    const testExec = { agent: { id: 'v11-test-agent', session: { id: 'v11-test-session' } }, callId: 'v11-call-1' }
     const toolSvc = {
       register: (tool) => {
         assert.equal(typeof tool.name, 'string', 'ToolsService.register 要求扁平 tool.name')
@@ -173,13 +187,32 @@ async function main() {
     assert.equal(registry.get(space.id).extraDirs.length, 1)
 
     // 2b. Layer ① Skill 零重启热安装
+    // ★ 新增安全约束：写入主界面配置前必须取得用户明确批准；被拒绝则绝不落盘
+    approvalDecision = 'rejected'
+    const skillDenied = await registeredTools.get('workspace_extensions').execute({
+      kind: 'skill',
+      action: 'install',
+      name: 'denied-skill',
+      content: '---\nname: denied-skill\ndescription: 应被审批拒绝\n---\n\n# 不应写入\n',
+    }, { ...testExec, callId: 'v11-call-deny-skill' })
+    assert.equal(skillDenied.ok, false, '用户拒绝审批后不得安装 Skill')
+    assert.equal(fs.existsSync(path.join(mainHome, 'skills', 'denied-skill')), false, '被拒绝时不得写入主界面技能目录')
+    assert.equal(registry.get(space.id).allowedSkills.includes('denied-skill'), false, '被拒绝时不得加入本空间白名单')
+    assert.equal(approvalRequests.length, 1, '安装 Skill 前必须请求用户审批')
+    assert.equal(approvalRequests[0].toolName, 'workspace_extensions')
+    assert.equal(approvalRequests[0].callId, 'v11-call-deny-skill')
+    assert.ok(String(approvalRequests[0].reason).includes('denied-skill'), '审批原因应点名目标 Skill')
+    assert.ok(approvalRequests[0].displayReason?.zh && approvalRequests[0].displayReason?.en, '审批应带中英文说明')
+
+    approvalDecision = 'allowed-once'
     const skRes = await registeredTools.get('workspace_extensions').execute({
       kind: 'skill',
       action: 'install',
       name: 'demo-helper',
       content: '---\nname: demo-helper\ndescription: 示例辅助技能\n---\n\n# 示例辅助\n',
-    })
+    }, testExec)
     assert.equal(skRes.ok, true)
+    assert.equal(approvalRequests.length, 2, '允许后安装 Skill 应已请求并消费审批')
     assert.ok(fs.existsSync(path.join(mainHome, 'skills', 'demo-helper', 'SKILL.md')), 'Skill 应落盘到主界面正常目录')
     assert.ok(fs.existsSync(path.join(spaceHome, 'skills', 'demo-helper', 'SKILL.md')), 'Skill 应软链进空间')
     assert.ok(registry.get(space.id).allowedSkills.includes('demo-helper'), 'Skill 应自动进本空间白名单')
@@ -193,13 +226,35 @@ async function main() {
         return { ok: true, text: 'len=' + String(args.text || '').length + '@' + env.spaceId }
       }
     }`
+    // ★ 审批通道缺失（fail-closed）与不可用时，轻量工具绝不能写入主界面工具库
+    approvalAvailable = false
+    const ltNoApprovalChannel = await registeredTools.get('workspace_extensions').execute({
+      kind: 'local_tool',
+      action: 'install',
+      name: 'no_channel_tool',
+      code: ltCode,
+    }, testExec)
+    assert.equal(ltNoApprovalChannel.ok, false, '无审批服务时必须拒绝主界面写入')
+    assert.equal(fs.existsSync(path.join(mainHome, 'plugin-data', 'dsh-isolated-workspaces', 'tools', 'no_channel_tool.mjs')), false)
+    approvalAvailable = true
+    approvalDecision = 'unavailable'
+    const ltUnavailable = await registeredTools.get('workspace_extensions').execute({
+      kind: 'local_tool',
+      action: 'install',
+      name: 'unavailable_tool',
+      code: ltCode,
+    }, testExec)
+    assert.equal(ltUnavailable.ok, false, '审批 unavailable 时必须 fail-closed')
+    assert.equal(fs.existsSync(path.join(mainHome, 'plugin-data', 'dsh-isolated-workspaces', 'tools', 'unavailable_tool.mjs')), false)
+    approvalDecision = 'allowed-once'
     const ltRes = await registeredTools.get('workspace_extensions').execute({
       kind: 'local_tool',
       action: 'install',
       name: 'demo_checksum',
       code: ltCode,
-    })
+    }, { ...testExec, callId: 'v11-call-local-tool' })
     assert.equal(ltRes.ok, true, ltRes.text)
+    assert.equal(approvalRequests.at(-1).callId, 'v11-call-local-tool', '轻量工具安装同样必须审批')
     assert.ok(registeredTools.has('demo_checksum'), '轻量工具应零重启注册到 ctx.tools')
     const ltExec = await registeredTools.get('demo_checksum').execute({ text: 'hello' })
     assert.equal(ltExec.ok, true)
@@ -212,6 +267,75 @@ async function main() {
     assert.equal(fs.existsSync(path.join(mainHome, 'plugin-data', 'dsh-isolated-workspaces', 'tools', 'broken_tool.mjs')), false, '坏工具文件必须自动回滚清理')
 
     // 2d. Layer ③ 完整 DSH 插件注册到主界面 dependencies + dsh.profile.bundles 并自动加入本空间白名单
+    const beforeOutside = approvalRequests.length
+    const outsideDir = path.join(tmpRoot, 'outside-plugin')
+    const outsideRes = await registeredTools.get('workspace_extensions').execute({
+      kind: 'plugin',
+      action: 'install',
+      name: 'dsh-outside',
+      dir: outsideDir,
+      files: { 'package.json': JSON.stringify({ name: 'dsh-outside', version: '0.1.0' }) },
+      autoReload: false,
+    }, testExec)
+    assert.equal(outsideRes.ok, false, '未经授权的任意目录必须被拒绝')
+    assert.ok(String(outsideRes.error || outsideRes.text).includes('授权目录'), '拒绝信息应说明授权目录边界')
+    assert.equal(fs.existsSync(outsideDir), false, '被拒绝时不得在授权目录之外创建文件')
+    assert.equal(approvalRequests.length, beforeOutside, '目录不合法时应在请求审批前拒绝')
+
+    const traversalFilesRes = await registeredTools.get('workspace_extensions').execute({
+      kind: 'plugin',
+      action: 'install',
+      name: 'dsh-path-escape',
+      files: {
+        'package.json': JSON.stringify({ name: 'dsh-path-escape', version: '0.1.0' }),
+        '../escape.txt': 'nope',
+      },
+      autoReload: false,
+    }, testExec)
+    assert.equal(traversalFilesRes.ok, false, 'files 相对路径穿越必须被拒绝')
+    assert.equal(fs.existsSync(path.join(mainHome, 'local-plugins', 'escape.txt')), false, '不得因路径穿越写出授权目录')
+    assert.equal(fs.existsSync(path.join(mainHome, 'local-plugins', 'dsh-path-escape')), false, '校验失败时不应先创建插件目录')
+
+    const linkBase = path.join(mainHome, 'local-plugins')
+    const linkTarget = path.join(tmpRoot, 'junction-outside-target')
+    ensureDir(linkBase)
+    ensureDir(linkTarget)
+    const linkPluginDir = path.join(linkBase, 'dsh-link-escape')
+    try {
+      fs.symlinkSync(linkTarget, linkPluginDir, process.platform === 'win32' ? 'junction' : 'dir')
+      const linkEscapeRes = await registeredTools.get('workspace_extensions').execute({
+        kind: 'plugin',
+        action: 'install',
+        name: 'dsh-link-escape',
+        dir: linkPluginDir,
+        files: { 'package.json': JSON.stringify({ name: 'dsh-link-escape', version: '0.1.0' }) },
+        autoReload: false,
+      }, testExec)
+      assert.equal(linkEscapeRes.ok, false, '通过目录联接/符号链接指向授权目录之外必须被拒绝')
+      assert.equal(fs.existsSync(path.join(linkTarget, 'package.json')), false, '链接目标目录不得被写入')
+    } catch (linkErr) {
+      if (process.platform === 'win32') throw linkErr
+    } finally {
+      try { fs.unlinkSync(linkPluginDir) } catch {}
+    }
+
+    approvalDecision = 'rejected'
+    const pluginDeniedRes = await registeredTools.get('workspace_extensions').execute({
+      kind: 'plugin',
+      action: 'install',
+      name: 'dsh-denied-plugin',
+      files: {
+        'package.json': JSON.stringify({ name: 'dsh-denied-plugin', version: '0.1.0', type: 'module', main: 'lib/index.js' }),
+        'lib/index.js': 'export const name = "dsh-denied-plugin"; export function apply() { return () => {} }\n',
+      },
+      autoReload: true,
+    }, testExec)
+    assert.equal(pluginDeniedRes.ok, false, '拒绝审批后不得安装完整插件')
+    assert.equal(fs.existsSync(path.join(mainHome, 'local-plugins', 'dsh-denied-plugin')), false, '被拒绝时不得写入任何插件文件')
+    assert.equal(readJsonSafe(path.join(desktopProfileDir, 'package.json'), {}).dependencies['dsh-denied-plugin'], undefined, '被拒绝时不得修改主界面 dependencies')
+    assert.equal(registry.get(space.id).plugins.includes('dsh-denied-plugin'), false)
+    approvalDecision = 'allowed-once'
+
     const plRes = await registeredTools.get('workspace_extensions').execute({
       kind: 'plugin',
       action: 'install',
@@ -222,8 +346,12 @@ async function main() {
         'lib/index.js': 'export const name = "dsh-demo-mini"; export function apply() { return () => {} }\n',
       },
       autoReload: true,
-    })
+    }, { ...testExec, callId: 'v11-call-plugin' })
     assert.equal(plRes.ok, true, plRes.text)
+    const lastApproval = approvalRequests.at(-1)
+    assert.equal(lastApproval.callId, 'v11-call-plugin', '插件安装必须审批')
+    assert.ok(String(lastApproval.reason).includes('dsh-demo-mini'), '插件审批原因应点名包名')
+    assert.ok(String(lastApproval.reason).includes('local-plugins'), '插件审批原因应标明授权目录')
     const desktopPkg = readJsonSafe(path.join(desktopProfileDir, 'package.json'), {})
     assert.ok(String(desktopPkg.dependencies['dsh-demo-mini'] || '').startsWith('link:'), '应写入主界面 dependencies')
     assert.ok(desktopPkg.dsh.profile.bundles.includes('dsh-demo-mini'), '应写入主界面 dsh.profile.bundles')
