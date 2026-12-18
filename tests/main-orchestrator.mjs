@@ -323,7 +323,7 @@ try {
   })
   assert.equal(updRes.ok, true, updRes.error)
   assert.equal(updRes.parsed.space.name, '定制研发空间-升级版')
-  assert.deepEqual(updRes.parsed.space.models.allowed, ['deepseek-account/deepseek-flash', 'openai-codex/gpt-6.3-astra'])
+  assert.deepEqual(updRes.parsed.space.models.allowed, ['deepseek-account/deepseek-flash', 'openai-codex/gpt-6.3-astra', 'space-relay/custom-m1'])
   assert.equal(updRes.parsed.space.extraDirs.length, 1)
   assert.equal(updRes.parsed.space.env.FOO, 'BAR')
   assert.equal(updRes.parsed.space.keepAlive, true)

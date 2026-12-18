@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { ensureDir, writeFileAtomic, writeJsonAtomic } from '../lib/fs-utils.js'
 import { installContextEngine } from '../lib/context-engine.js'
-import { generateSpaceProfile, patchSpaceAppSetting } from '../lib/generator.js'
+import { computeSyncedOfficialSpaceModels, generateSpaceProfile, patchSpaceAppSetting, readSpacePiAiProviders } from '../lib/generator.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
 import { MAIN_ORCHESTRATOR_TOOLS, installMainOrchestratorTools } from '../lib/main-orchestrator-tools.js'
 import { resolveDshInstall, resolveSpaceHome } from '../lib/paths.js'
@@ -446,16 +446,17 @@ try {
     collectSkills: () => [],
   })
 
-  console.log('=== 主界面 20 专职工具与跨空间智能体团队化 E2E 测试（Q1–Q12）===')
+  console.log('=== 主界面 21 专职工具与跨空间智能体团队化 E2E 测试（Q1–Q12）===')
 
-  await runCase('1. 20 个单职责工具全量注册 + 常驻路由速查卡动态开关', async () => {
-    assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 20)
-    assert.equal(tools.size, 20)
+  await runCase('1. 21 个单职责工具全量注册 + 常驻路由速查卡动态开关', async () => {
+    assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 21)
+    assert.equal(tools.size, 21)
     for (const n of MAIN_ORCHESTRATOR_TOOLS) assert.ok(tools.has(n), `缺少工具 ${n}`)
     assert.ok(registeredPromptSection, '应注册主界面常驻系统提示词路由速查卡')
     const cardText = registeredPromptSection.text()
     assert.match(cardText, /五级阶梯/)
     assert.match(cardText, /选模、思考强度、模式与单对话定制/)
+    assert.match(cardText, /workspaces_secret_input/)
 
     // 在全局设置关闭速查卡 -> 立即返回空串
     teamBoard.updateGlobalSettings({ injectRoutingCard: false })
@@ -1053,6 +1054,48 @@ try {
     assert.ok(pw && pw.kind === 'mcp' && pw.l2Allowed === true, '即使共享池断链也必须兜底显示已勾 MCP')
     assert.ok(c7 && c7.kind === 'mcp' && c7.l2Allowed === false, '即使共享池断链也必须兜底显示主界面其余已配置 MCP')
     gateFallback.dispose()
+  })
+
+  await runCase('12. 空间官方「设置→模型」新增/编辑/删除提供商自动归属专属并自动加入白名单 + 重载零丢失', async () => {
+    const patchPath = path.join(spAHome, 'profiles', 'web', 'cordis.patch.yml')
+    const beforePatch = fs.readFileSync(patchPath, 'utf8')
+    // 模拟用户在空间官方「设置 → 模型」添加了「硅基流动」(siliconflow)
+    const injectedOfficialBlock = `\n- id: llm-pi-ai\n  config:\n    providers:\n      siliconflow:\n        displayName: 硅基流动\n        apiKeyEnv: SILICONFLOW_API_KEY\n        api: openai-completions\n        baseURL: https://api.siliconflow.cn/v1\n        models:\n          - id: deepseek-ai/DeepSeek-V4.1-Flash\n            name: DeepSeek V4.1 Flash\n`
+    writeFileAtomic(patchPath, beforePatch + injectedOfficialBlock)
+
+    const readBack = readSpacePiAiProviders(spAHome)
+    assert.equal(readBack.hasEntry, true)
+    assert.ok(readBack.providers.siliconflow, '应解析出官方设置写入的 siliconflow（且不被 !!js 标签打断）')
+
+    const sync1 = computeSyncedOfficialSpaceModels({
+      mainHome,
+      spaceHome: spAHome,
+      space: registry.get(spA.id),
+    })
+    assert.equal(sync1.changed, true)
+    assert.deepEqual(sync1.addedProviders, ['siliconflow'])
+    assert.ok(sync1.nextModels.spaceCustomProviders.includes('siliconflow'), '应自动归入 spaceCustomProviders')
+    assert.ok(sync1.nextModels.customProviders.some((p) => p.id === 'siliconflow' && p.displayName === '硅基流动'))
+    assert.ok(sync1.nextModels.allowed.includes('siliconflow/deepseek-ai/DeepSeek-V4.1-Flash'), '应自动勾选进空间模型白名单')
+
+    // 重载重新生成配置时绝不覆盖丢失 siliconflow，并同步回传 officialProvidersSynced
+    const gen1 = generateSpaceProfile({ space: registry.get(spA.id), mainHome, createSnapshot: false })
+    assert.equal(gen1.officialProvidersSynced?.changed, true)
+    const afterRegen = readSpacePiAiProviders(spAHome)
+    assert.ok(afterRegen.providers.siliconflow, '重新生成 cordis.patch.yml 后必须保留官方设置新增的 siliconflow')
+
+    // 落盘后模拟用户在官方设置中删除 siliconflow -> 应同步移出专属列表与白名单
+    registry.update(spA.id, { models: sync1.nextModels })
+    const syncDel = computeSyncedOfficialSpaceModels({
+      mainHome,
+      spaceHome: spAHome,
+      space: registry.get(spA.id),
+      liveProviders: {},
+    })
+    assert.equal(syncDel.changed, true)
+    assert.deepEqual(syncDel.removedProviders, ['siliconflow'])
+    assert.ok(!syncDel.nextModels.spaceCustomProviders.includes('siliconflow'))
+    assert.ok(!syncDel.nextModels.allowed.some((k) => k.startsWith('siliconflow/')))
   })
 
   orch.dispose()

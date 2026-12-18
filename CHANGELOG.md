@@ -2,6 +2,31 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.4.0] - 2026-12-18
+
+### Added
+- **内置通用盲输密钥保险箱（`lib/secret-vault.js`）**：通过 Windows 原生 WinForms 掩码输入框采集任意 API Key / Token / 密码，由后端直接写入受限本地临时文件（默认 `%TEMP%/dsh-ws-secrets`，目录 `0700`），密钥原文绝不进入 stdout、绝不返回给模型、不写入日志或对话记录。返回不透明句柄 `secretHandle`（`sec_[a-f0-9]{16}`）与 `tempFilePath`；支持单次消费自动零覆写粉碎、显式 `shred`、`shred_all`、`list`、30–900 秒 TTL（默认 300 秒）自动销毁与进程退出 / 插件卸载全量清理。
+  - 主界面注册第 21 个单职责工具 `workspaces_secret_input`，空间内注册第 7 个常驻管理工具 `workspace_secret_input`。
+  - `workspaces_update(saveCustomProvider)` 新增 `apiKeySecretHandle`、`workspaces_app_settings(set_space_credential)` 新增 `credentialSecretHandle`，后端直读临时文件并自动粉碎，不出现明文；`workspace_whitelist(custom_provider)` 同样支持 `secretHandle`。
+- **空间专属模型提供商全闭环**：`workspace_whitelist(target: "custom_provider")` 新增 `discover` / `add` / `set` / `remove`；空间侧新增 `POST /space-providers/discover`（优先调用 DSH 官方 `ctx.llm.discoverModels("llm-pi-ai", ...)`，复用空间私有已存 Key，并内置 OpenAI / Anthropic / Gemini HTTP 兜底）；`/space-providers/save` 默认 `autoWhitelist: true`，保存即把模型勾选进本空间白名单；`/space-providers/delete` 与 `workspaces_update(deleteCustomProviderId)` 透传 `removeCustomProviders` 防止删后复活。
+- **官方「设置 → 模型」新增 / 编辑 / 删除提供商自动归属与热同步（`lib/generator.js` / `lib/index.js`）**：新增 `readSpacePiAiProviders`（中和 `!!js` 标签防解析失败）与 `computeSyncedOfficialSpaceModels`：在空间官方设置中新增的提供商自动归属 `customProviders` / `spaceCustomProviders` 并自动加入 `allowed` 白名单，编辑与删除同步，重载零丢失；启动时及运行态监听 `llm/adapters-updated` / `loader/volatile-update` 零重载热同步；`buildManagedYamlBlock` 完整保留 `headers` / `compat` / `reasoningEfforts` / `contextWindow` / `maxTokens`。
+- **空间设置「拉取模型」与搜索勾选 UI（`lib/client.js`）**：自定义提供商表单新增 API Key 显示 / 隐藏开关、「↻ 拉取模型」按钮、候选模型搜索、全选 / 清空与勾选面板（展示 `modelId`、`name`、`ctx` / `out` 容量徽章），确认后填入模型并保留容量元数据。
+
+### Fixed
+- **审批中心误报「上次运行异常退出 (signal=SIGKILL)」**：
+  - `lib/host-manager.js`：新增 `terminationReason`（`boot-timeout` / `spawn-error` / `stopping`）；启动超时与 spawn 错误后 exit 回调不再把 `lastError` 改写为「意外退出」，真实原因保留并在 `getStatus()` 暴露。默认 `bootTimeoutMs` 由 30 秒提升至 90 秒（`config.bootTimeoutMs` 可覆盖）；`WEB_URL_RE` 尾部改为 `(?=\s|$)`，无尾随空白就绪行也能识别。
+  - 重写 `stop()`：仅在真实 `exit` 事件结算，SIGTERM → 4 秒后 SIGKILL → 再等最多 4 秒；共享 `stopPromise` 供并发 `start()` 等待，`stopping` 阶段启动不再误走可中断断言；停止中启动的实例被停止时记为 `stopped` 而非崩溃；`spawnChild()` 可注入供离线测试。
+  - `lib/events-center.js`：仅当 `rt.state === "crashed"` 且存在 `lastError` / `exitCode` / `terminationReason` 时生成崩溃事件；主操作改为「**重新启动空间**」（`retry-start`，成功则清除事件并记入历史，失败抛错保留事件），回滚快照与忽略降为次操作；崩溃事件隐藏 `launchUrl` 与 `stderrTail`。
+- **空间私有凭据状态判定修复**：`getSpaceProviderKeyStatuses` 改为正确读取空间私有凭据，修复此前误调不存在的 `cred.get()` 导致始终返回未配置的问题。
+- **新增专属提供商被旧配置回读误删**：`computeSyncedOfficialSpaceModels` 增加 `manifest.syncedCustomPiAiProviders` 与 `preserveProviderIds` 保护，通过空间设置 / AI 工具刚新增、尚未写盘的提供商不会被旧 `cordis.patch.yml` 回读逻辑清掉。
+
+### Tests
+- 新增 `tests/secret-vault.mjs`（3/3）：保险箱盲输 / 零明文回显 / 单次消费自动粉碎 / 取消清理 / 安全边界；主界面盲输写入空间提供商与 App 设置；空间内盲输 + 拉取模型 + 新增自动白名单 + 彻底删除。
+- `tests/host-audit.mjs` 新增 4 项：两种就绪行识别与正常停止；重载 SIGTERM 不退出 4 秒后升级 SIGKILL 并等真实退出再拉起；启动超时不被改写为意外退出；审批中心崩溃告警可执行 `retry-start` 且空管理器不虚构事件。
+- `tests/team-orchestration.mjs` 新增 Case 12（15/15）：官方设置新增 / 编辑 / 删除提供商自动归属与自动白名单、重载不丢失，并同步断言 21 个主界面工具全量注册。
+- `tests/client-panels.mjs` 新增自定义提供商拉取模型与保存自动白名单交互测试（23/23）。
+- 发布前实测：`DSH_WS_REQUIRE_SCHEMA=1 npm test` exit 0 全部通过（host-audit 13/13、team-orchestration 15/15、secret-vault 3/3 与既有各套件）；`npm run test:panels` 23/23 PASS。
+
 ## [1.3.2] - 2026-12-17
 
 ### Security

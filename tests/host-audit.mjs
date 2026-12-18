@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { apply, name } from '../lib/index.js'
 import { resolveSpaceHome } from '../lib/paths.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
+import { scanWorkspaceEvents, resolveWorkspaceEvent } from '../lib/events-center.js'
+import { SpaceHostManager } from '../lib/host-manager.js'
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-host-audit-'))
@@ -200,4 +203,117 @@ test('大厅和代理重载继承停止前的模式，显式 true/false 均可�
   await tick()
   assert.equal(started.length, 6)
   assert.equal(started.at(-1).safeMode, true)
+})
+
+// ── 伪子进程夹具：不真正拉起 DSH，只验证 SpaceHostManager 的启动/停止/超时/重载状态机 ──
+function fakeChild() {
+  const child = new EventEmitter()
+  child.exitCode = null
+  child.signalCode = null
+  child.stdout = new EventEmitter()
+  child.stderr = new EventEmitter()
+  child.kills = []
+  child.kill = (sig) => {
+    child.kills.push(sig)
+    if (sig === 'SIGTERM') {
+      // 模拟 DSH 子进程忽略/不响应 SIGTERM（Windows 常见），需要管理器升级为强杀
+      return true
+    }
+    child.exitCode = 1
+    child.signalCode = sig
+    child.emit('exit', 1, sig)
+    return true
+  }
+  return child
+}
+
+function hostFixture(t, opts = {}) {
+  const { id, registry } = fixture(t)
+  const hm = new SpaceHostManager({ registry, keepAliveMs: 0, bootTimeoutMs: opts.bootTimeoutMs ?? 60 })
+  hm.install = { executablePath: process.execPath, dshBinPath: import.meta.filename, installAnchor: null, runtimeBinDir: null }
+  const children = []
+  hm.spawnChild = () => { const c = fakeChild(); children.push(c); return c }
+  hm.inspectSpaceActivity = async () => ({ unknown: false, busy: false, activeTurns: 0, activeJobs: [], scheduledTasks: [], hasBlockingWork: false })
+  t.after(() => hm.instances.clear())
+  return { id, registry, hm, children }
+}
+
+test('正常就绪：带尾随换行与末尾无换行两种输出都能识别；停止走 SIGTERM→等待 exit；重载可成功拉起新实例', async t => {
+  const { id, hm, children } = hostFixture(t)
+  // 场景 A：就绪行是 stdout 末尾且没有尾随换行/空格（旧正则会漏配 → 30s 后 SIGKILL 并误报「意外退出」）
+  const p1 = hm.start(id, { regenerate: false })
+  const c1 = children[0]
+  c1.stdout.emit('data', Buffer.from('boot log...\ndsh web: http://127.0.0.1:61681/?token=abc123'))
+  const st = await p1
+  assert.equal(st.state, 'running')
+  assert.equal(st.port, 61681)
+  assert.equal(st.origin, 'http://127.0.0.1:61681')
+  // 停止：模拟子进程收到 SIGTERM 后正常退出
+  c1.kill = (sig) => { c1.kills.push(sig); c1.exitCode = 0; c1.signalCode = null; setImmediate(() => c1.emit('exit', 0, null)); return true }
+  const r = await hm.stop(id, { force: false })
+  assert.deepEqual(r, { ok: true, state: 'stopped' })
+  assert.deepEqual(c1.kills, ['SIGTERM'])
+  assert.equal(hm.getStatus(id).state, 'stopped')
+})
+
+test('重载：停止旧实例（SIGTERM 不退出时 4s 后 SIGKILL）并等待真实退出后再启动新实例，旧实例停止过程不再阻断重载', async t => {
+  const { id, hm, children } = hostFixture(t, { bootTimeoutMs: 10_000 })
+  const p1 = hm.start(id, { regenerate: false })
+  children[0].stdout.emit('data', Buffer.from('dsh web: http://127.0.0.1:61682/?token=t1\n'))
+  await p1
+  // 旧进程对 SIGTERM 不响应，只有 SIGKILL 才退
+  const reloadP = hm.reload(id, { safeMode: false })
+  // 等旧进程 4s 后升级强杀，再等新实例被 spawn
+  const deadline = Date.now() + 8000
+  while (children.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(children.length, 2, '重载应创建新子进程')
+  assert.deepEqual(children[0].kills, ['SIGTERM', 'SIGKILL'])
+  assert.equal(hm.getStatus(id).state, 'starting', '旧实例退出前不得提前启动新实例')
+  children[1].stdout.emit('data', Buffer.from('dsh web: http://127.0.0.1:61683/?token=t2\n'))
+  const st2 = await reloadP
+  assert.equal(st2.state, 'running')
+  assert.equal(st2.port, 61683)
+  hm.instances.clear()
+})
+
+test('启动超时：SIGKILL 后保持「启动超时」而非被 exit 回调改写为「意外退出 signal=SIGKILL」', async t => {
+  const { id, hm, children } = hostFixture(t)
+  const p = hm.start(id, { regenerate: false })
+  await assert.rejects(p, /启动超时/)
+  // 等 exit 回调落地
+  await tick()
+  const st = hm.getStatus(id)
+  assert.equal(st.state, 'crashed')
+  assert.match(st.lastError, /启动超时/)
+  assert.doesNotMatch(st.lastError, /意外退出/)
+  assert.equal(st.terminationReason, 'boot-timeout')
+  assert.deepEqual(children[0].kills, ['SIGKILL'])
+})
+
+test('审批中心：崩溃告警提供「重新启动空间」并可执行；管理器为空时不虚构崩溃事件', async t => {
+  const { id, registry, hm, children } = hostFixture(t)
+  const before = scanWorkspaceEvents({ mainHome: registry.mainHome, registry, hostManager: hm, mcpCatalog: { servers: [] } })
+  assert.equal(before.events.some((e) => e.category === 'runtime'), false, '未运行过的空间不应报崩溃')
+  // 模拟一次启动超时留下的 crashed 状态
+  const p = hm.start(id, { regenerate: false })
+  await assert.rejects(p, /启动超时/)
+  await tick()
+  const ev = scanWorkspaceEvents({ mainHome: registry.mainHome, registry, hostManager: hm, mcpCatalog: { servers: [] } }).events.find((e) => e.category === 'runtime')
+  assert.ok(ev, '崩溃后应生成运行态告警事件')
+  assert.ok(ev.actions.some((a) => a.id === 'retry-start'), '崩溃告警应提供「重新启动空间」')
+  // 点「重新启动空间」：重新 spawn 一个实例并等它就绪
+  const retryP = resolveWorkspaceEvent({ eventId: ev.id, actionId: 'retry-start', spaceId: id, registry, hostManager: hm, mainHome: registry.mainHome })
+  // 等新子进程被 spawn（generateSpaceProfile 可能耗时数十毫秒）
+  const spawnDeadline = Date.now() + 5000
+  while (children.length < 2 && Date.now() < spawnDeadline) await new Promise((r) => setTimeout(r, 10))
+  assert.equal(children.length, 2, 'retry-start 应 spawn 新的子进程')
+  const c2 = children[1]
+  c2.stdout.emit('data', Buffer.from('dsh web: http://127.0.0.1:61684/?token=t3\n'))
+  const res = await retryP
+  assert.equal(res.ok, true, res.error)
+  assert.equal(hm.getStatus(id).state, 'running')
+  assert.equal(hm.getStatus(id).port, 61684)
+  const after = scanWorkspaceEvents({ mainHome: registry.mainHome, registry, hostManager: hm, mcpCatalog: { servers: [] } })
+  assert.equal(after.events.some((e) => e.category === 'runtime'), false, '重新启动成功后崩溃事件应消失')
+  hm.instances.clear()
 })

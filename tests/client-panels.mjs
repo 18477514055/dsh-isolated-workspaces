@@ -713,3 +713,48 @@ test('details view applies template overwrite via ApplyTemplateModal and space L
   assert.match(fs2.text(), /共享 MCP 代理暂未连通/)
   assert.match(fs2.text(), /playwright/)
 })
+
+test('space settings custom provider editor fetches remote models via official discover button and auto-whitelists on save', async t => {
+  const f = fixture([model])
+  t.after(f.close)
+  f.responses['/space-providers'] = { ok: true, providers: [] }
+  f.responses['/space-providers/discover'] = {
+    ok: true,
+    source: 'dsh-official',
+    models: [
+      { id: 'deepseek-ai/DeepSeek-V4.1-Flash', name: 'DeepSeek V4.1 Flash', contextWindow: 128000, maxTokens: 16384 },
+      { id: 'Qwen/Qwen3-32B', name: 'Qwen3 32B', contextWindow: 64000 },
+    ],
+  }
+  f.responses['/space-providers/save'] = { ok: true, provider: { id: 'siliconflow' }, needsReload: true }
+
+  await f.mount(f.SpaceSettingsPanel)
+  await f.click('模型与提供商管理')
+  await f.click('＋ 添加空间专属模型提供商')
+  const inputs = f.root().findAllByType('input')
+  const idInput = inputs.find(i => i.props.placeholder === '如 my-relay')
+  const urlInput = inputs.find(i => i.props.placeholder === 'https://api.example.com/v1')
+  const keyInput = inputs.find(i => i.props.placeholder === 'sk-...')
+  await act(async () => {
+    idInput.props.onChange({ target: { value: 'siliconflow' } })
+    urlInput.props.onChange({ target: { value: 'https://api.siliconflow.cn/v1' } })
+    keyInput.props.onChange({ target: { value: 'sk-demo-key' } })
+  })
+
+  await f.click('↻ 拉取模型')
+  const discReq = f.requests.find(([r]) => r === '/space-providers/discover')
+  assert.ok(discReq, '应调用 /space-providers/discover 拉取远端模型')
+  assert.match(f.text(), /deepseek-ai\/DeepSeek-V4\.1-Flash/)
+  assert.match(f.text(), /128K ctx/)
+
+  await f.click('全选当前 (2)')
+  await f.click('确认填入已选模型 (2)')
+  await f.click('保存提供商')
+  const saveReq = f.requests.find(([r]) => r === '/space-providers/save')
+  assert.ok(saveReq, '应提交 /space-providers/save')
+  const payload = JSON.parse(saveReq[1])
+  assert.equal(payload.provider.id, 'siliconflow')
+  assert.equal(payload.autoWhitelist, true)
+  assert.equal(payload.provider.models.length, 2)
+  assert.equal(payload.provider.models[0].contextWindow, 128000, '应保留拉取到的 contextWindow 元数据')
+})
