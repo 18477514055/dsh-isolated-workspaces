@@ -21,7 +21,21 @@ decisions
 lessons
 goals
 extensions
-/98-dsh-workspace-ledger-memory/
+/*-ledger-memory/
+.dsh-ledger*
+_tmp*/
+*.log
+*.err
+*.zip
+*.bak
+*.zstd
+.env*
+.credentials*
+*.pem
+*.key
+*-shots/
+playwright-report/
+test-results/
 
 # dsh-isolated-workspaces 调研提取产物、内部问答报告、本地依赖与发布临时包
 _research/

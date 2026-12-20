@@ -20,6 +20,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureDir, readJsonSafe, readTextSafe, writeFileAtomic, writeJsonAtomic } from '../lib/fs-utils.js'
+import { ensureSelfLink } from '../lib/hall/self-link.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -116,24 +117,11 @@ writeFileAtomic(backupPath, rawBefore)
 // 维护 node_modules/dsh-workspaces junction
 ensureDir(path.dirname(nodeModulesLink))
 if (uninstall) {
-  if (fs.existsSync(nodeModulesLink)) {
-    const st = fs.lstatSync(nodeModulesLink)
-    if (st.isSymbolicLink()) fs.unlinkSync(nodeModulesLink)
-    else fs.rmSync(nodeModulesLink, { recursive: true, force: true })
-  }
+  const st = fs.lstatSync(nodeModulesLink,{throwIfNoEntry:false})
+  if (st && !st.isSymbolicLink()) throw Error('该安装不是开发联接，请使用原安装方式卸载。')
+  if (st) fs.unlinkSync(nodeModulesLink)
 } else {
-  if (fs.existsSync(nodeModulesLink)) {
-    const st = fs.lstatSync(nodeModulesLink)
-    if (st.isSymbolicLink()) {
-      const cur = fs.readlinkSync(nodeModulesLink)
-      if (path.resolve(cur) !== path.resolve(PLUGIN_ROOT)) {
-        fs.unlinkSync(nodeModulesLink)
-        fs.symlinkSync(PLUGIN_ROOT, nodeModulesLink, 'junction')
-      }
-    }
-  } else {
-    fs.symlinkSync(PLUGIN_ROOT, nodeModulesLink, 'junction')
-  }
+  ensureSelfLink(nodeModulesLink,PLUGIN_ROOT)
 }
 
 writeJsonAtomic(desktopPkgPath, pkgDoc)

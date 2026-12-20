@@ -2,6 +2,40 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.5.0] - 2026-12-20
+
+### English
+
+- Workspace Hall now separates workspace management from reusable roles. Classic mode remains the default. Opt into Studio for roles, native preset recipes, workflows, context controls and a customizable home page.
+- Create roles from existing settings and edit them on full pages. Switching a role in an existing chat does not replace its model, preset or history.
+- Switch between English and Simplified Chinese in the hall and workspace settings. Added translations for the bundled Session Hub, desktop controls, diagnostics and common service messages.
+- Shareable templates omit local snapshots, environment variables, instructions and provider endpoints. Diagnostic exports omit local evidence. Keep private backups separate.
+- Optional Windows integration can open the hall before the main app. Added update checks, diagnostic tools, workspace link migration and safer cleanup on Windows.
+
+### 中文
+
+- 补齐大厅、设置、角色、增强模块、内置会话中枢、托盘与常用反馈的中英文界面，增加语言往返测试。
+- 区分本地完整模板和分享导出：分享模板不再带出环境值、私有配置和提示词；体检报告分享使用受限字段，本机仍可按编号复查。
+
+- 角色向导与编辑器接入可刷新的配置清单。支持按名称快速创建、一键带入主端或已有空间的偏好、模型及备用路由选择和依赖搜索勾选。保留清单外旧值与本地继承选项。
+- 角色详情、编辑、预览、导入导出和对话选角改用页面导航，不使用模态框。角色页加宽，放大正文和控件，窄屏重排；未保存提醒在页内处理。
+- 独立大厅不为读取配置启动主界面；空间端只返回本空间资源。配置引用不复制凭据或授予权限。
+
+- 修复 Windows 升级后旧工作空间联接替换失败，避开 Electron 递归删除联接目标的风险，增加两套运行时的保留性回归与启动错误分类。
+- 补齐异步技能目录、声明名与来源匹配；区分缺少连接、目录尚未注册、显式关闭，只有可实际增加的工具组进入审批。
+- 已有对话选择角色只改独立绑定，角色文字和专属资料仅用于本轮模型请求；偏好与经验按角色、空间、工作目录、触发和排除短语精确匹配，不索引聊天或调用向量服务。
+- 大厅第八卡「工作空间总设置」支持两种冷启动偏好、只读补丁诊断与恢复指引；增强工具校验两处入口、安装版本和备份，在外部改动时保护原件。
+
+- 常规八卡和角色四卡同页；审批入口合并，更新手动触发。简洁模式保留无角色评审、设置订阅与迁移。空间内增强回到空间设置。
+- 角色向导和主端工具共用角色库。新增草稿、模板、默认角色、批量分配、归档和团队模板。默认只用于新建，分叉继承，显式选择优先。
+- 体检只列事实和未检测项，增加本地采样、经确认的深检与故障检索。移除自动修复；旧参数不再执行。
+- Windows rc.4 可选独立大厅：按需启动主端、保留运行空间、单独退出或重启主端、管理者重连、共享 MCP 降级和官方启动退路。
+
+- 默认经典体验，可按空间切换高级工作台，与普通/隔离运行方式独立；支持单独停用增强，不删除历史。
+- 个人角色库、空间覆盖、会话版本、角色冲突审批、角色副本交换、精确模型路由。内置会话中枢同步至 1.1.0，仅依据本空间实际启用状态让位。
+- 空间工作台支持手拼原生预设、声明式流程与技能草稿、上下文预算与知识、配置式首页。大厅接入独立评审、受限字段订阅和独立驻留、选择性文本迁移。
+- 单项设置保存保全无关声明，完善预设文件回滚、能力探测与门控。会话圈选和迁移排除插件注入的用户消息。详见 README 中各分区手册。
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

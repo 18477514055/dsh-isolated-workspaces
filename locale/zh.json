@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "工作空间",
-    "description": "多工作空间隔离与混合共存：近似独立 DSH、独占插件、双轨 MCP、长期常驻、托盘快捷开关与模板中心"
+    "description": "管理独立工作空间、个人角色、模型与 MCP，编排跨空间任务和流程。"
   },
   "nav": {
     "workspaces": "工作空间",
@@ -17,7 +17,16 @@
     "cardSelect": "选择工作空间",
     "cardSelectDesc": "快速启动或切换到已创建的工作空间标签页。",
     "cardDetails": "查看各工作空间详情页",
-    "cardDetailsDesc": "查看台账概览、最近会话、白名单与磁盘占用，执行克隆、归档或删除。"
+    "cardDetailsDesc": "查看台账概览、最近会话、白名单与磁盘占用，执行克隆、归档或删除。",
+    "templates": "创建工作空间模板",
+    "approvals": "变更审批与历史中心",
+    "doctor": "空间体检医生",
+    "teams": "跨空间团队看板",
+    "settings": "工作空间总设置",
+    "roleCreate": "创建向导",
+    "roleManage": "管理角色",
+    "roleAssign": "空间分配与配置",
+    "roleTeams": "默认角色与团队"
   },
   "status": {
     "running": "运行中",

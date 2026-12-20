@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { ensureDir, writeFileAtomic, writeJsonAtomic } from '../lib/fs-utils.js'
+import { ensureDir, writeFileAtomic, writeJsonAtomic, safeRemoveDir } from '../lib/fs-utils.js'
 import { installContextEngine } from '../lib/context-engine.js'
 import { computeSyncedOfficialSpaceModels, generateSpaceProfile, patchSpaceAppSetting, readSpacePiAiProviders } from '../lib/generator.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
@@ -764,10 +764,10 @@ try {
       spaceId: spA.id,
       action: 'set_space_credential',
       credentialKey: 'OPENAI_API_KEY',
-      credentialValue: 'sk-space-only-secret-1234',
+      credentialValue: 'fixture-local-secret',
     })
     assert.equal(setCred.ok, true)
-    assert.ok(!setCred.text.includes('sk-space-only-secret-1234'), '返回值严禁回显明文密钥')
+    assert.ok(!setCred.text.includes('fixture-local-secret'), '返回值严禁回显明文密钥')
     const credStat = JSON.parse((await appTool.execute({ spaceId: spA.id, action: 'credentials_status' })).data)
     assert.ok(credStat.summary.localRefKeys.includes('OPENAI_API_KEY'))
     assert.ok(!fs.readFileSync(path.join(mainHome, '.credentials.yaml'), 'utf8').includes('OPENAI_API_KEY'), '主界面凭据严禁被污染')
@@ -845,6 +845,7 @@ try {
     const extSwap = installPresetSwapBridge({
       ctx: {
         agentPresets: fakeCtx.agentPresets,
+        loader: { entries: () => [{ options: { name: 'dsh-agent-preset-swap' } }] },
         sessionPersistence: { stat: async () => ({ header: { agentPreset: 'standard' } }) },
         get(k) { return this[k] || null },
       },
@@ -1103,5 +1104,5 @@ try {
   if (failed > 0) process.exitCode = 1
 } finally {
   if (fakeServer) await new Promise((r) => fakeServer.close(r))
-  try { fs.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  safeRemoveDir(tmpRoot)
 }

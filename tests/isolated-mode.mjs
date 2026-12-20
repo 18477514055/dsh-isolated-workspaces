@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { WorkspaceCredentialsProvider, snapshotCredentialsFromMain } from '../lib/credentials-ro.js'
+import { safeRemoveDir } from '../lib/fs-utils.js'
 import {
   generateSpaceProfile,
   listSyncableMainPluginConfigs,
@@ -163,8 +164,8 @@ try {
     [
       'version: 1',
       'refs:',
-      '  DEEPSEEK_API_KEY: sk-main-deepseek-0001',
-      '  OPENAI_API_KEY: sk-main-openai-0002',
+      '  DEEPSEEK_API_KEY: fixture-main-provider-A',
+      '  OPENAI_API_KEY: fixture-main-provider-B',
       'records:',
       '  openai-codex/oauth:',
       '    kind: oauth',
@@ -238,7 +239,7 @@ try {
       [
         'version: 1',
         'refs:',
-        '  DEEPSEEK_API_KEY: sk-space-private-override',
+        '  DEEPSEEK_API_KEY: fixture-local-override',
         '  SPACE_ONLY_KEY: sk-only-in-space',
         'records:',
         '  openai-codex/oauth:',
@@ -260,7 +261,7 @@ try {
       watch: true,
     })
     assert.equal(isolatedProv.watchEnabled, false)
-    assert.equal((await isolatedProv.resolve('DEEPSEEK_API_KEY'))?.value, 'sk-space-private-override')
+    assert.equal((await isolatedProv.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-local-override')
     assert.equal(await isolatedProv.resolve('OPENAI_API_KEY'), undefined, '断连模式绝不回退读主凭据')
     assert.equal(isolatedProv.getSummary().isolatedLocalOnly, true)
     isolatedProv.dispose()
@@ -273,9 +274,9 @@ try {
     assert.equal(mergeRes.preservedLocalRefs, 2)
 
     const afterMerge = new WorkspaceCredentialsProvider(null, { localPath: localCredPath, isolatedLocalOnly: true })
-    assert.equal((await afterMerge.resolve('DEEPSEEK_API_KEY'))?.value, 'sk-space-private-override', '增量合并必须保留空间修改的 Key')
+    assert.equal((await afterMerge.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-local-override', '增量合并必须保留空间修改的 Key')
     assert.equal((await afterMerge.resolve('SPACE_ONLY_KEY'))?.value, 'sk-only-in-space', '增量合并必须保留空间新增 Key')
-    assert.equal((await afterMerge.resolve('OPENAI_API_KEY'))?.value, 'sk-main-openai-0002', '增量合并应补齐主界面缺失 Key')
+    assert.equal((await afterMerge.resolve('OPENAI_API_KEY'))?.value, 'fixture-main-provider-B', '增量合并应补齐主界面缺失 Key')
     assert.equal((await afterMerge.readRecord('openai-codex/oauth'))?.accessToken, 'main-fresh-token', '增量合并应更新主界面较新 OAuth')
     assert.equal(await afterMerge.readRecord('client-connection/main-only'), undefined, '严禁复制主界面 Web 鉴权前缀')
     assert.equal((await afterMerge.readRecord('host-authentication-token/space-web'))?.token, 'keep-space-web-auth')
@@ -285,7 +286,7 @@ try {
     const owRes = snapshotCredentialsFromMain({ mainPath: mainCredPath, localPath: localCredPath, mode: 'overwrite' })
     assert.equal(owRes.ok, true)
     const afterOw = new WorkspaceCredentialsProvider(null, { localPath: localCredPath, isolatedLocalOnly: true })
-    assert.equal((await afterOw.resolve('DEEPSEEK_API_KEY'))?.value, 'sk-main-deepseek-0001')
+    assert.equal((await afterOw.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-main-provider-A')
     assert.equal(await afterOw.resolve('SPACE_ONLY_KEY'), undefined)
     assert.equal((await afterOw.readRecord('host-authentication-token/space-web'))?.token, 'keep-space-web-auth', '全量覆盖必须保留本空间 Web 鉴权记录')
     afterOw.dispose()
@@ -477,7 +478,7 @@ try {
     // 凭据已做增量快照且保留私有 Key
     const credAfterMig = new WorkspaceCredentialsProvider(null, { localPath: path.join(migHome, '.credentials.local.yaml'), isolatedLocalOnly: true })
     assert.equal((await credAfterMig.resolve('MY_PRIVATE_KEY'))?.value, 'sk-keep-me')
-    assert.equal((await credAfterMig.resolve('DEEPSEEK_API_KEY'))?.value, 'sk-main-deepseek-0001')
+    assert.equal((await credAfterMig.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-main-provider-A')
     credAfterMig.dispose()
 
     // 托管 MCP 已自动切为直连并改写 playwright 目录
@@ -604,5 +605,5 @@ try {
   console.log(`\n结果: ${passed} 通过, ${failed} 失败`)
   if (failed > 0) process.exitCode = 1
 } finally {
-  try { fs.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  safeRemoveDir(tmpRoot)
 }

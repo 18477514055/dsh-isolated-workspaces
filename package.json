@@ -1,7 +1,7 @@
 {
   "name": "dsh-isolated-workspaces",
-  "version": "1.4.0",
-  "description": "DeepSeek Harness 多工作空间隔离与混合共存插件：普通与隔离双模式、21 个主界面 AI 编排工具、内置盲输密钥保险箱、空间专属模型提供商与官方设置热同步、跨空间团队看板、空间体检医生、跨空间会话检索与远程委托、近似独立 DSH 体验、共享 MCP 池、分层凭据保护、长期常驻与托盘自由开关、变更审批中心、全维度模板与 Fluent 2 UI。",
+  "version": "1.5.0",
+  "description": "DeepSeek Harness 多工作空间、个人角色与跨空间协作 / Isolated workspaces, reusable roles, workflows and team coordination for DeepSeek Harness (中文 / English)",
   "type": "module",
   "main": "lib/index.js",
   "author": "zjh18477514055",
@@ -32,6 +32,8 @@
     "locale",
     "tools",
     "vendor",
+    "docs/studio-*.md",
+    "docs/hall-*.md",
     "cordis.patch.yml",
     "DESIGN_SYSTEM.md",
     "README.md",
@@ -40,14 +42,18 @@
   ],
   "scripts": {
     "test:desktop": "node tests/desktop-suite.mjs",
-    "test:panels": "node --test tests/client-panels.mjs",
-    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs && node tests/host-audit.mjs && node tests/template-e2e.mjs && node tests/v2-independent-dsh.mjs && node tests/main-orchestrator.mjs && node tests/isolated-mode.mjs && node tests/team-orchestration.mjs && node tests/secret-vault.mjs",
+    "test:hall": "node --test --test-concurrency=2 tests/hall-*.mjs",
+    "test:panels": "node --test tests/client-panels.mjs tests/role-panels.mjs tests/i18n.mjs tests/hub-language.mjs tests/tray-language.mjs tests/share-privacy.mjs",
+    "test:roles": "node --test tests/roles.mjs tests/role-compat.mjs tests/role-orchestration.mjs tests/setting-preservation.mjs tests/session-hub.mjs && node tests/role-model-guard.mjs",
+    "test:studio": "node --test tests/experience-mode.mjs tests/studio-*.mjs",
+    "test": "node tests/p2-verify.mjs && node tests/p3-verify.mjs && node tests/v11-verify.mjs && node tests/host-audit.mjs && node tests/template-e2e.mjs && node tests/v2-independent-dsh.mjs && node tests/main-orchestrator.mjs && node tests/isolated-mode.mjs && node tests/team-orchestration.mjs && node tests/secret-vault.mjs && npm run test:roles && npm run test:studio",
     "install:desktop": "node tools/install-to-desktop.mjs",
     "uninstall:desktop": "node tools/install-to-desktop.mjs --uninstall",
     "patch:desktop": "node tools/patch-desktop.mjs",
     "unpatch:desktop": "node tools/unpatch-desktop.mjs"
   },
   "devDependencies": {
+    "acorn": "8.15.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-test-renderer": "18.3.1"

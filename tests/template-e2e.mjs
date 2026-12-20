@@ -3,7 +3,7 @@
  * 1. 将已有空间的全部 12 维配置（含独立 App 设置 YAML 与 .agent-presets 快照）完整存为模板；
  * 2. 套用模板后直接创建新空间（1:1 复刻全部配置 + 独立 App 设置与 Agent 预设）；
  * 3. 套用模板后对任意字段微调创建（不污染原模板与原空间，且支持取消继承 App 设置）；
- * 4. 导出脱敏模板自动剥离敏感环境变量同时保留其余全部维度。
+ * 4. 分享导出仅保留可移植选项，本地模板继续保留完整设置。
  */
 
 import assert from 'node:assert/strict'
@@ -182,16 +182,20 @@ try {
 
   console.log('=== [4/5] 导出脱敏模板剥离敏感环境变量 ===')
   const exported = registry.exportTemplate(spaceA.id, { appSettings: capturedApp })
-  assert.equal(exported.env.APP_MODE, 'strict')
-  assert.equal(exported.env.MY_SECRET_TOKEN, undefined, '导出模板必须剥离敏感环境变量')
-  assert.deepEqual(exported.strippedEnvKeys, ['MY_SECRET_TOKEN'])
-  assert.equal(exported.appSettings.presetFileCount, 1)
+  assert.deepEqual(exported.env, {})
+  assert.equal(exported.strippedEnvCount, 2)
+  assert.equal(exported.appSettings, null)
+  assert.deepEqual(exported.models.defaultParams, {reasoningEffort:'high'})
+  assert.deepEqual(exported.allowedSkills, ['frontend-design'])
+  assert.equal(exported.context.spacePrompt,'')
   const imported = registry.importTemplate(JSON.parse(JSON.stringify(exported)))
-  assert.deepEqual(imported.template.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  assert.equal(imported.template.appSettings, null)
+  assert.deepEqual(imported.template.models.allowed, exported.models.allowed)
   const withLocal = registry.exportTemplate(spaceA.id, { appSettings: {
     exclusivePlugins: [...capturedApp.exclusivePlugins, { name: 'local-demo', spec: `link:${dirA}` }],
   } })
-  assert.deepEqual(withLocal.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  assert.equal(withLocal.appSettings,null)
+  assert.deepEqual(registry.getTemplate(tpl.name).appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
   const linkedDir = path.join(tmpRoot, 'other-data')
   ensureDir(linkedDir)
   writeFileAtomic(path.join(linkedDir, 'outside.txt'), 'unchanged')
@@ -213,7 +217,7 @@ try {
   assert.equal(captureSpaceAppSettings({ mainHome, spaceId: spaceC.id }).presetFileCount, 0)
   ensureDir(path.join(mainHome, '.agent-presets'))
   writeFileAtomic(path.join(mainHome, '.agent-presets', 'outside.txt'), 'main-preset')
-  console.log('  PASS  脱敏导出保留全维度同时自动剥离敏感环境变量')
+  console.log('  PASS  分享模板不含环境值和本地设置，本地完整模板保持不变')
 
   console.log('=== [5/5] 主界面设置全量同步（含 permission 联动托管沙箱、ui-settings-account、防旧尾部条目反覆盖） ===')
   const mainPatchPath = path.join(mainHome, 'profiles', 'desktop', 'cordis.patch.yml')

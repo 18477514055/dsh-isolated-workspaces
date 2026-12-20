@@ -50,7 +50,7 @@ const mainCredPath = path.join(mainHome, '.credentials.yaml')
 const initialMainCredContent = [
   'version: 1',
   'refs:',
-  '  DEEPSEEK_API_KEY: "sk-main-secret-test-9876543210"',
+  '  DEEPSEEK_API_KEY: "fixture-main-value"',
   'records:',
   '  deepseek-account/session:',
   '    kind: grant',
@@ -122,9 +122,9 @@ try {
   const cloned = registry.clone('ws-alpha', { name: 'Alpha 克隆体' })
   assert.notEqual(cloned.id, s1.id)
   const tpl = registry.exportTemplate('ws-alpha')
-  assert.equal(tpl.env.CUSTOM_FOO, 'bar')
-  assert.equal(tpl.env.SUPER_API_KEY, undefined)
-  assert.ok(tpl.strippedEnvKeys.includes('SUPER_API_KEY'))
+  assert.deepEqual(tpl.env, {})
+  assert.ok(tpl.strippedEnvCount >= 2)
+  assert.doesNotMatch(JSON.stringify(tpl),/CUSTOM_FOO|SUPER_API_KEY|ws-alpha/)
 
   // 归档/解档 + 软删克隆体（确认主目录代码和台账毫发无损）
   registry.setArchived(cloned.id, true)
@@ -169,7 +169,7 @@ try {
     installAnchor: install.installAnchor,
   })
   const resolvedKey = await credProvider.resolve('DEEPSEEK_API_KEY')
-  assert.equal(resolvedKey?.value, 'sk-main-secret-test-9876543210')
+  assert.equal(resolvedKey?.value, 'fixture-main-value')
   const descKey = await credProvider.describe('DEEPSEEK_API_KEY')
   assert.equal(descKey.configured, true)
   assert.equal(descKey.writable, false, '空间内 API Key 必须返回 writable: false')

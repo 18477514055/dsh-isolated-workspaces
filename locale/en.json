@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Workspaces",
-    "description": "Isolated & hybrid multi-workspaces: independent DSH feel, space-exclusive plugins, dual-track MCP, keep-alive, tray menu & templates"
+    "description": "Manage isolated workspaces, personal roles, models and MCP, and coordinate tasks and workflows across workspaces."
   },
   "nav": {
     "workspaces": "Workspaces",
@@ -17,7 +17,16 @@
     "cardSelect": "Select Workspace",
     "cardSelectDesc": "Quickly launch or switch to an existing workspace tab.",
     "cardDetails": "Workspace Details",
-    "cardDetailsDesc": "Inspect ledger summary, recent sessions, whitelists, and disk usage; clone, archive, or delete."
+    "cardDetailsDesc": "Inspect ledger summary, recent sessions, allowlists, and disk usage; clone, archive, or delete.",
+    "templates": "Create a workspace template",
+    "approvals": "Approvals and history",
+    "doctor": "Workspace diagnostics",
+    "teams": "Team board",
+    "settings": "Workspace plugin settings",
+    "roleCreate": "Create a role",
+    "roleManage": "Manage roles",
+    "roleAssign": "Assign to workspaces",
+    "roleTeams": "Defaults and teams"
   },
   "status": {
     "running": "Running",

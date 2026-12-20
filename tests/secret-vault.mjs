@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { WorkspaceCredentialsProvider } from '../lib/credentials-ro.js'
-import { ensureDir, writeFileAtomic, writeJsonAtomic } from '../lib/fs-utils.js'
+import { ensureDir, writeFileAtomic, writeJsonAtomic, safeRemoveDir } from '../lib/fs-utils.js'
 import { generateSpaceProfile, readSpacePiAiProviders } from '../lib/generator.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
 import { installMainOrchestratorTools } from '../lib/main-orchestrator-tools.js'
@@ -57,7 +57,7 @@ try {
     const outsideFile = path.join(tmpRoot, 'important-user-file.txt')
     fs.writeFileSync(outsideFile, 'DO_NOT_DELETE', 'utf8')
 
-    let nextDialogValue = 'sk-blind-ultra-secret-99887766'
+    let nextDialogValue = 'fixture-masked-input'
     let nextCanceled = false
     const vault = createSecretVault({
       baseDir: vaultDir,
@@ -79,19 +79,19 @@ try {
       assert.equal(prompted.canceled, false)
       assert.match(prompted.secretHandle, SECRET_HANDLE_RE)
       assert.equal(fs.existsSync(prompted.tempFilePath), true)
-      assert.equal(JSON.stringify(prompted).includes('sk-blind-ultra-secret-99887766'), false, 'promptSecret 返回值严禁包含密钥明文')
+      assert.equal(JSON.stringify(prompted).includes('fixture-masked-input'), false, 'promptSecret 返回值严禁包含密钥明文')
       assert.equal(JSON.stringify(prompted).includes('99887766'), false, 'promptSecret 返回值严禁包含密钥片段')
 
       const active = vault.listActiveSecrets()
       assert.equal(active.length, 1)
       assert.equal(active[0].secretHandle, prompted.secretHandle)
-      assert.equal(JSON.stringify(active).includes('sk-blind-ultra-secret-99887766'), false)
+      assert.equal(JSON.stringify(active).includes('fixture-masked-input'), false)
 
       // 消费并自动粉碎
       const val = vault.consumeSecretHandle(prompted.secretHandle, { shredAfter: true })
-      assert.equal(val, 'sk-blind-ultra-secret-99887766')
+      assert.equal(val, 'fixture-masked-input')
       assert.equal(fs.existsSync(prompted.tempFilePath), false, '消费后临时文件必须被立即删除')
-      assert.throws(() => vault.consumeSecretHandle(prompted.secretHandle), /不存在或已被销毁/)
+      assert.throws(() => vault.consumeSecretHandle(prompted.secretHandle), /不存在或已被销毁|is missing or was destroyed/)
 
       // 取消弹窗不留空文件
       nextCanceled = true
@@ -101,13 +101,13 @@ try {
       assert.equal(fs.readdirSync(vaultDir).length, 0, '取消后不应残留空临时文件')
 
       // 路径穿越与外部文件保护
-      assert.throws(() => vault.consumeSecretHandle('../evil'), /非法的密钥句柄格式/)
-      assert.throws(() => vault.shredSecret(outsideFile), /仅允许粉碎本盲输保险箱生成的临时密钥文件/)
+      assert.throws(() => vault.consumeSecretHandle('../evil'), /非法的密钥句柄格式|Invalid secret handle format/)
+      assert.throws(() => vault.shredSecret(outsideFile), /仅允许粉碎本盲输保险箱生成的临时密钥文件|Only temporary secret files created by this vault can be shredded/)
       assert.equal(fs.readFileSync(outsideFile, 'utf8'), 'DO_NOT_DELETE', '外部文件绝不能被误删')
 
       // 手动 shred 与 shredAll
       nextCanceled = false
-      nextDialogValue = 'ghp_manual_shred_token_123456'
+      nextDialogValue = 'fixture-manual-shred'
       const p2 = await vault.promptSecret({ label: 'GitHub PAT' })
       const p3 = await vault.promptSecret({ label: 'NPM Token' })
       assert.equal(vault.listActiveSecrets().length, 2)
@@ -150,7 +150,7 @@ try {
 
   await runCase('2. 主界面 workspaces_secret_input → workspaces_update(saveCustomProvider) & workspaces_app_settings 盲输闭环', async () => {
     const mainVaultDir = path.join(tmpRoot, 'vault-main')
-    let injectedSecret = 'sk-sf-blind-main-key-abcdef'
+    let injectedSecret = 'fixture-masked-main-value'
     const mainVault = createSecretVault({
       baseDir: mainVaultDir,
       promptProvider: async ({ outputFilePath }) => {
@@ -238,7 +238,7 @@ try {
       assert.equal(fs.readFileSync(path.join(mainHome, '.credentials.yaml'), 'utf8').includes(injectedSecret), false, '主界面凭据 100% 零污染')
 
       // 2.3 通过 credentialSecretHandle 写入任意空间私有凭据并自动粉碎
-      injectedSecret = 'sk-custom-webhook-secret-777'
+      injectedSecret = 'fixture-webhook-value'
       const sec2 = await callMain('workspaces_secret_input', { action: 'prompt', label: '自定义 Webhook 密钥' })
       const setCred = await callMain('workspaces_app_settings', {
         action: 'set_space_credential',
@@ -267,7 +267,7 @@ try {
   // ── 3. 空间内对话 workspace_secret_input + workspace_whitelist(custom_provider: discover/add/remove) ──
   await runCase('3. 空间内对话盲输密钥 + 拉取模型（保留句柄）+ 新增专属模型提供商（自动白名单+粉碎）+ 彻底删除', async () => {
     const spaceVaultDir = path.join(tmpRoot, 'vault-space')
-    const spaceSecret = 'sk-space-internal-openrouter-8888'
+    const spaceSecret = 'fixture-workspace-value'
     const spaceVault = createSecretVault({
       baseDir: spaceVaultDir,
       promptProvider: async ({ outputFilePath }) => {
@@ -435,5 +435,5 @@ try {
   console.log(`\n🎉 盲输密钥保险箱与空间专属提供商测试结果：${passed}/${passed + failed} PASS`)
   if (failed > 0) process.exitCode = 1
 } finally {
-  try { fs.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  safeRemoveDir(tmpRoot)
 }

@@ -7,7 +7,7 @@
 #   ③ lib/client.js 里 window.__ModuleLoader__.load({ id }) 的 id
 #   ④ lib/index.js 的 export const name
 #
-# 方言要点（本机实测，见 08-插件模版/cordis.patch.yml 的完整说明）：
+# Bundle declaration requirements:
 #   · insert 的值必须是**列表**（下面 `- id:` 缩进式），写成映射会被静默跳过；
 #   · 条目的 name 是**包名**，不是显示名；
 #   · 名字一律加单引号；

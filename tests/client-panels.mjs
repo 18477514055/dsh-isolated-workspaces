@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import DoctorPanel from '../lib/hall/doctor.client.js'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -19,14 +20,19 @@ function fixture(models = [model]) {
   }
   const env = {
     window: { __ModuleLoader__: { load(m) { factory = m.factory } } },
+    importPanel: async url=>{
+      assert.equal(url,'/dsh-isolated-workspaces/hall/doctor.mjs')
+      return {default:DoctorPanel}
+    },
     console, clearTimeout, setTimeout: (...args) => setTimeout(...args).unref(),
     async fetch(url, init) {
       const route = url.slice('/dsh-isolated-workspaces'.length)
       requests.push([route, init.body])
+      if (typeof responses[route]==='function') return Response.json(await responses[route](JSON.parse(init.body)))
       return Response.json(responses[route] || { ok: true })
     },
   }
-  runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/,
+  runInNewContext(source.replace(/import\(API\+'\/hall\//,"importPanel(API+'/hall/").replace(/return \{\s+name: PLUGIN_ID,/,
     'return { store, WorkspaceHallMain, SpaceSettingsPanel, SessionQuickTools, ModelWhitelistEditor, SpaceWebViewPane, requestCloseTab, guardedPanel, refreshSpaces,'), env)
   const api = factory(require)
   let view
@@ -199,6 +205,7 @@ test('create wizard template selector replaces all subsequent steps and supports
   t.after(f.close)
   const fullTpl = {
     name: '全量模板A',
+    experienceMode:'studio',
     plugins: ['demo-plugin'],
     allowedGroups: ['builtin:filesystem', 'mcp:context7'],
     allowedSkills: ['frontend-design'],
@@ -243,6 +250,7 @@ test('create wizard template selector replaces all subsequent steps and supports
   const body = JSON.parse(createReq[1])
   assert.equal(body.name, '微调空间')
   assert.equal(body.templateRef, '全量模板A')
+  assert.equal(body.experienceMode,'studio')
   assert.deepEqual(body.allowedLocalTools, ['my_tool'])
   assert.deepEqual(body.sharedPluginData, ['dsh-prompt-palette'])
   assert.equal(body.guideSkillExtra, '额外技能提示')
@@ -260,7 +268,9 @@ test('standalone create-template wizard saves template without directory', async
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 7, '大厅应展示 7 张功能卡（含创建工作空间模板、变更审批与历史中心、空间体检医生、跨空间团队看板）')
+  assert.equal(cards.length, 12, '大厅应展示八张功能卡和四张角色卡')
+  assert.ok('data-hall-settings' in cards[7].props)
+  assert.deepEqual(cards.slice(8).map(b=>b.props['data-hall-role']),['create','manage','assign','teams'])
   await act(async () => { cards[3].props.onClick() })
   assert.match(f.text(), /创建通用工作空间模板/)
   const nameInput = f.root().findAllByType('input').find(i => i.props.placeholder && i.props.placeholder.includes('通用研发模板'))
@@ -271,6 +281,29 @@ test('standalone create-template wizard saves template without directory', async
   const saveReq = f.requests.find(([r]) => r === '/templates/save')
   assert.ok(saveReq, '应提交 /templates/save 而非 /spaces/create')
   assert.equal(JSON.parse(saveReq[1]).name, '通用研发模板')
+  assert.equal(JSON.parse(saveReq[1]).template.experienceMode,'classic')
+})
+
+test('classic is the first option and studio choice survives switching between quick and guided creation',async t=>{
+  const f=fixture();t.after(f.close)
+  await f.mount(f.WorkspaceHallMain);assert.doesNotMatch(f.text(),/个人角色库/)
+  await f.click('dshws-card')
+  const choices=()=>f.root().findAllByType('button').filter(b=>b.props['data-experience'])
+  assert.deepEqual(choices().map(b=>[b.props['data-experience'],b.props['aria-pressed']]),[['classic',true],['studio',false]])
+  await act(async()=>choices()[1].props.onClick())
+  await f.click('快速创建');assert.equal(choices()[1].props['aria-pressed'],true)
+  await act(async()=>choices()[0].props.onClick());assert.equal(choices()[0].props['aria-pressed'],true)
+  assert.equal(f.requests.filter(([p])=>p==='/roles'||p.startsWith('/studio/')).length,0)
+})
+
+test('classic and safe mode hide studio and never request roles even with an active session',async t=>{
+  for (const info of [{record:{}},{record:{experienceMode:'classic'}},{record:{experienceMode:'studio'},safeMode:true,studio:{active:true}},{record:{experienceMode:'studio'},studio:{active:false}}]) {
+    const f=fixture();t.after(f.close)
+    f.store.set({mode:'space',spaceInfo:{...info,services:{externalPresetSwapDetected:true}}})
+    await f.mount(f.SessionQuickTools,{sessionId:'s1'})
+    assert.doesNotMatch(f.text(),/dshws-role-pill/)
+    assert.equal(f.requests.filter(([p])=>p==='/roles'||p.startsWith('/studio/')).length,0)
+  }
 })
 
 test('hall events approval center renders pending events, history tab, and dispatches resolution', async t => {
@@ -304,8 +337,13 @@ test('hall events approval center renders pending events, history tab, and dispa
 
   await f.mount(f.WorkspaceHallMain)
   assert.match(f.text(), /变更审批与历史中心/)
-  assert.match(f.text(), /有 1 条跨空间变更事件等待审批/)
-  await f.click('立即前往审批')
+  assert.doesNotMatch(f.text(), /立即前往审批|dshws-event-strip|高级工作台/)
+  assert.match(f.text(), /检查更新/)
+  const approvals=f.root().findAllByType('button').filter(n=>n.findAllByType('div').some(d=>d.children.includes('变更审批与历史中心')))
+  assert.equal(approvals.length,1)
+  assert.ok(approvals[0].findAllByType('span').some(n=>n.children.includes('1 条待处理')))
+  assert.ok(approvals[0].findAllByType('div').some(n=>n.children.includes(f.responses['/events'].events[0].title)))
+  await act(async()=>approvals[0].props.onClick())
   assert.match(f.text(), /变更审批与历史中心/)
   await f.click('过往历史记录 (1)')
   assert.match(f.text(), /过往测试变更事件/)
@@ -385,7 +423,7 @@ test('space settings models tab supports adding space-exclusive custom provider'
   assert.equal(payload.provider.models[0].id, 'my-model')
 })
 
-test('hall card #6 SpaceDoctorView renders saved reports and runs new check', async t => {
+test('hall card #6 DoctorPanel renders old reports without fixes and runs a new check', async t => {
   const f = fixture()
   t.after(f.close)
   const sampleReport = {
@@ -423,23 +461,28 @@ test('hall card #6 SpaceDoctorView renders saved reports and runs new check', as
     }],
     latestReport: sampleReport,
   }
-  f.responses['/doctor/run'] = {
-    ok: true,
-    report: { ...sampleReport, reportId: 'dr-10002-def', overallHealth: 'healthy', reports: [{ ...sampleReport.reports[0], health: 'healthy', findings: [], suggestedFixes: [] }] },
-    reports: [{ reportId: 'dr-10002-def', checkedAt: '2026-12-16T01:25:00.000Z', source: 'ui', scopeLabel: '全部空间 (1)', checkedCount: 1, overallHealth: 'healthy', totalErrors: 0, totalWarnings: 0, appliedFixCount: 0, spaceIds: ['ws-a'] }],
+  f.responses['/hall/doctor'] = body=>{
+    if(body.action==='list_reports')return {reports:f.responses['/doctor/reports?limit=100'].reports,spaces:[{id:'ws-a',name:'示例空间',state:'running'}]}
+    if(body.action==='get_report')return sampleReport
+    if(body.action==='run')return {...sampleReport,reportId:'dr-10002-def',reports:[{...sampleReport.reports[0],findings:[],unchecked:[{code:'unavailable',title:'服务未核验'}]}]}
+    return {ok:false,error:'unexpected action'}
   }
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 7)
+  assert.equal(cards.length, 12)
   await act(async () => { cards[5].props.onClick() })
   assert.match(f.text(), /空间体检医生/)
   assert.match(f.text(), /1 个白名单插件已在主界面移除/)
-  assert.match(f.text(), /修复：清理失效插件/)
-  await f.click('🩺 立即全面体检')
-  const runReq = f.requests.find(([r]) => r === '/doctor/run')
-  assert.ok(runReq, '点击立即全面体检应提交 /doctor/run')
-  assert.match(f.text(), /全部 8 项健康体检通过/)
+  assert.doesNotMatch(f.text(), /修复：清理失效插件|prune_missing_plugins|一键修复/)
+  await f.click('开始体检')
+  const requests=f.requests.filter(([r])=>r==='/hall/doctor').map(([,v])=>JSON.parse(v))
+  assert.deepEqual(requests.map(r=>r.action),['list_reports','get_report','run','list_reports'])
+  assert.equal(requests[1].reportId,sampleReport.reportId)
+  assert.deepEqual(requests[2],{action:'run'})
+  assert.match(f.text(), /已测范围内未记录异常/)
+  assert.match(f.text(), /服务未核验/)
+  assert.doesNotMatch(f.text(), /全部 8 项健康体检通过/)
 })
 
 test('CreateWorkspaceView renders dual-mode selector and collapsible 6-option isolated advanced panel', async t => {
@@ -581,7 +624,7 @@ test('hall card #7 TeamBoardView renders aliases, tasks, global policy and per-s
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 7)
+  assert.equal(cards.length, 12)
   await act(async () => { cards[6].props.onClick() })
   assert.match(f.text(), /跨空间团队看板/)
   assert.match(f.text(), /@后端排查员/)

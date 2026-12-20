@@ -314,7 +314,7 @@ try {
       displayName: '空间专属中转',
       api: 'openai-completions',
       baseURL: 'https://relay.example.com/v1',
-      apiKey: 'sk-space-only-secret-xyz',
+      apiKey: 'fixture-local-only-value',
       models: [{ id: 'custom-m1', name: 'Custom M1' }],
     },
     upsertMandatoryBlock: { id: 'blk-1', title: '架构约束', text: '绝不修改外部目录' },
@@ -325,12 +325,13 @@ try {
   assert.equal(updRes.parsed.space.name, '定制研发空间-升级版')
   assert.deepEqual(updRes.parsed.space.models.allowed, ['deepseek-account/deepseek-flash', 'openai-codex/gpt-6.3-astra', 'space-relay/custom-m1'])
   assert.equal(updRes.parsed.space.extraDirs.length, 1)
-  assert.equal(updRes.parsed.space.env.FOO, 'BAR')
+  assert.equal(updRes.parsed.space.env.FOO, '[redacted]')
+  assert.equal(registry.get(updRes.parsed.space.id).env.FOO, 'BAR')
   assert.equal(updRes.parsed.space.keepAlive, true)
   assert.equal(updRes.parsed.space.models.customProviders[0].id, 'space-relay')
   // 校验主凭据文件 100% 未被污染，且密钥不回显
-  assert.equal(updRes.text.includes('sk-space-only-secret-xyz'), false, '工具返回值绝不能回显 API 密钥')
-  assert.equal(fs.readFileSync(path.join(mainHome, '.credentials.yaml'), 'utf8').includes('sk-space-only-secret-xyz'), false, '主界面凭据 100% 零污染')
+  assert.equal(updRes.text.includes('fixture-local-only-value'), false, '工具返回值绝不能回显 API 密钥')
+  assert.equal(fs.readFileSync(path.join(mainHome, '.credentials.yaml'), 'utf8').includes('fixture-local-only-value'), false, '主界面凭据 100% 零污染')
   console.log('  PASS  现有空间全选项精细定制与凭据隔离通过')
 
   // ── [4/6] 离线 zstd 会话检索 + 跨空间远程委托（自动拉起/不休眠/同步/超时降级/续聊） ──
@@ -420,12 +421,13 @@ try {
   fakeTimeoutMode = false
   console.log('  PASS  离线会话搜索与跨空间委托全链路通过')
 
-  // ── [5/6] 空间体检医生（只读诊断 + 显式安全修复） ──
-  console.log('=== [5/6] 空间体检医生（僵尸锁 + 失效插件 + 离线共享 MCP 只读诊断与安全修复） ===')
+  // ── [5/6] 医生零修复，独立管理动作 ──
+  console.log('=== [5/6] 空间体检医生与独立空间管理 ===')
   const staleLockPath = path.join(spHome, '.credentials.local.yaml.lock')
   fs.writeFileSync(staleLockPath, '')
-  const fresh = await callTool('workspaces_doctor', { spaceId: spId, fixActions: ['clean_stale_locks'] })
+  const fresh = await callTool('workspaces_doctor', { spaceId: spId })
   assert.equal(fresh.ok, true)
+  assert.equal(fresh.parsed.reports[0].findings.some(f=>f.code==='stale_credential_lock'),false)
   assert.ok(fs.existsSync(staleLockPath), '刚创建的空锁不能当成僵尸锁')
   const mainLock = path.join(mainHome, '.credentials.yaml.lock')
   fs.writeFileSync(mainLock, '')
@@ -441,10 +443,24 @@ try {
   assert.equal(fs.existsSync(staleLockPath), true, '默认只读模式绝不能静默删文件')
 
   const docFix = await callTool('workspaces_doctor', { spaceId: spId, autoFix: true })
-  assert.equal(docFix.ok, true)
-  assert.equal(fs.existsSync(staleLockPath), false, 'autoFix 应安全清理僵尸锁')
+  assert.equal(docFix.ok, false)
+  assert.equal((await callTool('workspaces_doctor',{spaceId:spId,fixActions:['clean_stale_locks','prune_missing_plugins']})).ok,false)
+  assert.equal((await callTool('workspaces_doctor',{spaceId:spId,action:'preview',wake:true,source:'ui'})).ok,false)
+  assert.equal(fs.existsSync(staleLockPath), true, '旧修复参数也不能改变本地锁')
   assert.ok(fs.existsSync(mainLock), '空间体检不得删除主界面锁')
-  assert.equal(registry.get(spId).plugins.includes('vanished-plugin-xyz'), false, 'autoFix 应清理失效插件')
+  assert.equal(registry.get(spId).plugins.includes('vanished-plugin-xyz'), true, '医生不应清理失效插件')
+  assert.doesNotMatch(JSON.stringify(docReadOnly.parsed),/appliedFixes|fixAction|suggestedFixes|fixture-private-value|main-secret-untouched/)
+  const faultId = docReadOnly.parsed.reports[0].findings.find(f=>f.code==='missing_plugins').faultId
+  const fault = await callTool('workspaces_doctor',{spaceId:spId,action:'get_fault',faultId})
+  assert.equal(fault.parsed.reports[0].findings[0].faultId,faultId)
+  // 人工复核并移除本测试创建的本地空锁；插件变更通过独立管理工具完成。
+  fs.unlinkSync(staleLockPath)
+  const repaired = await callTool('workspaces_update',{spaceId:spId,removePlugins:['vanished-plugin-xyz']})
+  assert.equal(repaired.ok,true)
+  assert.equal(registry.get(spId).plugins.includes('vanished-plugin-xyz'),false)
+  assert.ok(fs.existsSync(mainLock))
+  const afterRepair = await callTool('workspaces_doctor',{spaceId:spId})
+  assert.equal(afterRepair.parsed.reports[0].findings.some(f=>f.code==='missing_plugins'),false)
 
   const docList = await callTool('workspaces_doctor', { action: 'list_reports', spaceId: spId })
   assert.equal(docList.ok, true)
@@ -452,7 +468,7 @@ try {
   const docGet = await callTool('workspaces_doctor', { action: 'get_report', reportId: docReadOnly.parsed.reportId })
   assert.equal(docGet.ok, true)
   assert.equal(docGet.parsed.reportId, docReadOnly.parsed.reportId)
-  console.log('  PASS  空间体检医生只读诊断、报告持久化归档与显式安全修复通过')
+  console.log('  PASS  只读体检、故障查询、持久化、独立管理及复查通过')
 
   // ── [6/6] confirmToken 硬令牌二次确认（强关定时任务空间 + 软删除空间 + 删模板） ──
   console.log('=== [6/6] 一次性 confirmToken 硬令牌二次确认（强关活跃空间 / 软删除 / 删模板） ===')
@@ -479,7 +495,9 @@ try {
   assert.equal(fs.existsSync(projA), true, '项目代码目录必须完好保留')
 
   // 模板保存与删除令牌确认
-  const tplNew = await callTool('workspaces_templates', { action: 'create_standalone', name: '测试模板A', template: { plugins: ['demo-plugin-a'] } })
+  const tplNew = await callTool('workspaces_templates', { action: 'create_standalone', name: '测试模板A', template: { plugins: ['demo-plugin-a'],env:{NOTE:'fixture-private-value'},appSettings:{cordisOutsideYaml:'fixture-private-value',agentPresets:{x:'fixture-private-value'}},context:{spacePrompt:'fixture-private-value'} } })
+  assert.doesNotMatch(JSON.stringify(tplNew),/fixture-private-value/)
+  assert.equal(registry.getTemplate('测试模板A').appSettings.agentPresets.x,'fixture-private-value')
   assert.equal(tplNew.ok, true)
   const tplDel1 = await callTool('workspaces_templates', { action: 'delete', name: '测试模板A' })
   assert.equal(tplDel1.parsed.requiresConfirmation, true)

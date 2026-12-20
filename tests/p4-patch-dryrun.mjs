@@ -22,16 +22,22 @@ import {
   applyDesktopPatch,
   checkDesktopPatchStatus,
   defaultDesktopPaths,
+  parseTargetOptions,
   readAsarEntryUtf8,
   sha256File,
+  stripPatchedSource,
 } from '../tools/patch-desktop.mjs'
 import { unpatchDesktop } from '../tools/unpatch-desktop.mjs'
 
 const defaults = defaultDesktopPaths()
 const backupOrig = path.join(defaults.backupDir, 'app.asar.orig')
 const asarBak = `${defaults.asarPath}.bak`
-const sourceAsarCandidate = [defaults.asarPath, backupOrig, asarBak].find((p) => fs.existsSync(p))
-assert.ok(sourceAsarCandidate, '未找到本机官方 app.asar（含原版备份或 app.asar.bak）')
+const sourceAsarCandidate = [defaults.asarPath, backupOrig, asarBak].find((p) => {
+  if (!fs.existsSync(p)) return false
+  const pkg = JSON.parse(readAsarEntryUtf8(p, 'package.json'))
+  return pkg.version === '0.3.0-rc.4' && !readAsarEntryUtf8(p, 'lib/main.js').includes('dsh-workspaces:desktop-patch:start')
+})
+assert.ok(sourceAsarCandidate, '未找到未适配的官方 rc.4 app.asar（含原版备份或 app.asar.bak）')
 
 const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-p4-patch-test-'))
 const copyAsar = path.join(rootTmp, 'app.asar')
@@ -45,9 +51,14 @@ try {
   assert.equal(st.fuse.integrityEnabled, false, '0.3.0-rc.x Fuse #4 应为关闭(0)')
 
   console.log('=== [2/5] 复制 app.asar 副本并执行打补丁 + 幂等性校验 ===')
-  const sourceAsar = fs.existsSync(backupOrig) ? backupOrig : sourceAsarCandidate
+  const sourceAsar = sourceAsarCandidate
   fs.copyFileSync(sourceAsar, copyAsar)
   const origHash = sha256File(copyAsar)
+  assert.throws(() => parseTargetOptions(['--target']))
+  assert.throws(() => parseTargetOptions(['--target', '--backup-dir', backupDir]))
+  assert.throws(() => parseTargetOptions(['--unknown-switch']))
+  assert.throws(() => applyDesktopPatch({ asarPath: copyAsar, exePath: path.join(rootTmp, 'missing.exe'), backupDir }), /Fuse/)
+  assert.equal(sha256File(copyAsar), origHash)
   const p1 = applyDesktopPatch({ asarPath: copyAsar, exePath: defaults.exePath, backupDir })
   assert.equal(p1.ok, true)
   assert.equal(p1.mode, 'asar')
@@ -73,9 +84,15 @@ try {
   const pkgJsonText = readAsarEntryUtf8(copyAsar, 'package.json')
   const pkgObj = JSON.parse(pkgJsonText)
   assert.equal(pkgObj.name, '@deepseek-ai/dsh-desktop', '重打包后其他未改文件偏移必须 100% 完好')
-  assert.ok(patchedMain.includes('dsh-workspaces:tabs:open'))
-  assert.ok(patchedMain.includes('__dshWorkspacesTrayMenu(this)'))
-  assert.ok(patchedMain.includes('dsh-workspaces:tray:update-spaces'))
+  assert.equal(pkgObj.version, '0.3.0-rc.4')
+  assert.equal(stripPatchedSource(patchedMain), readAsarEntryUtf8(sourceAsar, 'lib/main.js'))
+  assert.equal(stripPatchedSource(patchedPre, 'preload'), readAsarEntryUtf8(sourceAsar, 'lib/preload-app.cjs'))
+  assert.ok(patchedMain.includes('await dshHall.boot()'))
+  assert.ok(patchedMain.includes('this.options.hall?.()'))
+  assert.ok(patchedMain.includes('dshHall?.policy()'))
+  assert.ok(patchedMain.includes('dshHall.close(true)'))
+  assert.ok(patchedMain.includes('dshHall?.mainEnv'))
+  assert.ok(patchedPre.includes('dshHallShell'))
   assert.ok(patchedPre.includes('dshWorkspaceTabs'))
   assert.ok(patchedPre.includes('updateTraySpaces'))
   assert.ok(patchedPre.includes('onTrayAction'))
@@ -97,6 +114,11 @@ try {
   assert.equal(rb.mode, 'asar')
   assert.equal(rb.verified, true)
   assert.equal(rb.sha256, origHash, '回滚后的 app.asar 必须与原版逐字节完全一致！')
+  assert.equal(unpatchDesktop({ asarPath: copyAsar, backupDir }).alreadyClean, true)
+  const changedTarget = path.join(rootTmp, 'newer.asar')
+  fs.writeFileSync(changedTarget, 'not-the-patched-archive')
+  assert.throws(() => unpatchDesktop({ asarPath: changedTarget, backupDir }), /ASAR/)
+  assert.equal(fs.readFileSync(changedTarget, 'utf8'), 'not-the-patched-archive')
   console.log(`✓ [4/5] ASAR 一键回滚验证通过 (SHA-256=${rb.sha256.slice(0, 16)}...)`)
 
   console.log('=== [5/5] 解包目录 resources/app 模式打补丁 / 幂等 / Purge 共存回滚实测 ===')
@@ -107,10 +129,16 @@ try {
   const cleanPre = readAsarEntryUtf8(copyAsar, 'lib/preload-app.cjs')
   const unpackedMainPath = path.join(unpackedCopy, 'lib', 'main.js')
   const unpackedPrePath = path.join(unpackedCopy, 'lib', 'preload-app.cjs')
+  const manifestPath = path.join(unpackedCopy, 'package.json')
   fs.writeFileSync(unpackedMainPath, cleanMain, 'utf8')
   fs.writeFileSync(unpackedPrePath, cleanPre, 'utf8')
   const origMainSha = sha256File(unpackedMainPath)
   const origPreSha = sha256File(unpackedPrePath)
+  fs.writeFileSync(manifestPath, JSON.stringify({ ...pkgObj, version: '0.3.0-rc.5' }))
+  assert.throws(() => applyDesktopPatch({ appDir: unpackedCopy, backupDir: unpackedBackup }), /rc\.4/)
+  assert.equal(sha256File(unpackedMainPath), origMainSha)
+  assert.equal(sha256File(unpackedPrePath), origPreSha)
+  fs.writeFileSync(manifestPath, pkgJsonText)
 
   const u1 = applyDesktopPatch({ asarPath: unpackedCopy, exePath: defaults.exePath, backupDir: unpackedBackup })
   assert.equal(u1.ok, true)
@@ -144,6 +172,7 @@ try {
   const afterCoexistUnpatch = fs.readFileSync(unpackedMainPath, 'utf8')
   assert.ok(afterCoexistUnpatch.includes('[dsh-purge] simulated external patch'), '回滚不得覆盖 Purge 外部补丁')
   assert.ok(!afterCoexistUnpatch.includes('dsh-workspaces:desktop-patch:start'), '本插件补丁块必须完全摘除')
+  assert.equal(afterCoexistUnpatch, cleanMain + purgeMarker)
   console.log('✓ [5/5] 解包目录模式打补丁 / 幂等 / 逐字节回滚 / Purge 共存回滚全部通过')
 
   console.log('\n🎉 P4 Electron WebContentsView 补丁与无损回滚 5/5 项副本实测全部 PASS！')

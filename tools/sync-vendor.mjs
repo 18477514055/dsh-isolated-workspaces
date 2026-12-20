@@ -14,6 +14,7 @@
  */
 
 import crypto from 'node:crypto'
+import { safeRemoveDir } from '../lib/fs-utils.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -130,9 +131,10 @@ for (const [key, spec] of Object.entries(SOURCES)) {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(spec.srcDir, 'package.json'), 'utf8'))
   const files = collectFiles(spec.srcDir, spec.includeFiles, spec.includeDirs)
   const fileHashes = {}
+  const { publicSource } = await import('./vendor-public.mjs')
 
   if (!checkOnly) {
-    fs.rmSync(spec.destDir, { recursive: true, force: true })
+    safeRemoveDir(spec.destDir)
     fs.mkdirSync(spec.destDir, { recursive: true })
   }
 
@@ -149,7 +151,10 @@ for (const [key, spec] of Object.entries(SOURCES)) {
     } else {
       const destAbs = path.join(spec.destDir, f.rel)
       fs.mkdirSync(path.dirname(destAbs), { recursive: true })
-      fs.writeFileSync(destAbs, buf)
+      let output=buf
+      if (f.rel.endsWith('.js')) output=publicSource(buf.toString('utf8'))
+      if (key==='ledger' && f.rel==='package.json') output=JSON.stringify({...pkgJson,author:'dsh-ledger-memory contributors'},null,2)+'\n'
+      fs.writeFileSync(destAbs, output)
     }
   }
 

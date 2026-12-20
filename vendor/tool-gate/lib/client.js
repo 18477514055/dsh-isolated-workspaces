@@ -1,58 +1,58 @@
-/**
- * dsh-int-tool-visibility-gate —— 客户端半边（浏览器里跑的那一半）
- * ============================================================================
- *
- * ★ 形态：**经典脚本，不是 ESM**。
- *   · 不能有顶层 `export`；
- *   · 不能用 `import`；
- *   · `require()` 只能用平台共享模块表里的名字（本文件只 require('react')）。
- *
- * ★ `id` 必须等于包名 `dsh-int-tool-visibility-gate`。
- *   漏改这里不会报错 —— 宿主半边照常加载、启动图里也公告了，
- *   但浏览器半边永远不 apply，界面一个挂载点都没有。
- *
- * ★ 界面形态（2026-10-19 改版）：
- *   · **dock 只放一条窄按钮**，点开后在**全屏浮层**里展开完整面板；
- *   · 不再用"向下顶开"的列表 —— 那会把整个对话界面顶走。
- *   · 面板三层：① 来源分组 → ② 组内工具 → ③ 单个工具的完整定义。
- *
- * ★ 样式纪律（真事故逼出来的）：
- *   ① 只用真实存在的 CSS 变量；
- *   ② 凡是自己画了背景的元素，必须同时显式写 `color`。
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ;(function () {
   'use strict'
 
   if (typeof window === 'undefined' || !window.__ModuleLoader__) return
 
-  // 幂等：同一个 id 已注册过就直接返回（热重载会走到这里）
+
   if (window.__ModuleLoader__.modules && window.__ModuleLoader__.modules['dsh-int-tool-visibility-gate']) return
 
   window.__ModuleLoader__.load({
     id: 'dsh-int-tool-visibility-gate',
 
-    // factory 必须无副作用：只返回 { inject, apply }
+
     factory: function (require) {
       var React = require('react')
       var h = React.createElement
 
-      /**
-       * ★★ 2026-11-05 修复面板错位：浮层必须挂到 document.body。
-       *
-       * 症状（用户两次截图）：对话框贴左下方，遮不住整屏，看起来"错位"。
-       *
-       * 根因：浮层原先直接渲染在 `conversation.input.right` 那个按钮的 DOM
-       *   子树里。当祖先链上存在 `transform` / `filter` / `backdrop-filter` /
-       *   `contain` / `will-change` 时，CSS 规范规定 `position:fixed` 会
-       *   **相对那个祖先**而不是视口定位（含 `inset:0` 的满屏）。
-       *   输入框区域正好用了这类属性做动效，于是"全屏浮层"被压成一小块。
-       *
-       * 修法：用 createPortal 把浮层送到 document.body 下，
-       *   祖先链不存在了，`position:fixed` 才是真正的视口级。
-       *
-       * ★ 兼容：拿不到 react-dom 时退回直接渲染（至少不会崩）。
-       */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
       var createPortal = null
       try {
         var ReactDOM = require('react-dom')
@@ -71,12 +71,12 @@
         style.id = CSS_ID
         style.setAttribute('data-plugin', 'dsh-int-tool-visibility-gate')
         style.textContent = [
-          // ── 输入框右侧的小按钮（2026-10-24 从 dock 迁来）────────────────
-          //
-          // ★ 位置很窄（同排还有魔搭出图等），所以：
-          //   · 不占满宽（`width:auto`），不换行；
-          //   · 文案极短：「工具门控」+ 有隐藏时才出「已关 N 组」；
-          //   · 视觉上做成一个 pill（圆角按钮），与同排其他插件按钮一致。
+
+
+
+
+
+
           '.dsvtv-trigger-wrap{display:inline-flex;align-items:center}',
           '.dsvtv-trigger{display:inline-flex;align-items:center;gap:5px;width:auto;',
           'max-width:220px;padding:3px 9px;border:1px solid var(--dsw-alias-border-l2);',
@@ -86,7 +86,7 @@
           '.dsvtv-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);',
           'color:var(--dsw-alias-label-primary)}',
           '.dsvtv-trigger-label{flex:0 0 auto;font-weight:600;color:inherit}',
-          // 有隐藏项时点亮，一眼能看出"这个对话关过东西"
+
           '.dsvtv-trigger-on{border-color:var(--dsw-alias-state-warn-primary);',
           'color:var(--dsw-alias-state-warn-primary)}',
           '.dsvtv-trigger-badge{flex:0 0 auto;font-size:11px;font-weight:600;',
@@ -95,7 +95,7 @@
           'color:var(--dsw-alias-bg-base)}',
           '.dsvtv-trigger-err{color:var(--dsw-alias-state-error-primary)}',
 
-          // ── 全屏浮层（盖在主界面上，不顶开任何东西）───────────────────
+
           '.dsvtv-overlay{position:fixed;inset:0;z-index:2147483000;',
           'display:flex;align-items:center;justify-content:center;',
           'background:rgba(0,0,0,.42);padding:24px;',
@@ -115,7 +115,7 @@
           '.dsvtv-foot{display:flex;align-items:center;gap:10px;padding:8px 16px;',
           'border-top:1px solid var(--dsw-alias-border-l2);',
           'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-tertiary);font-size:12px}',
-          // ── 保存栏（草稿模式，2026-10-23）──────────────────────────
+
           '.dsvtv-savebar{display:flex;align-items:center;gap:10px;padding:10px 16px;',
           'border-top:1px solid var(--dsw-alias-border-l2);',
           'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
@@ -124,7 +124,7 @@
           '.dsvtv-saveidle{flex:1 1 auto;font-size:13px;',
           'color:var(--dsw-alias-label-tertiary)}',
 
-          // ── 模板区（2026-10-23）────────────────────────────────────────
+
           '.dsvtv-scope{padding:6px 16px;font-size:13px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
           '.dsvtv-tplbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 16px;',
           'border-bottom:1px solid var(--dsw-alias-border-l2);flex-shrink:0;color:var(--dsw-alias-label-primary)}',
@@ -172,7 +172,7 @@
           '.dsvtv-tplgrid{grid-template-columns:minmax(0,1fr);gap:var(--dsvtv-tpl-gap)}.dsvtv-tpllist{max-height:150px}',
           '.dsvtv-row{flex-wrap:wrap}.dsvtv-desc{min-width:0}.dsvtv-modes{margin-left:0}}',
 
-          // ── 按钮 ───────────────────────────────────────────────────────
+
           '.dsvtv-btn{font:inherit;font-size:13px;line-height:20px;padding:3px 12px;cursor:pointer;',
           'border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);',
           'background:transparent;color:var(--dsw-alias-label-primary)}',
@@ -183,7 +183,7 @@
           'border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-bg-base);font-weight:600}',
           '.dsvtv-btn.dsvtv-btn-primary:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor}',
 
-          // ── 三层树 ─────────────────────────────────────────────────────
+
           '.dsvtv-kicker{padding:10px 4px 3px;font-size:12px;font-weight:600;',
           'color:var(--dsw-alias-label-tertiary);text-transform:uppercase;letter-spacing:.04em}',
           '.dsvtv-row{display:flex;align-items:center;gap:8px;padding:4px 6px;',
@@ -194,7 +194,7 @@
           'align-items:center;justify-content:center;cursor:pointer;',
           'color:var(--dsw-alias-label-tertiary);font-size:11px;user-select:none}',
           '.dsvtv-caret-spacer{flex:0 0 auto;width:14px;height:14px}',
-          // ★★ 三段按钮组 + 搜索条 + 行内描述（2026-11-22 对齐 Alkaid 面板形态）
+
           '.dsvtv-searchbar{display:flex;align-items:flex-start;gap:12px;',
           'padding:10px 16px;border-bottom:1px solid var(--dsw-alias-border-l2);',
           'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
@@ -214,7 +214,7 @@
           '.dsvtv-mode:last-child{border-radius:0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0}',
           '.dsvtv-mode+.dsvtv-mode{border-left:none}',
           '.dsvtv-mode:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-tertiary)}',
-          // 当前态：深底浅字（与 Alkaid 一致，一眼看出在哪一档）
+
           '.dsvtv-mode-on{background:var(--dsw-alias-label-primary);',
           'color:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-label-primary);font-weight:600}',
           '.dsvtv-modes-off{opacity:.45}',
@@ -233,11 +233,11 @@
           '.dsvtv-tool{padding-left:22px}',
           '.dsvtv-tool-hidden .dsvtv-label{color:var(--dsw-alias-label-tertiary);',
           'text-decoration:line-through}',
-          // 本会话未挂载（preset 没启用）：整体压暗，明确"勾了也没用"
+
           '.dsvtv-tool-unmounted .dsvtv-label{color:var(--dsw-alias-label-tertiary)}',
           '.dsvtv-tool-unmounted .dsvtv-meta{opacity:.6}',
-          // ★ 整组都没挂载（2026-10-23 用户指出后的修正）：
-          //   压暗整行 + 勾选框不可点，别再让人以为"这组在用"。
+
+
           '.dsvtv-group-unmounted .dsvtv-label-grow{color:var(--dsw-alias-label-tertiary)}',
           '.dsvtv-group-unmounted .dsvtv-meta{opacity:.6}',
           '.dsvtv-badge-off{color:var(--dsw-alias-label-tertiary);',
@@ -255,9 +255,9 @@
           '.dsvtv-desc{padding:2px 0 4px 22px;color:var(--dsw-alias-label-tertiary);',
           'font-size:11px;line-height:16px;white-space:pre-wrap;word-break:break-word}',
           '.dsvtv-note{padding:6px 4px;font-size:11px;color:var(--dsw-alias-label-tertiary)}',
-          // 一次性提示条（说明"为什么勾了没用"）
-          // ★ 变量名已核：`--dsw-alias-bg-layer-2` 存在，`--dsw-alias-bg-l2` **不存在**
-          //   （本项目第三次踩"用了不存在的 CSS 变量"，会渲染成透明）。
+
+
+
           '.dsvtv-notice{padding:8px 10px;border-radius:var(--dsw-radius-sm);',
           'border:1px solid var(--dsw-alias-border-l2);',
           'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);',
@@ -268,7 +268,7 @@
         document.head.appendChild(style)
       }
 
-      /** 格式化字节数为人类可读。 */
+
       function fmtBytes(bytes) {
         var n = Number(bytes)
         if (!isFinite(n) || n <= 0) return '0 B'
@@ -277,7 +277,7 @@
         return (n / 1024 / 1024).toFixed(1) + ' MB'
       }
 
-      /** 格式化相对时间。 */
+
       function fmtAgo(ts) {
         if (!ts) return '从未'
         var diff = Date.now() - Number(ts)
@@ -303,7 +303,7 @@
         })
       }
 
-      /** 键值对：把 JSON 格式化得好看一点（给第三层看）。 */
+
       function prettyJson(value) {
         try {
           return JSON.stringify(value, null, 2)
@@ -312,16 +312,16 @@
         }
       }
 
-      /**
-       * 全屏弹窗。
-       *
-       * ★ 为什么用固定定位浮层而不是"向下展开的列表"：
-       *   列表会顶开输入框，把整个对话界面挤走；浮层不影响布局。
-       *   （用户 2026-10-19 明确要求）
-       *
-       * ★ 为什么要 `stopPropagation`：底层可能有自己的快捷键/点击处理，
-       *   不拦会把点击漏给对话区。
-       */
+
+
+
+
+
+
+
+
+
+
       function ToolGateDialog(props) {
         var onClose = props.onClose
         var sessionId = props.sessionId || ''
@@ -331,13 +331,13 @@
           status: 'idle',
           error: '',
           data: null,
-          // 展开的组 id
+
           openGroups: {},
-          // 展开的工具名
+
           openTools: {},
-          // 工具名 → 完整定义（按需加载）
+
           defs: {},
-          // 工具名 → 'loading' | 错误串
+
           defState: {},
           notice: '',
           draft: null,
@@ -353,14 +353,14 @@
           tplBusy: '',
           tplMessage: '',
           tplConfirm: null,
-          // ★ 搜索过滤（2026-11-22）：按工具名或描述过滤，只影响显示不改草稿
+
           filter: '',
         })
         var state = s[0]
         var setState = s[1]
 
-        // ToolGateTrigger keys the dialog by conversation. Generations also reject
-        // stale replies after refresh and during the React effect cleanup/replay.
+
+
         var requests = React.useRef({ active: false, groups: 0, templates: 0, life: 0, saving: false, templateWrite: false })
         var stateRef = React.useRef(state)
         stateRef.current = state
@@ -488,7 +488,7 @@
           document.addEventListener('keydown', onKey, true)
           return function () {
             document.removeEventListener('keydown', onKey, true)
-            // A changing conversation may remove both the trigger and dialog.
+
             if (previous && previous.isConnected &&
                 (dialog.contains(document.activeElement) || document.activeElement === document.body)) previous.focus()
           }
@@ -502,7 +502,7 @@
           var element = dialogRef.current.querySelector(selector) || toggleRef.current
           if (element) element.focus()
         }, [state.tplConfirm, state.tplBusy, state.tplId])
-        /** 在数组里加/删一个值（就地改，调用方负责返回）。 */
+
         function toggleInList(list, value, on) {
           var i = list.indexOf(value)
           if (on) {
@@ -539,7 +539,7 @@
               })
             })
           }
-          // Raw fields preserve rules for offline tools/groups absent from the rendered tree.
+
           return {
             groups: cleanIds(Array.isArray(data?.hiddenGroups) ? data.hiddenGroups : groups),
             tools: cleanIds(Array.isArray(data?.hiddenTools) ? data.hiddenTools : tools),
@@ -605,17 +605,17 @@
         function errorText(err) {
           return err && err.message ? err.message : String(err)
         }
-        /** 三态取值。primary=关闭集合，secondary=按需集合。 */
+
         function modeIn(disabledList, lazyList, id) {
           if (disabledList.indexOf(id) >= 0) return 'disabled'
           if (lazyList.indexOf(id) >= 0) return 'lazy'
           return 'resident'
         }
 
-        /**
-         * 把一个名字设成指定三态（两个集合里先都删掉，再按目标态加）。
-         * ★ 这一步保证「同一名字不可能同时在两个集合里」—— 后端也会去重，但前端先干净。
-         */
+
+
+
+
         function setModeIn(disabledList, lazyList, id, mode) {
           toggleInList(disabledList, id, false)
           toggleInList(lazyList, id, false)
@@ -623,21 +623,21 @@
           else if (mode === 'lazy') lazyList.push(id)
         }
 
-        /** 三态的展示文案（给 title / 读数用）。 */
+
         var MODE_LABEL = { resident: '常驻', lazy: '按需', disabled: '关闭' }
 
-        /**
-         * ★★ 三段按钮组（2026-11-22，对齐 Alkaid 的面板形态）。
-         *
-         * 为什么不是"一个圈循环点"：
-         *   循环点不知道点几下能到目标态，也看不出还有哪几档可选。
-         *   三段平铺后"有哪些选择"和"现在在哪一档"同时可见 —— Alkaid 就是这么做的。
-         *
-         * @param {string} current - 'resident' | 'lazy' | 'disabled'
-         * @param {Function} onPick - (mode) => void
-         * @param {boolean} disabled - 整行不可操作（如 run_code / 未挂载）
-         * @param {string} lockedTitle - disabled 时的说明
-         */
+
+
+
+
+
+
+
+
+
+
+
+
         function modeButtons(current, onPick, disabled, lockedTitle) {
           return h(
             'span',
@@ -696,7 +696,7 @@
         var saveDraft = React.useCallback(function () {
           var cur = stateRef.current
           var request = requests.current
-          // No persisted conversation: edits are preview-only, never global settings.
+
           if (!hasSession || !request.active || request.saving || request.templateWrite || cur.status !== 'ok' || !isDirty(cur)) return
           var target = cur.draft
           var payload = { sessionId: sessionId, hiddenTools: target.tools, lazyGroups: target.lazyGroups, lazyTools: target.lazyTools }
@@ -707,8 +707,8 @@
             payload.hiddenGroups = target.groups
           } else {
             payload.knownGroupIds = target.knownGroupIds
-            // Derive flags from the complete allow list when available, without passing
-            // that list on an ordinary edit; the host preserves out-of-catalog policy.
+
+
             payload.hiddenGroups = target.allowedGroups === null ? target.groups : target.knownGroupIds.filter(function (groupId) {
               return groupMode(target, groupId) === 'disabled'
             })
@@ -763,8 +763,8 @@
                   tplMessage: success,
                 })
               })
-              // Changing a default can change the current conversation's inherited baseline.
-              // Refresh its read view only; the user's local draft is never dropped here.
+
+
               return Promise.all([
                 loadTemplates(result?.template?.id),
                 affectsDefault && cur.data?.source !== 'session' ? load() : null,
@@ -829,7 +829,7 @@
         }
 
         var dirty = isDirty(state)
-        /** ★ 直接把某个组设成指定态（三段按钮用，不再循环）。 */
+
         var setGroupMode = React.useCallback(
           function (group, mode) {
             if (!group || group.locked) return
@@ -845,7 +845,7 @@
           [patchDraft],
         )
 
-        /** ★ 直接把某个工具设成指定态。 */
+
         var setToolMode = React.useCallback(
           function (tool, mode) {
             if (!tool || tool.locked) return
@@ -856,8 +856,8 @@
           [patchDraft],
         )
 
-        // Opening a tool is read-only. Merge replies into the live state instead of
-        // reconstructing it (which used to discard the template and draft fields).
+
+
         function toggleGroupOpen(groupId) {
           setState(function (prev) {
             var groups = Object.assign({}, prev.openGroups)
@@ -900,20 +900,20 @@
         }
         var data = state.data
 
-        /**
-         * ★ 把草稿「套」到已保存数据上（2026-10-23 草稿模式）。
-         *
-         * 为什么这么做：渲染层到处读 `g.hidden` / `t.hidden`，
-         * 如果逐个改会漏、会分叉。这里统一生成一份"叠加了草稿"的视图，
-         * 渲染只认这份；`hidden` 一律以草稿为准（没草稿时草稿就是当前状态）。
-         */
+
+
+
+
+
+
+
         var viewGroups = (function () {
           var raw = data && Array.isArray(data.groups) ? data.groups : []
           if (!state.draft) return raw
           var dt = state.draft.tools
           var dlt = state.draft.lazyTools
           return raw.map(function (g) {
-            // ★ 三态：先判关闭，再判按需（与后端 resolveToolModes 同顺序）
+
             var gMode = g.locked ? 'resident' : groupMode(state.draft, g.id)
             var tools = Array.isArray(g.tools)
               ? g.tools.map(function (t) {
@@ -960,29 +960,29 @@
           summary += ' · 全部常驻'
         }
 
-        // ── 渲染三层 ──────────────────────────────────────────────────────
+
         var body = []
         var lastKind = ''
 
-        /**
-         * ★ 搜索关键字必须**在 body 渲染之前**赋值。
-         *   放到后面会因 var 提升变成 undefined ⇒
-         *   `if (filterText === '')` 不成立 ⇒ 所有组都被过滤掉（面板整片空白）。
-         */
+
+
+
+
+
         var filterText = (state.filter || '').trim().toLowerCase()
 
-        /**
-         * 组在**当前态下**实际占的字节。
-         * 关掉/按需的组不进常驻表，所以显示 0 —— 与 Alkaid 面板一致
-         * （关闭的大 server 显示 0.0 KB，而不是虚报一堆体积）。
-         */
+
+
+
+
+
         function gModeBytes(g) {
           var m = g.mode || (g.hidden ? 'disabled' : g.lazy ? 'lazy' : 'resident')
           if (m !== 'resident') return 0
           return g.bytes || 0
         }
 
-        /** 搜索过滤：命中工具名或描述；整组名命中则整组留。 */
+
         function groupMatches(g) {
           if (filterText === '') return true
           if (String(g.label).toLowerCase().includes(filterText)) return true
@@ -1011,16 +1011,16 @@
             body.push(h('div', { key: 'k-' + g.id, className: 'dsvtv-kicker' }, kicker))
           }
 
-          // ★ 搜索时强制展开，否则搜到了却看不见工具行
+
           var expanded = state.openGroups[g.id] === true || (filterText !== '' && (g.tools || []).some(toolMatches))
           var tools = Array.isArray(g.tools) ? g.tools : []
-          // ★ 本对话完全没挂载这组（mountedCount === 0 且组里有工具）
-          //   ⇒ 勾它没有意义：它本来就不在模型能看到的工具表里。
-          //   （2026-10-23 用户指出：面板上整组还是绿勾，像是"在用"）
+
+
+
           var groupUnmounted =
             typeof g.mountedCount === 'number' && g.mountedCount === 0 && g.toolCount > 0
 
-          // 第一层：组
+
           body.push(
             h(
               'div',
@@ -1051,7 +1051,7 @@
                 className: 'dsvtv-label-grow dsvtv-label-group',
                 title: g.label,
               }, g.label, h('span', { className: 'dsvtv-kind' }, g.kind === 'mcp' ? 'MCP 服务器' : g.kind === 'plugin' ? '插件' : '系统预设 · 不可整组改')),
-              // 本会话实际挂载数（全局有但本 preset 没挂的，这里会小于总数）
+
               typeof g.mountedCount === 'number' && g.mountedCount < g.toolCount
                 ? h(
                     'span',
@@ -1083,7 +1083,7 @@
 
           if (!expanded) return
 
-          // 第二层：组内工具
+
           if (tools.length === 0) {
             body.push(h('div', { key: 'empty-' + g.id, className: 'dsvtv-note' }, '（该组暂无工具明细）'))
             return
@@ -1092,7 +1092,7 @@
           tools.forEach(function (t) {
             if (!toolMatches(t)) return
             var tOpen = state.openTools[t.name] === true
-            // 本会话没挂载的工具：灰掉、不可勾选（但它仍在列表里，因为列表是全局全集）
+
             var notMounted = t.mounted === false
             var rowClass = 'dsvtv-row dsvtv-tool'
               + (t.hidden ? ' dsvtv-tool-hidden' : '')
@@ -1119,7 +1119,7 @@
                   },
                   tOpen ? '▾' : '▸',
                 ),
-                // ★ 三段按钮组（2026-11-22）：与组级一致，取代原来的三态圈
+
                 modeButtons(
                   t.hidden ? 'disabled' : t.lazy ? 'lazy' : 'resident',
                   function (m) { setToolMode(t, m) },
@@ -1131,7 +1131,7 @@
                       : '',
                 ),
                 h('span', { className: 'dsvtv-label', title: t.name }, t.name),
-                // ★ 行内描述摘要（2026-11-22 对齐 Alkaid）—— 不点开也能判断要不要常驻
+
                 t.description
                   ? h('span', { className: 'dsvtv-desc', title: t.description }, t.description)
                   : null,
@@ -1145,7 +1145,7 @@
               ),
             )
 
-            // 第三层：完整定义（按需加载，点 ▸ 才取）
+
             if (!tOpen) return
 
             var def = state.defs[t.name]
@@ -1156,7 +1156,7 @@
             } else if (typeof ds === 'string') {
               body.push(h('div', { key: 'def-' + t.name, className: 'dsvtv-err' }, '取不到定义：' + ds))
             } else if (def !== undefined) {
-              // 描述放在第三层顶部（有才显示）
+
               var desc = def.schema && def.schema.description
               if (typeof desc === 'string' && desc !== '') {
                 body.push(h('div', { key: 'desc-' + t.name, className: 'dsvtv-defdesc' }, desc))
@@ -1168,14 +1168,14 @@
           })
         })
 
-        /**
-         * ★★ 两个读数（2026-11-22，对齐 Alkaid 的做法）：
-         *   · **常驻表** = 当前真的会被下发到 tools 数组里的那些工具的字节和
-         *   · **按需可省** = 被设为「按需」的那些工具的字节和（它们不进表，省掉了）
-         *
-         * ★ 关闭的工具两边都不算 —— 它既不在表里，也不是"懒加载换来的节省"，
-         *   是用户主动不要的。把它算进"可省"会虚报收益。
-         */
+
+
+
+
+
+
+
+
         var residentBytes = 0
         var lazyBytes = 0
         groups.forEach(function (g) {
@@ -1205,13 +1205,13 @@
           h('button', { className: 'dsvtv-btn', type: 'button', ref: closeRef, onClick: onClose }, '关闭'),
         )
 
-        /**
-         * 搜索 + 双读数条（2026-11-22）。
-         *
-         * ★ 搜索按**工具名或描述**过滤，命中工具所在组自动展开（否则搜了看不见）。
-         * ★ 过滤只影响显示，不影响草稿 —— 改完保存照旧是完整目标状态。
-         * ★ filterText 已在 body 渲染前赋值（见上）。
-         */
+
+
+
+
+
+
+
         var searchBar = h(
           'div',
           { className: 'dsvtv-searchbar' },
@@ -1392,7 +1392,7 @@
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': '工具可见性门控',
-            // 点遮罩关闭；点对话框内部不关闭
+
             onClick: function (e) {
               if (e.target === e.currentTarget) onClose()
             },
@@ -1408,7 +1408,7 @@
                   : '当前对话：保存只影响本对话。')
               : '新对话预览：建立对话前仅预览，不会修改全局设置。'),
             errLine,
-            // ★ 一次性提示（目前用于"这组没挂载，勾了也不会生效"）
+
             state.notice
               ? h(
                   'div',
@@ -1451,32 +1451,32 @@
           ),
         )
 
-        // ★ 挂到 body 下，摆脱祖先的 transform/contain 对 fixed 的影响
+
         if (createPortal !== null && typeof document !== 'undefined' && document.body) {
           return createPortal(overlay, document.body)
         }
         return overlay
       }
 
-      /**
-       * 输入框右侧的小按钮（2026-10-24 从 dock 迁过来）。
-       *
-       * ★ 为什么要迁：`conversation.composer.dock` 在**新对话**里不存在
-       *   （还没有消息，composer 的结构没铺开），导致新对话根本点不到这个插件。
-       *   而 `conversation.input.right` 是输入框右侧的常驻按钮位 —— 魔搭出图
-       *   就用这个槽位，新对话里也在。
-       *
-       * ★ 位置很少（要和别的插件挤在一行），所以文案压到极短：
-       *   「工具门控」+ 「已关 N 组」（N=0 时不显示后半句）。
-       *   ——用户 2026-10-24 明确要求：「工具门控四个字加已关几组就可以了」。
-       */
+
+
+
+
+
+
+
+
+
+
+
+
       function ToolGateTrigger(props) {
         var sessionId = props && props.sessionId ? String(props.sessionId).trim() : ''
         var s = React.useState({ open: false, summarySessionId: null, hiddenGroupCount: 0, hiddenToolCount: 0, status: 'idle' })
         var state = s[0]
         var setState = s[1]
 
-        // 只在收起状态下取一次摘要（打开时由弹窗自己取）
+
         React.useEffect(function () {
           if (state.open) return
           var url = API + '/groups' + (sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : '?preview=1')
@@ -1517,7 +1517,7 @@
           })
         }, [])
 
-        // ★ 极短文案：组数优先；没有关组但有单关工具时，退化成「N 个」
+
         var badge = ''
         var matchingSummary = state.summarySessionId === sessionId
         if (matchingSummary && state.hiddenGroupCount > 0) badge = '已关 ' + state.hiddenGroupCount + ' 组'
@@ -1564,31 +1564,31 @@
               try {
                 ctx.logger?.warn?.('[dsh-int-tool-visibility-gate] 槽位注册失败：' + slotName)
               } catch (_) {
-                /* ignore */
+
               }
             }
           }
 
-          // ★ 2026-10-24 从 `conversation.composer.dock` 迁到
-          //   `conversation.input.right`（输入框右侧的小按钮位）。
-          //
-          //   ＊旧槽位为什么不行**：`composer.dock` 只在已有消息的对话里铺开，
-          //     新对话（还没有任何消息）根本没有那个容器 —— 所以新对话里
-          //     整个插件都点不到，工具设置做不了。
-          //
-          //   ＊为什么选 `input.right`**：它是输入框右侧的**常驻**按钮位，
-          //     新对话里也在。魔搭出图（dsh-int-modelscope）就用这个槽位，
-          //     用户明确要求"和魔搭出图注册在同一类位置上"。
-          //     （证据：04-其余插件/14.modelscope/lib/client.js:69 `SLOT`）
-          //
-          //   ★ `ctx.slots.inject` 必须**方法调用**，解构出来会丢 `this.ctx`
-          //     （同一份证据里也标了这条）。
+
+
+
+
+
+
+
+
+
+
+
+
+
+
           mount('conversation.input.right', function () {
             return ctx.slots.register(
               {
                 name: 'conversation.input.right',
                 id: 'dsh-int-tool-visibility-gate-bar',
-                // order 比魔搭的 110 稍大，排在它右边，不抢位置
+
                 order: 120,
                 label: '工具门控',
               },
@@ -1602,12 +1602,12 @@
                 (failures.length ? '，' + failures.length + ' 个槽位注册失败' : ''),
             )
           } catch (_) {
-            /* ignore */
+
           }
 
           return function dispose() {
-            /* 槽位卸载由 ctx.slots.inject 的返回值自动管理；
-               这里只保留失败记录，不做额外清理。 */
+
+
           }
         },
       }
