@@ -14,6 +14,7 @@ import { resolveSpaceHome, workspacesDataRoot } from '../lib/paths.js'
 import { scanWorkspaceEvents, resolveWorkspaceEvent } from '../lib/events-center.js'
 import { createModule } from '../lib/studio/subscriptions.js'
 import { residentPath } from '../lib/studio/portable-guard.js'
+import { safeRemoveDir } from '../lib/fs-utils.js'
 
 const put = (file,text) => {
   fs.mkdirSync(path.dirname(file),{recursive:true})
@@ -48,8 +49,10 @@ const target = (language='en',mode='light') => keep + `# <<< dsh-workspaces:app-
 `
 
 function fixture(t) {
-  const mainHome = fs.mkdtempSync(path.join(os.tmpdir(),'studio-sub-'))
-  t.after(() => fs.rmSync(mainHome,{recursive:true,force:true}))
+  // CI temp directories may use /var aliases on macOS or short names on Windows.
+  // Supply the canonical parent to the fixture; keep production link guards intact.
+  const mainHome = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'studio-sub-'))
+  t.after(() => safeRemoveDir(mainHome))
   const installAnchor = path.join(mainHome,'install','package.json')
   put(installAnchor,'{}'); put(path.join(mainHome,'install','lib','bin.js'),'')
   const registry = new WorkspaceRegistry({mainHome})
