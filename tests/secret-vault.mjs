@@ -139,7 +139,7 @@ try {
 
   const registry = new WorkspaceRegistry({ mainHome })
   const sp = registry.create({
-    name: '小说创作',
+    name: '示例工作空间',
     primaryDir: projDir,
     models: {
       allowed: ['deepseek-account/deepseek-flash'],
@@ -199,7 +199,7 @@ try {
       const sec1 = await callMain('workspaces_secret_input', {
         action: 'prompt',
         label: '硅基流动 API Key',
-        purpose: '为小说创作空间新增硅基流动提供商',
+        purpose: '为示例工作空间新增硅基流动提供商',
         envHint: 'SPACE_LLM_SILICONFLOW_API_KEY',
       })
       assert.equal(sec1.ok, true)
@@ -322,16 +322,19 @@ try {
 
     const reg = installWorkspaceManagementTools({
       ctx: mockSpaceCtx,
+      discoverProviderModels:async opts=>({source:'offline-fixture',models:await mockSpaceCtx.llm.discoverModels('llm-pi-ai',opts)}),
       policy,
       config: { mode: 'space', safeMode: false, installAnchor: installInfo.installAnchor },
       secretVault: spaceVault,
+      onlineAssets: async () => ({ok:true,items:[]}),
       collectModels: async () => [],
       collectSkills: () => [],
       requestSpaceReload: async () => ({ ok: true }),
     })
 
     try {
-      assert.equal(WORKSPACE_MANAGEMENT_TOOLS.length, 7)
+      assert.equal(WORKSPACE_MANAGEMENT_TOOLS.length, 8)
+      assert.ok(WORKSPACE_MANAGEMENT_TOOLS.includes('workspace_online_extensions'))
       for (const n of WORKSPACE_MANAGEMENT_TOOLS) {
         assert.ok(spaceTools.has(n), `空间应注册常驻管理工具 ${n}`)
       }
@@ -365,7 +368,7 @@ try {
         },
       })
       assert.equal(discRes.ok, true, discRes.error)
-      assert.equal(discRes.parsed.source, 'dsh-official')
+      assert.equal(discRes.parsed.source, 'offline-fixture')
       assert.equal(discRes.parsed.count, 2)
       assert.equal(discRes.parsed.secretHandleShredded, false, 'discover 默认应保留句柄给后续 add 消费')
       assert.equal(fs.existsSync(tempFile), true)

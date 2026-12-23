@@ -1,7 +1,7 @@
 
 ;(function(){'use strict';const loader=window.__ModuleLoader__;if(!loader||loader.modules?.['dsh-session-hub'])return;
 loader.load({id:'dsh-session-hub',factory:function(require){const factories=Object.create(null);
-const sheets={"theme":"/* DSH puts the effective theme on body, including portals. Resolve aliases here,\n   not on html and not via a second prefers-color-scheme decision. */\nbody {\n  --sh-text:var(--dsw-alias-label-primary,CanvasText);\n  --sh-muted:var(--dsw-alias-label-secondary,var(--sh-text));\n  --sh-panel:var(--dsw-alias-bg-layer-2,Canvas);\n  --sh-line:var(--dsw-alias-border-l2,color-mix(in srgb,var(--sh-text) 12%,transparent));\n  --sh-stroke:var(--dsw-alias-border-l4,var(--sh-line));\n  --sh-hover:var(--dsw-alias-interactive-bg-hover,var(--sh-line));\n  --sh-active:var(--dsw-alias-interactive-bg-active,var(--sh-stroke));\n  --sh-inset:color-mix(in srgb,var(--sh-text) 5%,var(--sh-panel));\n  --sh-fill:var(--dsw-alias-button-primary-fill,var(--sh-text));\n  --sh-on-fill:var(--dsw-alias-label-primary-foreground,var(--sh-panel));\n  --sh-blue:var(--dsw-alias-state-business-primary,Highlight);\n  --sh-gold:var(--dsw-alias-state-warn-primary,var(--sh-text));\n  --sh-focus:color-mix(in srgb,var(--sh-blue) 74%,var(--sh-text));\n  --sh-warn:color-mix(in srgb,var(--sh-gold) 45%,var(--sh-text));\n  --sh-error:color-mix(in srgb,var(--dsw-alias-state-error-primary,var(--sh-text)) 65%,var(--sh-text));\n  --sh-success:color-mix(in srgb,var(--dsw-alias-state-success-primary,var(--sh-text)) 50%,var(--sh-text));\n  --sh-mask:var(--dsw-alias-bg-mask-1,var(--sh-stroke));\n  --sh-shadow:var(--dsw-shadow-lv3,0 8px 24px var(--sh-stroke));\n  --sh-r:var(--dsw-radius-sm,8px);--sh-menu:var(--dsw-radius-md,12px);\n  --sh-dialog:var(--dsw-radius-xl,20px);\n  --sh-font:var(--dsw-font-family,system-ui,sans-serif);\n  --sh-label:12px;--sh-small:13px;--sh-body:14px;--sh-title:16px;\n  --sh-pad:20px;--sh-gap:8px;--sh-control:32px;--sh-bar:28px;\n}\n.sh-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}\n:is(.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap){display:inline-flex;align-items:center;min-width:0;position:relative}\n:is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn){\n  display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;gap:5px;\n  height:var(--sh-bar);padding:0 8px;max-width:100%;border:0;border-radius:var(--sh-r);\n  background:transparent;color:var(--sh-muted);cursor:pointer;white-space:nowrap;\n  font:500 var(--sh-small)/20px var(--sh-font)\n}\n:is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn) svg{flex:none}\n:is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn):hover{background:var(--sh-hover);color:var(--sh-text)}\n:is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn):is(:active,[aria-expanded=true]){background:var(--sh-active);color:var(--sh-text)}\n.dshhubgate-trigger-err,.dshhubpp-trigger-err{color:var(--sh-error)}\n.dshhubgate-trigger-badge{padding:0 5px;border-radius:6px;font-size:var(--sh-label);line-height:18px;background:var(--sh-hover);color:var(--sh-text)}\n.dshhubmr-dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--sh-blue)}\n.dshhubpc-label{max-width:8em;overflow:hidden;text-overflow:ellipsis}\n.dshhubgate-overlay,.dshhubmr-mask{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:var(--sh-mask);color:var(--sh-text)}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel){\n  box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain;\n  max-height:min(86dvh,820px);min-width:0;text-align:start;overflow-wrap:anywhere;\n  border:1px solid var(--sh-line);border-radius:var(--sh-dialog);box-shadow:var(--sh-shadow);\n  background:var(--sh-panel);color:var(--sh-text);font:var(--sh-body)/22px var(--sh-font);\n}\n.dshhubpc-pop,.dshhubpp-panel{position:fixed;z-index:2147483000;border-radius:var(--sh-menu);font-size:var(--sh-small);line-height:20px;--sh-pad:12px}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,input,textarea,select,summary){box-sizing:border-box;font-family:inherit;max-width:100%}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,select,summary,input[type=radio],input[type=checkbox]){cursor:pointer;accent-color:var(--sh-fill)}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,input,select):disabled{cursor:default}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,input,textarea,select,summary,[tabindex]):focus-visible,\n:is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn):focus-visible{outline:2px solid var(--sh-focus);outline-offset:1px}\n:is(.dshhubgate-head,.dshhubmr-head,.dshhubpp-head,.dshhubpc-head){display:flex;align-items:center;gap:var(--sh-gap);padding:14px var(--sh-pad) 4px;flex:none}\n.dshhubgate-title,.dshhubmr-title,.dshhubpp-title,.dshhubpc-head>span:first-child{color:var(--sh-text);font-size:var(--sh-title);line-height:24px;font-weight:600}\n.dshhubpp-head,.dshhubpc-head{padding-block:10px 6px}\n.dshhubpp-title,.dshhubpc-head>span:first-child{font-size:var(--sh-body)}\n.dshhubgate-head-summary,.dshhubpp-count{flex:1;min-width:0;color:var(--sh-muted);font-size:var(--sh-small)}\n.dshhubmr-title{flex:1}\n.dshhubgate-close,.dshhubpp-icon-btn,.dshhubmr-x,.dshhubmr-rm{display:grid;place-items:center;width:28px;height:28px;flex:none;border:none;background:transparent;border-radius:var(--sh-r);color:var(--sh-muted);padding:0;font:18px/1 var(--sh-font)}\n.dshhubgate-close::after{content:'×'}\n:is(.dshhubgate-close,.dshhubpp-icon-btn,.dshhubmr-x,.dshhubmr-rm,.dshhubgate-caret,.dshhubgate-tpltoggle):hover{background:var(--sh-hover);color:var(--sh-text)}\n:is(.dshhubgate-search,.dshhubgate-input,.dshhubmr-in,.dshhubmr-sel,.dshhubpp-search-input,.dshhubpp-textarea,.dshhubpp-row-textarea){\n  min-width:0;min-height:var(--sh-control);padding:5px 10px;border:1px solid var(--sh-line);border-radius:var(--sh-r);\n  background:var(--sh-inset);color:var(--sh-text);font:var(--sh-small)/20px var(--sh-font)\n}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpp-panel) :is(input,textarea)::placeholder{color:var(--sh-muted);opacity:1}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpp-panel) :is(input,textarea,select):hover{border-color:var(--sh-stroke)}\n:is(.dshhubgate-btn,.dshhubpp-btn,.dshhubmr-btn2){\n  padding:5px 12px;min-height:var(--sh-control);border:1px solid var(--sh-stroke);border-radius:var(--sh-r);\n  background:transparent;color:var(--sh-text);font:500 var(--sh-small)/20px var(--sh-font);white-space:nowrap\n}\n:is(.dshhubgate-btn,.dshhubpp-btn,.dshhubmr-btn2):enabled:hover{background:var(--sh-hover)}\n:is(.dshhubgate-btn-primary,.dshhubpp-btn-primary,.dshhubmr-btn2[data-primary='1']):enabled{background:var(--sh-fill);color:var(--sh-on-fill);border-color:transparent}\n:is(.dshhubgate-btn-primary,.dshhubpp-btn-primary,.dshhubmr-btn2[data-primary='1']):enabled:hover{background:var(--dsw-alias-button-primary-hover,var(--sh-fill))}\n:is(.dshhubgate-btn,.dshhubpp-btn,.dshhubmr-btn2):disabled{background:var(--sh-inset);border-color:transparent;color:var(--sh-muted);opacity:.72}\n:is(.dshhubgate-tpldanger,.dshhubpp-btn-danger,.dshhubmr-btn2[data-danger='1']):enabled,.dshhubmr-rm:hover{color:var(--sh-error)}\n:is(.dshhubmr-pop,.dshhubgate-dialog,.dshhubpc-pop,.dshhubpp-panel) button:enabled:active{box-shadow:inset 0 0 0 1px currentColor}\n@media(prefers-reduced-motion:no-preference){\n  :is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel){animation:sh-enter 110ms ease-out}\n  @keyframes sh-enter{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}\n}\n@media(max-width:720px){\n  body{--sh-pad:12px}\n  .dshhubgate-overlay,.dshhubmr-mask{padding:8px}\n  .dshhubgate-dialog,.dshhubmr-pop{max-height:calc(100dvh - 16px)}\n  :is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn){padding:0 5px;gap:3px;font-size:var(--sh-label)}\n  .dshhubgate-trigger-badge{display:none}\n}\n@media(max-width:540px){\n  :is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn){width:28px}\n  :is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn)>span:not(.dshhubmr-dot){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}\n}\n@media(forced-colors:active){body{--sh-focus:Highlight;--sh-line:ButtonText;--sh-stroke:ButtonText;--sh-panel:Canvas;--sh-text:CanvasText;--sh-muted:CanvasText;--sh-fill:Highlight;--sh-on-fill:HighlightText}}\n","gate":".dshhubgate-dialog{width:min(920px,100%)}\n.dshhubgate-head{flex-wrap:wrap}\n.dshhubgate-scope,.dshhubgate-foot,.dshhubgate-savebar,.dshhubgate-searchbar,.dshhubgate-tplbar{padding-inline:var(--sh-pad);flex:none}\n.dshhubgate-scope,.dshhubgate-tplmeta,.dshhubgate-tplmore,.dshhubgate-note,.dshhubgate-saveidle,.dshhubgate-foot{font-size:var(--sh-small);line-height:20px;color:var(--sh-muted)}\n.dshhubgate-searchbar,.dshhubgate-tplbar,.dshhubgate-savebar,.dshhubgate-tplactions,.dshhubgate-tplnew{display:flex;align-items:center;gap:var(--sh-gap);flex-wrap:wrap}\n.dshhubgate-searchbar{padding-block:12px 4px;gap:16px}\n.dshhubgate-search,.dshhubgate-input{flex:1 1 140px}\n.dshhubgate-reading,.dshhubgate-meta,.dshhubgate-kind,.dshhubgate-badge,.dshhubgate-tpltag{font-size:var(--sh-label);font-variant-numeric:tabular-nums;color:var(--sh-muted);line-height:18px}\n.dshhubgate-reading{text-align:end}\n.dshhubgate-tplbar{justify-content:space-between;padding-block:4px 8px;border-bottom:1px solid var(--sh-line)}\n.dshhubgate-tpltoggle,.dshhubgate-tplmore>summary{padding:3px 6px;min-height:28px;margin-inline-start:-6px;background:transparent;color:var(--sh-text);border:0;border-radius:var(--sh-r);font:500 var(--sh-small)/20px var(--sh-font)}\n.dshhubgate-tpltoggle span{display:inline-block;width:18px;text-align:start}\n.dshhubgate-tplmore>summary{width:fit-content}\n.dshhubgate-tplmore>summary:hover{background:var(--sh-hover)}\n.dshhubgate-body{flex:1 1 auto;min-height:56px;overflow:auto;overscroll-behavior:contain;padding:4px calc(var(--sh-pad) - 6px) 12px}\n.dshhubgate-tplworkspace{padding:12px 6px;border-bottom:1px solid var(--sh-line)}\n.dshhubgate-tplgrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}\n.dshhubgate-tpllist{min-width:0;max-height:208px;overflow:auto;background:var(--sh-inset);border:none;padding:4px;margin:0;border-radius:var(--sh-menu)}\n.dshhubgate-tplitem{display:flex;align-items:center;gap:var(--sh-gap);min-height:36px;padding:4px 8px;border-radius:var(--sh-r);cursor:pointer}\n.dshhubgate-tplitem:hover{background:var(--sh-hover)}\n.dshhubgate-tplitem:has(input:checked){background:var(--sh-active);font-weight:500}\n.dshhubgate-tplname{flex:1;min-width:0}\n.dshhubgate-tpldetail{display:grid;gap:var(--sh-gap);align-content:start}\n.dshhubgate-tpltitle,.dshhubgate-tplmeta{margin:0}\n.dshhubgate-tpltitle{font-size:var(--sh-body);line-height:22px;font-weight:600}\n.dshhubgate-tplnew,.dshhubgate-tplnew + p{margin-top:8px}\n.dshhubgate-tplnew label,.dshhubgate-savedot{font-size:var(--sh-small)}\n.dshhubgate-kicker{padding:10px 6px 4px;color:var(--sh-muted);font-size:var(--sh-small);font-weight:500}\n.dshhubgate-row{display:flex;align-items:center;gap:var(--sh-gap);padding:5px 6px;border-radius:var(--sh-r)}\n.dshhubgate-row:hover,.dshhubgate-row:focus-within{background:var(--sh-hover)}\n.dshhubgate-caret,.dshhubgate-caret-spacer{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border:none;border-radius:6px;padding:0;background:transparent;color:var(--sh-muted);font-size:var(--sh-small)}\n.dshhubgate-label-group{display:flex;align-items:baseline;gap:var(--sh-gap);flex:1;min-width:0;flex-wrap:wrap;font-weight:500}\n.dshhubgate-kind{font-weight:400}\n.dshhubgate-badge,.dshhubgate-tpltag{border-radius:999px;background:var(--sh-inset);padding:1px 7px;white-space:nowrap}\n.dshhubgate-meta{flex:none;white-space:nowrap}\n.dshhubgate-modes{display:inline-flex;gap:2px;flex:none;padding:2px;border-radius:var(--sh-r);background:var(--sh-inset)}\n.dshhubgate-mode{min-height:24px;padding:2px 9px;white-space:nowrap;border:0;background:transparent;color:var(--sh-muted);font:var(--sh-label)/18px var(--sh-font);border-radius:6px}\n.dshhubgate-mode:enabled:hover{background:var(--sh-hover);color:var(--sh-text)}\n.dshhubgate-mode-on,.dshhubgate-mode-on:enabled:hover{background:var(--sh-panel);box-shadow:var(--dsw-shadow-lv1,0 1px 2px var(--sh-line));font-weight:600;color:var(--sh-text)}\n.dshhubgate-modes-off{opacity:.68}\n.dshhubgate-tool{padding-inline-start:24px;font-size:var(--sh-small)}\n.dshhubgate-label{flex:0 1 auto;min-width:0;max-width:34%;font-family:var(--ds-font-family-code,monospace)}\n.dshhubgate-desc{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--sh-label);color:var(--sh-muted)}\n.dshhubgate-tool-hidden .dshhubgate-label{text-decoration:line-through}\n:is(.dshhubgate-tool-hidden,.dshhubgate-tool-unmounted,.dshhubgate-group-unmounted){color:var(--sh-muted)}\n.dshhubgate-defdesc,.dshhubgate-def{margin:4px 0 8px 32px;white-space:pre-wrap;font-size:var(--sh-small);color:var(--sh-muted)}\n.dshhubgate-def,.dshhubgate-notice{padding:10px;background:var(--sh-inset);color:var(--sh-text);border-radius:var(--sh-r);font-size:var(--sh-small)}\n.dshhubgate-def{max-height:320px;overflow:auto;font:var(--sh-label)/18px var(--ds-font-family-code,monospace)}\n.dshhubgate-note{padding:8px}\n.dshhubgate-savedot,.dshhubgate-warn{color:var(--sh-warn)}\n.dshhubgate-err,.dshhubgate-tplmeta[role=alert]{color:var(--sh-error)}\n.dshhubgate-savebar{border-top:1px solid var(--sh-line);padding-block:12px 14px}\n.dshhubgate-savebar>span{flex:1}\n@media(max-width:800px){\n  .dshhubgate-row{flex-wrap:wrap;gap:4px 6px}\n  .dshhubgate-tool{padding-inline-start:8px}\n  .dshhubgate-row .dshhubgate-meta{order:5;box-sizing:border-box;flex:0 0 100%;padding-inline-start:30px;white-space:normal;overflow-wrap:anywhere}\n  .dshhubgate-desc{order:4;box-sizing:border-box;flex-basis:100%;padding-inline-start:30px;white-space:normal;overflow-wrap:anywhere}\n  .dshhubgate-label{flex:1;max-width:none}\n}\n@media(max-width:600px),(max-height:520px){\n  .dshhubgate-dialog{overflow:auto;max-height:calc(100dvh - 16px)}\n  .dshhubgate-body{flex:none;overflow:visible}\n  .dshhubgate-head-summary{order:4;flex-basis:100%}\n  .dshhubgate-title{flex:1}\n  .dshhubgate-searchbar{gap:6px}\n  .dshhubgate-reading{text-align:start}\n  .dshhubgate-tplgrid{grid-template-columns:minmax(0,1fr)}\n  .dshhubgate-row .dshhubgate-modes{order:3;margin-inline-start:auto}\n  .dshhubgate-row .dshhubgate-label-group{flex-basis:calc(100% - 32px)}\n}\n","prompts":".dshhubpp-panel{overflow:auto}\n.dshhubpp-search{padding:0 var(--sh-pad) 8px}\n.dshhubpp-search-input,.dshhubpp-textarea{width:100%}\n.dshhubpp-list{flex:1 1 auto;overflow:auto;overscroll-behavior:contain;min-height:48px;padding:2px 6px 6px}\n.dshhubpp-note{padding:10px;color:var(--sh-muted)}\n.dshhubpp-row{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:var(--sh-r);cursor:pointer}\n.dshhubpp-row:hover,.dshhubpp-row:focus-within{background:var(--sh-hover)}\n.dshhubpp-row-editing{cursor:default;align-items:flex-start}\n.dshhubpp-dragging{opacity:.5}\n.dshhubpp-over{outline:1px solid var(--sh-focus)}\n.dshhubpp-drag,.dshhubpp-num{flex:none;color:var(--sh-muted);font-size:var(--sh-label);font-variant-numeric:tabular-nums}\n.dshhubpp-drag{cursor:grab;user-select:none}\n.dshhubpp-num{min-width:22px}\n.dshhubpp-text{flex:1;min-width:0;min-height:26px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:var(--sh-text);font:inherit;background:none;padding:2px;border:none;border-radius:4px}\n.dshhubpp-row-actions{display:flex;flex:none;gap:4px;opacity:0}\n.dshhubpp-row:is(:hover,:focus-within,.dshhubpp-row-editing) .dshhubpp-row-actions{opacity:1}\n.dshhubpp-row-actions .dshhubpp-btn{min-height:26px;font-size:var(--sh-label);padding:2px 6px;border-color:transparent}\n.dshhubpp-row-textarea{flex:1;min-height:72px}\n.dshhubpp-add{display:flex;flex-direction:column;gap:var(--sh-gap);padding:var(--sh-pad);border-top:1px solid var(--sh-line)}\n.dshhubpp-textarea,.dshhubpp-row-textarea{resize:vertical;max-height:160px}\n.dshhubpp-addbar{display:flex;align-items:center;gap:var(--sh-gap)}\n.dshhubpp-hint{flex:1;color:var(--sh-muted);font-size:var(--sh-label)}\n.dshhubpp-notice{padding:0 var(--sh-pad) 10px;color:var(--sh-error)}\n@media(hover:none){.dshhubpp-row-actions{opacity:1}}\n@media(max-width:375px){.dshhubpp-row-actions{flex-direction:column}}\n","presets":".dshhubpc-pop{overflow:auto;padding:0 6px 6px}\n.dshhubpc-head{padding-inline:6px;justify-content:space-between;flex-wrap:wrap;font-size:var(--sh-label);color:var(--sh-muted)}\n.dshhubpc-item{display:flex;align-items:flex-start;gap:var(--sh-gap);width:100%;flex:none;text-align:start;padding:8px;border:0;border-radius:var(--sh-r);background:transparent;color:var(--sh-text);font:inherit}\n.dshhubpc-item[data-cur='1']{background:var(--sh-inset)}\n.dshhubpc-item:enabled:hover{background:var(--sh-hover)}\n.dshhubpc-item:enabled:active{background:var(--sh-active)}\n.dshhubpc-item:disabled{color:var(--sh-muted)}\n.dshhubpc-tick{width:14px;flex:none;text-align:center;color:var(--sh-focus)}\n.dshhubpc-body{min-width:0;display:flex;flex:1;flex-wrap:wrap;gap:2px 8px;align-items:baseline;overflow-wrap:anywhere}\n.dshhubpc-name{font-size:var(--sh-body);font-weight:500}\n.dshhubpc-id,.dshhubpc-desc,.dshhubpc-note{font-size:var(--sh-label);line-height:18px;color:var(--sh-muted)}\n.dshhubpc-id{font-family:var(--ds-font-family-code,monospace)}\n.dshhubpc-desc{width:100%;white-space:normal}\n.dshhubpc-note{margin:6px 6px 0;padding:8px 0 4px;border-top:1px solid var(--sh-line)}\n.dshhubpc-err{color:var(--sh-error)}\n.dshhubpc-warn{color:var(--sh-warn)}\n","router":".dshhubmr-pop{width:min(780px,100%);position:relative;overflow:auto;scroll-padding-block:56px 76px}\n.dshhubmr-head{background:var(--sh-panel);position:sticky;top:0;z-index:1;padding-bottom:8px}\n.dshhubmr-pop>div:not(.dshhubmr-head){padding-inline:var(--sh-pad);flex:none}\n.dshhubmr-sec,.dshhubmr-fold{border-top:1px solid var(--sh-line);padding-block:12px}\n.dshhubmr-foot{padding-bottom:12px}\n.dshhubmr-foot .dshhubmr-sum{color:var(--sh-muted);font-weight:400;font-size:var(--sh-small)}\n.dshhubmr-foot .dshhubmr-mono{padding:6px 0;user-select:text}\n.dshhubmr-sec:first-child{border-top:none}\n.dshhubmr-sech,.dshhubmr-sum{font-size:var(--sh-body);line-height:22px;color:var(--sh-text);font-weight:600}\n.dshhubmr-hint,.dshhubmr-foot{color:var(--sh-muted);font-size:var(--sh-small);line-height:20px}\n.dshhubmr-hint,.dshhubmr-row,.dshhubmr-pre{margin-top:6px}\n.dshhubmr-pop>.dshhubmr-hint{margin-top:0}\n.dshhubmr-row,.dshhubmr-radios,.dshhubmr-radios label{display:flex;gap:var(--sh-gap);align-items:center;flex-wrap:wrap}\n.dshhubmr-row{margin-top:10px}\n.dshhubmr-row:is(label),.dshhubmr-radios label{cursor:pointer;font-size:var(--sh-small);min-height:26px}\n.dshhubmr-radios{margin-top:8px;gap:12px}\n.dshhubmr-pop input:is([type=radio],[type=checkbox]){width:16px;height:16px;margin:0}\n.dshhubmr-in[data-w=p]{width:148px}\n.dshhubmr-in[data-w=m]{width:200px}\n.dshhubmr-in[data-w=e]{width:96px}\n.dshhubmr-in[data-w=t],.dshhubmr-in[data-w=n]{flex:1 1 150px}\n.dshhubmr-tbl{margin-top:10px;width:100%;table-layout:fixed;border-collapse:collapse}\n.dshhubmr-tbl td{padding:3px;vertical-align:middle;box-sizing:border-box}\n.dshhubmr-tbl .dshhubmr-in{width:100%}\n.dshhubmr-sum{width:fit-content;padding:3px 6px;margin-inline-start:-6px;border-radius:var(--sh-r)}\n.dshhubmr-sum:hover{background:var(--sh-hover)}\n.dshhubmr-foldbody{padding-top:4px}\n.dshhubmr-mono,.dshhubmr-pre{font:var(--sh-label)/18px var(--ds-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere}\n.dshhubmr-pre{padding:10px;background:var(--sh-inset);color:var(--sh-text);max-height:180px;overflow:auto;border-radius:var(--sh-r)}\n.dshhubmr-err,.dshhubmr-ok,.dshhubmr-warn{margin-block:6px;white-space:pre-wrap;font-size:var(--sh-small)}\n.dshhubmr-err{color:var(--sh-error)}.dshhubmr-ok{color:var(--sh-success)}.dshhubmr-warn{color:var(--sh-warn)}\n.dshhubmr-actions{position:sticky;bottom:0;padding-block:12px 14px;border-top:1px solid var(--sh-line);background:var(--sh-panel)}\n.dshhubmr-actions .dshhubmr-row{margin:0;justify-content:flex-end}\n.dshhubmr-actions [data-danger]{margin-inline-end:auto}\n@media(max-width:680px){\n  .dshhubmr-tbl,.dshhubmr-tbl tbody{display:block}\n  .dshhubmr-tbl tr{display:grid;grid-template-columns:1fr 1fr 32px;gap:6px;margin-bottom:10px}\n  .dshhubmr-tbl td{display:block;width:auto!important;min-width:0;padding:0}\n  .dshhubmr-tbl td:first-child{grid-column:1/3}\n  .dshhubmr-tbl td:last-child{grid-column:3;grid-row:1}\n  .dshhubmr-in[data-w=t]{flex-basis:100%}\n  .dshhubmr-actions{position:static}\n  .dshhubmr-btn2{padding-inline:8px}\n}\n@media(max-height:480px){.dshhubmr-actions,.dshhubmr-head{position:static}}\n"};
+const sheets={"theme":"/* DSH puts the effective theme on body, including portals. Resolve aliases here,\n   not on html and not via a second prefers-color-scheme decision. */\nbody {\n  --sh-text:var(--dsw-alias-label-primary,CanvasText);\n  --sh-muted:var(--dsw-alias-label-secondary,var(--sh-text));\n  --sh-panel:var(--dsw-alias-bg-layer-2,Canvas);\n  --sh-line:var(--dsw-alias-border-l2,color-mix(in srgb,var(--sh-text) 12%,transparent));\n  --sh-stroke:var(--dsw-alias-border-l4,var(--sh-line));\n  --sh-hover:var(--dsw-alias-interactive-bg-hover,var(--sh-line));\n  --sh-active:var(--dsw-alias-interactive-bg-active,var(--sh-stroke));\n  --sh-inset:color-mix(in srgb,var(--sh-text) 5%,var(--sh-panel));\n  --sh-fill:var(--dsw-alias-button-primary-fill,var(--sh-text));\n  --sh-on-fill:var(--dsw-alias-label-primary-foreground,var(--sh-panel));\n  --sh-blue:var(--dsw-alias-state-business-primary,Highlight);\n  --sh-gold:var(--dsw-alias-state-warn-primary,var(--sh-text));\n  --sh-focus:color-mix(in srgb,var(--sh-blue) 74%,var(--sh-text));\n  --sh-warn:color-mix(in srgb,var(--sh-gold) 45%,var(--sh-text));\n  --sh-error:color-mix(in srgb,var(--dsw-alias-state-error-primary,var(--sh-text)) 65%,var(--sh-text));\n  --sh-success:color-mix(in srgb,var(--dsw-alias-state-success-primary,var(--sh-text)) 50%,var(--sh-text));\n  --sh-mask:var(--dsw-alias-bg-mask-1,var(--sh-stroke));\n  --sh-shadow:var(--dsw-shadow-lv3,0 8px 24px var(--sh-stroke));\n  --sh-r:var(--dsw-radius-sm,8px);--sh-menu:var(--dsw-radius-md,12px);\n  --sh-dialog:var(--dsw-radius-xl,20px);\n  --sh-font:var(--dsw-font-family,system-ui,sans-serif);\n  --sh-label:12px;--sh-small:13px;--sh-body:14px;--sh-title:16px;\n  --sh-pad:20px;--sh-gap:8px;--sh-control:32px;--sh-bar:28px;\n}\n.sh-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}\n:is(.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap){display:inline-flex;align-items:center;flex:none;position:relative}\n/* rc.4: the input.right list and each slot item are display:contents. Only\n   harmonize known entry points alongside an actual hub trigger. Never style\n   generic buttons inside a slot: panels can render inline as well as in portals. */\n@scope ([data-composer-card]:has([data-slot=\"conversation.input.right\"]>[data-slot-item]>:is(.sh-toolbar,.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap))) {\n  /* Leave the leading tools, activity and send controls to InputBar. Permit\n     the right group to wrap between entries rather than shrink their labels. */\n  div:has(>div>[data-slot=\"conversation.input.right\"]){max-inline-size:100%}\n  div:has(>[data-slot=\"conversation.input.right\"]):has(>[data-slot=\"conversation.input.model\"]){\n    flex-wrap:wrap;justify-content:flex-end;gap:4px;\n  }\n  /* Show the shipped leading model glyph beside the label too. Keep the\n     native compact measurement, effort, chevron, spinner and menu untouched. */\n  [data-slot=\"conversation.input.model\"][data-plugin=\"@deepseek-ai/dsh-client-ui-model-selection\"]>div>button[aria-haspopup=\"menu\"]>svg:first-child{display:block}\n  [data-slot=\"conversation.input.plan\"][data-plugin=\"@deepseek-ai/dsh-client-ui-plan\"]>span>button>span[aria-hidden=\"true\"]{\n    &, &>svg{width:16px;height:16px}\n  }\n}\n/* Our triggers keep their own style even if a host omits its slot anchors. */\n:is(.sh-toolbar,.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap),\n[data-composer-card] [data-slot=\"conversation.input.right\"]:has(>[data-slot-item]>:is(.sh-toolbar,.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap))>[data-slot-item]{\n    &>button:is(.sh-launch,.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn),\n    &>.dshck-wrap>button.dshck-btn,\n    &>.dshllb-wrap>button[data-dshllb-toggle],\n    &>button.dsms-toggle[data-dsms-toggle],\n    &>button.dpu-trigger[data-dpu=\"trigger\"],\n    &>span>button.dsagd-trigger,\n    &>.dshcl-entry>button[data-dshcl=\"open-panel\"],\n    &[data-plugin=\"dsh-int-multi-session\"]>button[aria-label],\n    &>.codexSpeedShortcutSeat[data-layout=\"label\"]>button.codexSpeedShortcut,\n    &[data-plugin=\"dsh-isolated-workspaces\"]>div>button.dshws-btn-sm,\n    &[data-plugin=\"dsh-isolated-workspaces\"]>div>span>button.dshws-btn-sm{\n      display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;gap:4px;\n      height:var(--sh-bar);padding:0 6px;border:0;border-radius:var(--sh-r);box-shadow:none;\n      background:transparent;color:var(--sh-muted);white-space:nowrap;\n      font:500 var(--sh-small)/20px var(--sh-font);\n      &:enabled{cursor:pointer;opacity:1}\n      &:enabled:hover{background:var(--sh-hover);color:var(--sh-text)}\n      &:is(:enabled:active,[aria-expanded=true],[aria-pressed=true],[data-on=\"1\"]){background:var(--sh-active);color:var(--sh-text)}\n      &:is(.dshhubgate-trigger-err,.dshhubpp-trigger-err,.dsagd-trigger-err){color:var(--sh-error)}\n      &:focus-visible{outline:2px solid var(--sh-focus);outline-offset:1px}\n      &>svg,&>span>svg{flex:none;width:16px;height:16px}\n      /* Pure text triggers: add an upload, rocket, gauge, bolt or context\n         glyph without inserting nodes into React's tree or changing names. */\n      &.dpu-trigger{--sh-symbol:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 10V2m-4 4 4-4 4 4M2 10v3a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-3' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>\")}\n      &.dsagd-trigger{--sh-symbol:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5 9q3-7 9-7 0 6-7 9ZM6 7H2l3-3h3m1 6v4l3-3V8M4 12l-2 2' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>\")}\n      &[data-dshcl=\"open-panel\"]{--sh-symbol:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 12a6.5 6.5 0 1 1 12 0M8 10l3-4' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'/></svg>\")}\n      &.codexSpeedShortcut{--sh-symbol:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M9 1 3 9h4l-1 6 7-9H9Z' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round'/></svg>\")}\n      &.dshws-btn-sm:not([title],.dshws-role-pill){--sh-symbol:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7l-4 2v-2a2 2 0 0 1-1-2ZM5 6h6M5 9h3' fill='none' stroke='black' stroke-width='1.4' stroke-linejoin='round' stroke-linecap='round'/></svg>\")}\n      &:is(.dpu-trigger,.dsagd-trigger,[data-dshcl=\"open-panel\"],.codexSpeedShortcut,.dshws-btn-sm:not([title],.dshws-role-pill)):not(:has(svg))::before{\n        content:'';flex:none;width:16px;height:16px;background:currentColor;mask:var(--sh-symbol) center/contain no-repeat;\n      }\n    }\n    &>.dshck-wrap>button.dshck-btn[data-on=\"1\"]>.dshck-dot{color:var(--sh-success)}\n}\n.dshhubgate-trigger-badge{padding:0 5px;border-radius:6px;font-size:var(--sh-label);line-height:18px;background:var(--sh-hover);color:var(--sh-text)}\n.dshhubmr-dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--sh-blue)}\n.dshhubpc-label{max-width:8em;overflow:hidden;text-overflow:ellipsis}\n.dshhubgate-overlay,.dshhubmr-mask{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:var(--sh-mask);color:var(--sh-text)}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel){\n  box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain;\n  max-height:min(86dvh,820px);min-width:0;text-align:start;overflow-wrap:anywhere;\n  border:1px solid var(--sh-line);border-radius:var(--sh-dialog);box-shadow:var(--sh-shadow);\n  background:var(--sh-panel);color:var(--sh-text);font:var(--sh-body)/22px var(--sh-font);\n}\n.dshhubpc-pop,.dshhubpp-panel{position:fixed;z-index:2147483000;border-radius:var(--sh-menu);font-size:var(--sh-small);line-height:20px;--sh-pad:12px}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,input,textarea,select,summary){box-sizing:border-box;font-family:inherit;max-width:100%}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,select,summary,input[type=radio],input[type=checkbox]){cursor:pointer;accent-color:var(--sh-fill)}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,input,select):disabled{cursor:default}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel) :is(button,input,textarea,select,summary,[tabindex]):focus-visible{outline:2px solid var(--sh-focus);outline-offset:1px}\n:is(.dshhubgate-head,.dshhubmr-head,.dshhubpp-head,.dshhubpc-head){display:flex;align-items:center;gap:var(--sh-gap);padding:14px var(--sh-pad) 4px;flex:none}\n.dshhubgate-title,.dshhubmr-title,.dshhubpp-title,.dshhubpc-head>span:first-child{color:var(--sh-text);font-size:var(--sh-title);line-height:24px;font-weight:600}\n.dshhubpp-head,.dshhubpc-head{padding-block:10px 6px}\n.dshhubpp-title,.dshhubpc-head>span:first-child{font-size:var(--sh-body)}\n.dshhubgate-head-summary,.dshhubpp-count{flex:1;min-width:0;color:var(--sh-muted);font-size:var(--sh-small)}\n.dshhubmr-title{flex:1}\n.dshhubgate-close,.dshhubpp-icon-btn,.dshhubmr-x,.dshhubmr-rm{display:grid;place-items:center;width:28px;height:28px;flex:none;border:none;background:transparent;border-radius:var(--sh-r);color:var(--sh-muted);padding:0;font:18px/1 var(--sh-font)}\n.dshhubgate-close::after{content:'×'}\n:is(.dshhubgate-close,.dshhubpp-icon-btn,.dshhubmr-x,.dshhubmr-rm,.dshhubgate-caret,.dshhubgate-tpltoggle):hover{background:var(--sh-hover);color:var(--sh-text)}\n:is(.dshhubgate-search,.dshhubgate-input,.dshhubmr-in,.dshhubmr-sel,.dshhubpp-search-input,.dshhubpp-textarea,.dshhubpp-row-textarea){\n  min-width:0;min-height:var(--sh-control);padding:5px 10px;border:1px solid var(--sh-line);border-radius:var(--sh-r);\n  background:var(--sh-inset);color:var(--sh-text);font:var(--sh-small)/20px var(--sh-font)\n}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpp-panel) :is(input,textarea)::placeholder{color:var(--sh-muted);opacity:1}\n:is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpp-panel) :is(input,textarea,select):hover{border-color:var(--sh-stroke)}\n:is(.dshhubgate-btn,.dshhubpp-btn,.dshhubmr-btn2){\n  padding:5px 12px;min-height:var(--sh-control);border:1px solid var(--sh-stroke);border-radius:var(--sh-r);\n  background:transparent;color:var(--sh-text);font:500 var(--sh-small)/20px var(--sh-font);white-space:nowrap\n}\n:is(.dshhubgate-btn,.dshhubpp-btn,.dshhubmr-btn2):enabled:hover{background:var(--sh-hover)}\n:is(.dshhubgate-btn-primary,.dshhubpp-btn-primary,.dshhubmr-btn2[data-primary='1']):enabled{background:var(--sh-fill);color:var(--sh-on-fill);border-color:transparent}\n:is(.dshhubgate-btn-primary,.dshhubpp-btn-primary,.dshhubmr-btn2[data-primary='1']):enabled:hover{background:var(--dsw-alias-button-primary-hover,var(--sh-fill))}\n:is(.dshhubgate-btn,.dshhubpp-btn,.dshhubmr-btn2):disabled{background:var(--sh-inset);border-color:transparent;color:var(--sh-muted);opacity:.72}\n:is(.dshhubgate-tpldanger,.dshhubpp-btn-danger,.dshhubmr-btn2[data-danger='1']):enabled,.dshhubmr-rm:hover{color:var(--sh-error)}\n:is(.dshhubmr-pop,.dshhubgate-dialog,.dshhubpc-pop,.dshhubpp-panel) button:enabled:active{box-shadow:inset 0 0 0 1px currentColor}\n@media(prefers-reduced-motion:no-preference){\n  :is(.dshhubgate-dialog,.dshhubmr-pop,.dshhubpc-pop,.dshhubpp-panel){animation:sh-enter 110ms ease-out}\n  @keyframes sh-enter{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}\n}\n@media(max-width:720px){\n  body{--sh-pad:12px}\n  .dshhubgate-overlay,.dshhubmr-mask{padding:8px}\n  .dshhubgate-dialog,.dshhubmr-pop{max-height:calc(100dvh - 16px)}\n}\n@container (max-width:720px){\n  .dshhubgate-trigger-badge{display:none}\n}\n@container (max-width:540px){\n  :is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn){width:var(--sh-bar)}\n  .dshhubmr-dot{position:absolute;inset-inline-end:1px;top:2px}\n  :is(.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn,.dshhubmr-btn)>span:not(.dshhubmr-dot){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}\n}\n.sh-toolbar,.sh-toolbar[data-compact='0']>.sh-entries{display:contents}\n.sh-toolbar>.sh-entries[hidden]{display:none}\n.sh-toolbar>.sh-entries[role=menu]:focus:not(:focus-visible){outline:none}\n.sh-toolbar>.sh-entries[role=menu]:not([hidden]){\n  display:grid;box-sizing:border-box;position:fixed;inset:auto;margin:0;z-index:2147482999;\n  width:min(220px,calc(100vw - 16px));overflow:auto;overscroll-behavior:contain;\n  padding:5px;gap:2px;border:1px solid var(--sh-line);border-radius:var(--sh-menu);\n  background:var(--sh-panel);color:var(--sh-text);box-shadow:var(--sh-shadow);\n}\n.sh-toolbar .sh-entries[role=menu]>:is(.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap){min-width:0;display:flex}\n.sh-toolbar[data-compact='1']>.sh-entries[role=menu]>:is(.dshhubmr-wrap,.dshhubgate-trigger-wrap,.dshhubpp-trigger-wrap,.dshhubpc-wrap)>button[role=menuitem]{\n  width:100%;min-width:0;height:36px;justify-content:flex-start;gap:10px;padding:0 10px;color:var(--sh-text);\n  &:focus-visible{outline-offset:-2px}\n  &>span:not(.dshhubmr-dot){position:static;clip-path:none;width:auto;height:auto}\n  &>.dshhubpc-label,&>.dshhubgate-trigger-badge{margin-inline-start:auto;display:block;color:var(--sh-muted);background:none;font-size:var(--sh-label);padding:0}\n  &>.dshhubpc-label{max-width:8em}\n  &>.dshhubmr-dot{position:static;margin-inline-start:auto}\n}\n.sh-toolbar .sh-entries button:is(.dshhubmr-btn,.dshhubgate-trigger,.dshhubpp-trigger,.dshhubpc-btn),.sh-toolbar .sh-launch{\n  appearance:none;border:0;box-shadow:none;\n  &:not(:focus-visible){outline:none}\n  &>svg{display:block;flex:none;width:16px;height:16px}\n}\n@media(forced-colors:active){body{--sh-focus:Highlight;--sh-line:ButtonText;--sh-stroke:ButtonText;--sh-panel:Canvas;--sh-text:CanvasText;--sh-muted:CanvasText;--sh-fill:Highlight;--sh-on-fill:HighlightText}}\n","gate":".dshhubgate-dialog{width:min(920px,100%)}\n.dshhubgate-head{flex-wrap:wrap}\n.dshhubgate-scope,.dshhubgate-foot,.dshhubgate-savebar,.dshhubgate-searchbar,.dshhubgate-tplbar{padding-inline:var(--sh-pad);flex:none}\n.dshhubgate-scope,.dshhubgate-tplmeta,.dshhubgate-tplmore,.dshhubgate-note,.dshhubgate-saveidle,.dshhubgate-foot{font-size:var(--sh-small);line-height:20px;color:var(--sh-muted)}\n.dshhubgate-searchbar,.dshhubgate-tplbar,.dshhubgate-savebar,.dshhubgate-tplactions,.dshhubgate-tplnew{display:flex;align-items:center;gap:var(--sh-gap);flex-wrap:wrap}\n.dshhubgate-searchbar{padding-block:12px 4px;gap:16px}\n.dshhubgate-search,.dshhubgate-input{flex:1 1 140px}\n.dshhubgate-reading,.dshhubgate-meta,.dshhubgate-kind,.dshhubgate-badge,.dshhubgate-tpltag{font-size:var(--sh-label);font-variant-numeric:tabular-nums;color:var(--sh-muted);line-height:18px}\n.dshhubgate-reading{text-align:end}\n.dshhubgate-tplbar{justify-content:space-between;padding-block:4px 8px;border-bottom:1px solid var(--sh-line)}\n.dshhubgate-tpltoggle,.dshhubgate-tplmore>summary{padding:3px 6px;min-height:28px;margin-inline-start:-6px;background:transparent;color:var(--sh-text);border:0;border-radius:var(--sh-r);font:500 var(--sh-small)/20px var(--sh-font)}\n.dshhubgate-tpltoggle span{display:inline-block;width:18px;text-align:start}\n.dshhubgate-tplmore>summary{width:fit-content}\n.dshhubgate-tplmore>summary:hover{background:var(--sh-hover)}\n.dshhubgate-body{flex:1 1 auto;min-height:56px;overflow:auto;overscroll-behavior:contain;padding:4px calc(var(--sh-pad) - 6px) 12px}\n.dshhubgate-tplworkspace{padding:12px 6px;border-bottom:1px solid var(--sh-line)}\n.dshhubgate-tplgrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}\n.dshhubgate-tpllist{min-width:0;max-height:208px;overflow:auto;background:var(--sh-inset);border:none;padding:4px;margin:0;border-radius:var(--sh-menu)}\n.dshhubgate-tplitem{display:flex;align-items:center;gap:var(--sh-gap);min-height:36px;padding:4px 8px;border-radius:var(--sh-r);cursor:pointer}\n.dshhubgate-tplitem:hover{background:var(--sh-hover)}\n.dshhubgate-tplitem:has(input:checked){background:var(--sh-active);font-weight:500}\n.dshhubgate-tplname{flex:1;min-width:0}\n.dshhubgate-tpldetail{display:grid;gap:var(--sh-gap);align-content:start}\n.dshhubgate-tpltitle,.dshhubgate-tplmeta{margin:0}\n.dshhubgate-tpltitle{font-size:var(--sh-body);line-height:22px;font-weight:600}\n.dshhubgate-tplnew,.dshhubgate-tplnew + p{margin-top:8px}\n.dshhubgate-tplnew label,.dshhubgate-savedot{font-size:var(--sh-small)}\n.dshhubgate-kicker{padding:10px 6px 4px;color:var(--sh-muted);font-size:var(--sh-small);font-weight:500}\n.dshhubgate-row{display:flex;align-items:center;gap:var(--sh-gap);padding:5px 6px;border-radius:var(--sh-r)}\n.dshhubgate-row:hover,.dshhubgate-row:focus-within{background:var(--sh-hover)}\n.dshhubgate-caret,.dshhubgate-caret-spacer{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border:none;border-radius:6px;padding:0;background:transparent;color:var(--sh-muted);font-size:var(--sh-small)}\n.dshhubgate-label-group{display:flex;align-items:baseline;gap:var(--sh-gap);flex:1;min-width:0;flex-wrap:wrap;font-weight:500}\n.dshhubgate-kind{font-weight:400}\n.dshhubgate-badge,.dshhubgate-tpltag{border-radius:999px;background:var(--sh-inset);padding:1px 7px;white-space:nowrap}\n.dshhubgate-meta{flex:none;white-space:nowrap}\n.dshhubgate-modes{display:inline-flex;gap:2px;flex:none;padding:2px;border-radius:var(--sh-r);background:var(--sh-inset)}\n.dshhubgate-mode{min-height:24px;padding:2px 9px;white-space:nowrap;border:0;background:transparent;color:var(--sh-muted);font:var(--sh-label)/18px var(--sh-font);border-radius:6px}\n.dshhubgate-mode:enabled:hover{background:var(--sh-hover);color:var(--sh-text)}\n.dshhubgate-mode-on,.dshhubgate-mode-on:enabled:hover{background:var(--sh-panel);box-shadow:var(--dsw-shadow-lv1,0 1px 2px var(--sh-line));font-weight:600;color:var(--sh-text)}\n.dshhubgate-modes-off{opacity:.68}\n.dshhubgate-tool{padding-inline-start:24px;font-size:var(--sh-small)}\n.dshhubgate-label{flex:0 1 auto;min-width:0;max-width:34%;font-family:var(--ds-font-family-code,monospace)}\n.dshhubgate-desc{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--sh-label);color:var(--sh-muted)}\n.dshhubgate-tool-hidden .dshhubgate-label{text-decoration:line-through}\n:is(.dshhubgate-tool-hidden,.dshhubgate-tool-unmounted,.dshhubgate-group-unmounted){color:var(--sh-muted)}\n.dshhubgate-defdesc,.dshhubgate-def{margin:4px 0 8px 32px;white-space:pre-wrap;font-size:var(--sh-small);color:var(--sh-muted)}\n.dshhubgate-def,.dshhubgate-notice{padding:10px;background:var(--sh-inset);color:var(--sh-text);border-radius:var(--sh-r);font-size:var(--sh-small)}\n.dshhubgate-def{max-height:320px;overflow:auto;font:var(--sh-label)/18px var(--ds-font-family-code,monospace)}\n.dshhubgate-note{padding:8px}\n.dshhubgate-savedot,.dshhubgate-warn{color:var(--sh-warn)}\n.dshhubgate-err,.dshhubgate-tplmeta[role=alert]{color:var(--sh-error)}\n.dshhubgate-savebar{border-top:1px solid var(--sh-line);padding-block:12px 14px}\n.dshhubgate-savebar>span{flex:1}\n@media(max-width:800px){\n  .dshhubgate-row{flex-wrap:wrap;gap:4px 6px}\n  .dshhubgate-tool{padding-inline-start:8px}\n  .dshhubgate-row .dshhubgate-meta{order:5;box-sizing:border-box;flex:0 0 100%;padding-inline-start:30px;white-space:normal;overflow-wrap:anywhere}\n  .dshhubgate-desc{order:4;box-sizing:border-box;flex-basis:100%;padding-inline-start:30px;white-space:normal;overflow-wrap:anywhere}\n  .dshhubgate-label{flex:1;max-width:none}\n}\n@media(max-width:600px),(max-height:520px){\n  .dshhubgate-dialog{overflow:auto;max-height:calc(100dvh - 16px)}\n  .dshhubgate-body{flex:none;overflow:visible}\n  .dshhubgate-head-summary{order:4;flex-basis:100%}\n  .dshhubgate-title{flex:1}\n  .dshhubgate-searchbar{gap:6px}\n  .dshhubgate-reading{text-align:start}\n  .dshhubgate-tplgrid{grid-template-columns:minmax(0,1fr)}\n  .dshhubgate-row .dshhubgate-modes{order:3;margin-inline-start:auto}\n  .dshhubgate-row .dshhubgate-label-group{flex-basis:calc(100% - 32px)}\n}\n","prompts":".dshhubpp-panel{overflow:auto}\n.dshhubpp-search{padding:0 var(--sh-pad) 8px}\n.dshhubpp-search-input,.dshhubpp-textarea{width:100%}\n.dshhubpp-list{flex:1 1 auto;overflow:auto;overscroll-behavior:contain;min-height:48px;padding:2px 6px 6px}\n.dshhubpp-note{padding:10px;color:var(--sh-muted)}\n.dshhubpp-row{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:var(--sh-r);cursor:pointer}\n.dshhubpp-row:hover,.dshhubpp-row:focus-within{background:var(--sh-hover)}\n.dshhubpp-row-editing{cursor:default;align-items:flex-start}\n.dshhubpp-dragging{opacity:.5}\n.dshhubpp-over{outline:1px solid var(--sh-focus)}\n.dshhubpp-drag,.dshhubpp-num{flex:none;color:var(--sh-muted);font-size:var(--sh-label);font-variant-numeric:tabular-nums}\n.dshhubpp-drag{cursor:grab;user-select:none}\n.dshhubpp-num{min-width:22px}\n.dshhubpp-text{flex:1;min-width:0;min-height:26px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:var(--sh-text);font:inherit;background:none;padding:2px;border:none;border-radius:4px}\n.dshhubpp-row-actions{display:flex;flex:none;gap:4px;opacity:0}\n.dshhubpp-row:is(:hover,:focus-within,.dshhubpp-row-editing) .dshhubpp-row-actions{opacity:1}\n.dshhubpp-row-actions .dshhubpp-btn{min-height:26px;font-size:var(--sh-label);padding:2px 6px;border-color:transparent}\n.dshhubpp-row-textarea{flex:1;min-height:72px}\n.dshhubpp-add{display:flex;flex-direction:column;gap:var(--sh-gap);padding:var(--sh-pad);border-top:1px solid var(--sh-line)}\n.dshhubpp-textarea,.dshhubpp-row-textarea{resize:vertical;max-height:160px}\n.dshhubpp-addbar{display:flex;align-items:center;gap:var(--sh-gap)}\n.dshhubpp-hint{flex:1;color:var(--sh-muted);font-size:var(--sh-label)}\n.dshhubpp-notice{padding:0 var(--sh-pad) 10px;color:var(--sh-error)}\n@media(hover:none){.dshhubpp-row-actions{opacity:1}}\n@media(max-width:375px){.dshhubpp-row-actions{flex-direction:column}}\n","presets":".dshhubpc-pop{overflow:auto;padding:0 6px 6px}\n.dshhubpc-head{padding-inline:6px;justify-content:space-between;flex-wrap:wrap;font-size:var(--sh-label);color:var(--sh-muted)}\n.dshhubpc-item{display:flex;align-items:flex-start;gap:var(--sh-gap);width:100%;flex:none;text-align:start;padding:8px;border:0;border-radius:var(--sh-r);background:transparent;color:var(--sh-text);font:inherit}\n.dshhubpc-item[data-cur='1']{background:var(--sh-inset)}\n.dshhubpc-item:enabled:hover{background:var(--sh-hover)}\n.dshhubpc-item:enabled:active{background:var(--sh-active)}\n.dshhubpc-item:disabled{color:var(--sh-muted)}\n.dshhubpc-tick{width:14px;flex:none;text-align:center;color:var(--sh-focus)}\n.dshhubpc-body{min-width:0;display:flex;flex:1;flex-wrap:wrap;gap:2px 8px;align-items:baseline;overflow-wrap:anywhere}\n.dshhubpc-name{font-size:var(--sh-body);font-weight:500}\n.dshhubpc-id,.dshhubpc-desc,.dshhubpc-note{font-size:var(--sh-label);line-height:18px;color:var(--sh-muted)}\n.dshhubpc-id{font-family:var(--ds-font-family-code,monospace)}\n.dshhubpc-desc{width:100%;white-space:normal}\n.dshhubpc-note{margin:6px 6px 0;padding:8px 0 4px;border-top:1px solid var(--sh-line)}\n.dshhubpc-err{color:var(--sh-error)}\n.dshhubpc-warn{color:var(--sh-warn)}\n","router":".dshhubmr-pop{width:min(780px,100%);position:relative;overflow:auto;scroll-padding-block:56px 76px}\n.dshhubmr-head{background:var(--sh-panel);position:sticky;top:0;z-index:1;padding-bottom:8px}\n.dshhubmr-pop>div:not(.dshhubmr-head){padding-inline:var(--sh-pad);flex:none}\n.dshhubmr-sec,.dshhubmr-fold{border-top:1px solid var(--sh-line);padding-block:12px}\n.dshhubmr-foot{padding-bottom:12px}\n.dshhubmr-foot .dshhubmr-sum{color:var(--sh-muted);font-weight:400;font-size:var(--sh-small)}\n.dshhubmr-foot .dshhubmr-mono{padding:6px 0;user-select:text}\n.dshhubmr-sec:first-child{border-top:none}\n.dshhubmr-sech,.dshhubmr-sum{font-size:var(--sh-body);line-height:22px;color:var(--sh-text);font-weight:600}\n.dshhubmr-hint,.dshhubmr-foot{color:var(--sh-muted);font-size:var(--sh-small);line-height:20px}\n.dshhubmr-hint,.dshhubmr-row,.dshhubmr-pre{margin-top:6px}\n.dshhubmr-pop>.dshhubmr-hint{margin-top:0}\n.dshhubmr-source{margin-top:6px;font-size:var(--sh-small);font-weight:600}\n.dshhubmr-fields{min-inline-size:0;border:0;margin:0;padding:0}\n.dshhubmr-fields:first-child>.dshhubmr-fold{border-top:0}\n.dshhubmr-fields+.dshhubmr-fields{border-top:1px solid var(--sh-line)}\n.dshhubmr-quick{font-size:var(--sh-small);max-height:132px;overflow:auto;padding:3px;margin-inline:-3px}\n.dshhubmr-quick .dshhubmr-btn2{white-space:normal;overflow-wrap:anywhere}\n.dshhubmr-confirm span{flex:1 1 190px;font-size:var(--sh-small)}\n.dshhubmr-row,.dshhubmr-radios,.dshhubmr-radios label{display:flex;gap:var(--sh-gap);align-items:center;flex-wrap:wrap}\n.dshhubmr-row{margin-top:10px}\n.dshhubmr-row:is(label),.dshhubmr-radios label{cursor:pointer;font-size:var(--sh-small);min-height:26px}\n.dshhubmr-radios{margin-top:8px;gap:12px}\n.dshhubmr-pop input:is([type=radio],[type=checkbox]){width:16px;height:16px;margin:0}\n.dshhubmr-in[data-w=p]{width:148px}\n.dshhubmr-in[data-w=m]{width:200px}\n.dshhubmr-in[data-w=t],.dshhubmr-in[data-w=n]{flex:1 1 150px}\n.dshhubmr-tbl{margin-top:10px;width:100%;table-layout:fixed;border-collapse:collapse}\n.dshhubmr-tbl :is(th,td){padding:3px;vertical-align:middle;box-sizing:border-box}\n.dshhubmr-tbl th{font:500 var(--sh-small)/20px var(--sh-font);text-align:start;color:var(--sh-muted)}\n.dshhubmr-tbl th:nth-child(2){width:21%}\n.dshhubmr-tbl th:nth-child(3){width:27%}\n.dshhubmr-tbl th:nth-child(4){width:158px}\n.dshhubmr-tbl th:last-child{width:34px}\n.dshhubmr-tbl .dshhubmr-in{width:100%}\n.dshhubmr-tbl textarea[data-w=t]{display:block;field-sizing:content;resize:vertical;overflow-wrap:anywhere;white-space:pre-wrap}\n.dshhubmr-preview{margin-top:6px;width:100%;table-layout:fixed;border-collapse:collapse;font:var(--sh-small)/20px var(--sh-font);color:var(--sh-text);user-select:text}\n.dshhubmr-preview :is(th,td){padding:4px 6px;vertical-align:top;text-align:start;overflow-wrap:anywhere;white-space:pre-wrap}\n.dshhubmr-preview th{color:var(--sh-muted);font-weight:500}\n.dshhubmr-preview th:first-child{width:32%}\n.dshhubmr-preview tr{border-bottom:1px solid var(--sh-line)}\n.dshhubmr-effort span{display:none}\n.dshhubmr-note{display:grid;gap:4px;margin-top:10px;font-size:var(--sh-small);line-height:20px}\n.dshhubmr-note>span{display:flex;justify-content:space-between;color:var(--sh-muted)}\n.dshhubmr-note textarea{width:100%;resize:vertical}\n.dshhubmr-sum{width:fit-content;padding:3px 6px;margin-inline-start:-6px;border-radius:var(--sh-r)}\n.dshhubmr-sum:hover{background:var(--sh-hover)}\n.dshhubmr-foldbody{padding-top:4px}\n.dshhubmr-mono,.dshhubmr-pre{font:var(--sh-label)/18px var(--ds-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere}\n.dshhubmr-pre{padding:10px;background:var(--sh-inset);color:var(--sh-text);max-height:180px;overflow:auto;border-radius:var(--sh-r)}\n.dshhubmr-err,.dshhubmr-ok,.dshhubmr-warn{margin-block:6px;white-space:pre-wrap;font-size:var(--sh-small)}\n.dshhubmr-err{color:var(--sh-error)}.dshhubmr-ok{color:var(--sh-success)}.dshhubmr-warn{color:var(--sh-warn)}\n.dshhubmr-actions{position:sticky;bottom:0;padding-block:12px 14px;border-top:1px solid var(--sh-line);background:var(--sh-panel)}\n.dshhubmr-actions .dshhubmr-row{margin:0;justify-content:flex-end}\n.dshhubmr-actions .dshhubmr-row .dshhubmr-btn2{display:inline-flex;align-items:center;justify-content:center;height:var(--sh-control);padding-block:0;border:1px solid var(--sh-stroke);font:500 var(--sh-small)/20px var(--sh-font)}\n.dshhubmr-actions .dshhubmr-btn2:disabled{opacity:1}\n.dshhubmr-actions [data-danger]{margin-inline-end:auto}\n@media(max-width:680px){\n  .dshhubmr-preview,.dshhubmr-preview tbody,.dshhubmr-preview tr{display:block}\n  .dshhubmr-preview thead{display:none}\n  .dshhubmr-preview td{display:grid;grid-template-columns:5em minmax(0,1fr);padding-inline:0}\n  .dshhubmr-preview td::before{content:attr(data-label);color:var(--sh-muted)}\n  .dshhubmr-tbl,.dshhubmr-tbl tbody{display:block}\n  .dshhubmr-tbl thead{display:none}\n  .dshhubmr-tbl tr{display:grid;grid-template-columns:1fr 1fr 32px;gap:6px;margin-bottom:10px}\n  .dshhubmr-tbl td{display:block;min-width:0;padding:0}\n  .dshhubmr-tbl td:first-child{grid-column:1/3}\n  .dshhubmr-tbl td:last-child{grid-column:3;grid-row:1}\n  .dshhubmr-tbl .dshhubmr-effort{display:flex;grid-column:1/3;align-items:center;gap:var(--sh-gap)}\n  .dshhubmr-effort span{display:block;flex:none;color:var(--sh-muted);font-size:var(--sh-small)}\n  .dshhubmr-in[data-w=t]{flex-basis:100%}\n  .dshhubmr-actions{position:static}\n  .dshhubmr-btn2{padding-inline:8px}\n}\n@media(max-height:480px){.dshhubmr-actions,.dshhubmr-head{position:static}}\n"};
 ;((localLoader)=>{
 
 
@@ -36,7 +36,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
     id: 'dsh-session-hub-gate',
 
 
-    factory: function (require, moduleCss) {
+    factory: function (require, moduleCss, registerEntry) {
       var React = require('react')
       var h = React.createElement
 
@@ -85,6 +85,12 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         if (n < 1024) return n + ' B'
         if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
         return (n / 1024 / 1024).toFixed(1) + ' MB'
+      }
+
+      function fmtTokens(bytes) {
+        var value = Number(bytes) / 4
+        if (!isFinite(value) || value <= 0) return '0 tok'
+        return '~' + (value < 1000 ? Math.max(1, Math.round(value)) : (value / 1000).toFixed(1) + 'k') + ' tok'
       }
 
 
@@ -198,7 +204,8 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
               setState(function (prev) {
                 return Object.assign({}, prev, {
                   status: 'ok', error: '', data: data,
-                  draft: afterSave ? null : prev.draft,
+
+                  draft: afterSave || !isDirty(prev) ? null : prev.draft,
                 })
               })
               return true
@@ -223,7 +230,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           setState(function (prev) {
             return Object.assign({}, prev, { tplStatus: 'loading', tplError: '' })
           })
-          return fetchJson(API + '/templates')
+          return fetchJson(API + '/templates' + (sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : ''))
             .then(function (data) {
               if (!request.active || request.templates !== version) return false
               var templates = data && Array.isArray(data.templates) ? data.templates : []
@@ -250,7 +257,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
               })
               return false
             })
-        }, [])
+        }, [sessionId])
 
         React.useEffect(function () {
           var request = requests.current
@@ -373,7 +380,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           var legacyHidden = cleanIds(tpl.hidden).filter(function (groupId) { return groupId !== 'ungrouped' })
           var known = catalogIds(data, allGroups.concat(isWhitelist ? [] : legacyHidden))
           var allowed = isWhitelist ? cleanIds(tpl.groups.concat('ungrouped')) : null
-          var tools = cleanIds(tpl.hiddenTools).filter(function (name) { return name !== 'run_code' })
+          var tools = cleanIds(tpl.hiddenTools).filter(function (name) { return name !== 'run_code' && name !== 'describe_tool' })
           var allowedSet = allowed === null ? null : new Set(allowed)
           var hiddenSet = new Set(legacyHidden)
           var hiddenToolSet = new Set(tools)
@@ -383,7 +390,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
             lazyGroups: cleanIds(tpl.lazy).filter(function (groupId) {
               return groupId !== 'ungrouped' && (allowedSet ? allowedSet.has(groupId) : !hiddenSet.has(groupId))
             }),
-            lazyTools: cleanIds(tpl.lazyTools).filter(function (name) { return name !== 'run_code' && !hiddenToolSet.has(name) }),
+            lazyTools: cleanIds(tpl.lazyTools).filter(function (name) { return name !== 'run_code' && name !== 'describe_tool' && !hiddenToolSet.has(name) }),
             allowedGroups: allowed,
             knownGroupIds: known,
             exact: isWhitelist,
@@ -448,7 +455,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
 
 
-        function modeButtons(current, onPick, disabled, lockedTitle) {
+        function modeButtons(current, onPick, disabled, lockedTitle, inherited) {
           return h(
             'span',
             { className: 'dshhubgate-modes' + (disabled ? ' dshhubgate-modes-off' : '') },
@@ -461,14 +468,14 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                   className: 'dshhubgate-mode' + (current === m ? ' dshhubgate-mode-on' : ''),
                   type: 'button',
                   disabled: disabled === true,
-                  title: disabled === true ? lockedTitle : '设为' + MODE_LABEL[m],
+                  title: disabled === true ? lockedTitle : inherited && m === 'resident' ? '清除单项设置，跟随组状态' : '设为' + MODE_LABEL[m],
                   onClick: function (e) {
                     e.stopPropagation()
                     if (disabled === true) return
                     onPick(m)
                   },
                 },
-                MODE_LABEL[m],
+                inherited && m === 'resident' ? '跟随组' : MODE_LABEL[m],
               )
             }),
           )
@@ -793,10 +800,11 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         }
 
 
+        function groupNameMatches(g) {
+          return filterText === '' || String(g.label).toLowerCase().includes(filterText) || String(g.id).toLowerCase().includes(filterText)
+        }
         function groupMatches(g) {
-          if (filterText === '') return true
-          if (String(g.label).toLowerCase().includes(filterText)) return true
-          if (String(g.id).toLowerCase().includes(filterText)) return true
+          if (groupNameMatches(g)) return true
           return (g.tools || []).some(function (t) {
             return (
               String(t.name).toLowerCase().includes(filterText) ||
@@ -817,7 +825,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           if (!groupMatches(g)) return
           if (g.kind !== lastKind) {
             lastKind = g.kind
-            var kicker = g.kind === 'mcp' ? 'MCP 服务器' : g.kind === 'plugin' ? '插件' : '未归类'
+            var kicker = g.kind === 'mcp' ? 'MCP 服务器' : g.kind === 'plugin' ? '插件工具组' : '未归类'
             if (g.label !== kicker) body.push(h('div', { key: 'k-' + g.id, className: 'dshhubgate-kicker' }, kicker))
           }
 
@@ -852,8 +860,8 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                 : h('span', { className: 'dshhubgate-caret-spacer' }),
               h('span', {
                 className: 'dshhubgate-label-grow dshhubgate-label-group',
-                title: g.label,
-              }, g.label, h('span', { className: 'dshhubgate-kind' }, g.kind === 'mcp' ? 'MCP 服务器' : g.kind === 'plugin' ? '插件' : '系统预设 · 不可整组改')),
+                title: g.kind === 'plugin' ? g.id + ' · 与 MCP 一样可整组设置，不停用插件本身' : g.label,
+              }, g.label, h('span', { className: 'dshhubgate-kind' }, g.kind === 'mcp' ? 'MCP 服务器' : g.kind === 'plugin' ? '插件' : '内置或来源未知 · 不可整组改')),
 
               typeof g.mountedCount === 'number' && g.mountedCount < g.toolCount
                 ? h(
@@ -873,7 +881,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
               h(
                 'span',
                 { className: 'dshhubgate-meta' },
-                g.toolCount + ' 个 · ' + fmtBytes(gModeBytes(g)) + ' · ~' + Math.round(gModeBytes(g) / 4 / 1000) + 'k tok · ' + fmtAgo(g.lastUsedAt),
+                g.toolCount + ' 个 · ' + fmtBytes(gModeBytes(g)) + ' · ' + fmtTokens(gModeBytes(g)) + ' · ' + fmtAgo(g.lastUsedAt),
               ),
               modeButtons(
                 g.mode || (g.hidden ? 'disabled' : g.lazy ? 'lazy' : 'resident'),
@@ -893,7 +901,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           }
 
           tools.forEach(function (t) {
-            if (!toolMatches(t)) return
+            if (!groupNameMatches(g) && !toolMatches(t)) return
             var tOpen = state.openTools[t.name] === true
 
             var notMounted = t.mounted === false
@@ -922,21 +930,25 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                   t.locked === true || state.saving || state.status !== 'ok' || notMounted,
                   notMounted
                     ? '本对话没有挂载这个工具（当前 preset 未启用）'
-                    : t.locked
-                      ? 'run_code 不可隐藏/按需（PTC 唯一调用通道）'
+              : t.locked
+                      ? t.name === 'describe_tool' ? '按需工具的加载入口，始终常驻' : 'run_code 不可隐藏/按需（PTC 唯一调用通道）'
                       : '',
+                  g.hidden || g.lazy,
                 ),
                 h('span', { className: 'dshhubgate-label', title: t.name }, t.name),
+                !notMounted && (g.hidden || (g.lazy && !t.hidden && !t.lazy))
+                  ? h('span', { className: 'dshhubgate-badge', title: '组限制优先；单项设置会保留，重新开启组后仍生效' }, g.hidden ? '组已关闭' : '跟随组按需')
+                  : null,
 
                 t.description
                   ? h('span', { className: 'dshhubgate-desc', title: t.description }, t.description)
                   : null,
                 notMounted ? h('span', { className: 'dshhubgate-badge' }, '未启用') : null,
-                t.loaded ? h('span', { className: 'dshhubgate-badge dshhubgate-badge-on' }, '已加载') : null,
+                t.loaded && !g.hidden && !t.hidden && (t.lazy || g.lazy) ? h('span', { className: 'dshhubgate-badge dshhubgate-badge-on' }, '已加载') : null,
                 h(
                   'span',
                   { className: 'dshhubgate-meta' },
-                  fmtBytes(t.bytes) + ' · ~' + Math.round((t.bytes || 0) / 4 / 1000) + 'k tok · ' + fmtAgo(t.lastUsedAt),
+                  fmtBytes(t.bytes) + ' · ' + fmtTokens(t.bytes) + ' · ' + fmtAgo(t.lastUsedAt),
                 ),
               ),
             )
@@ -993,7 +1005,11 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
             {
               className: 'dshhubgate-btn',
               type: 'button',
-              onClick: function () { load() },
+              onClick: function () {
+                setState(function (prev) { return Object.assign({}, prev, { tplConfirm: null, tplMessage: '' }) })
+                load()
+                loadTemplates()
+              },
               disabled: state.status === 'loading' || state.saving || !!state.tplBusy,
             },
             '刷新',
@@ -1013,9 +1029,9 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           { className: 'dshhubgate-searchbar' },
           h('input', {
             className: 'dshhubgate-search',
-            'aria-label': '搜索工具名或说明',
+            'aria-label': '搜索插件、MCP、工具名或说明',
             type: 'search',
-            placeholder: '搜索工具名或说明…',
+            placeholder: '搜索插件、MCP、工具名或说明…',
             value: state.filter || '',
             onChange: function (e) {
               var v = e && e.target ? e.target.value : ''
@@ -1027,8 +1043,8 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           h(
             'div',
             { className: 'dshhubgate-reading' },
-            h('div', { className: 'dshhubgate-reading-line' }, '常驻表 ≈ ' + fmtBytes(residentBytes) + ' (~' + Math.round(residentBytes / 4 / 1000) + 'k tok)'),
-            h('div', { className: 'dshhubgate-reading-line dshhubgate-reading-lazy' }, '按需可省 ≈ ' + fmtBytes(lazyBytes) + ' (~' + Math.round(lazyBytes / 4 / 1000) + 'k tok)'),
+            h('div', { className: 'dshhubgate-reading-line' }, '常驻表 ≈ ' + fmtBytes(residentBytes) + ' (' + fmtTokens(residentBytes) + ')'),
+            h('div', { className: 'dshhubgate-reading-line dshhubgate-reading-lazy' }, '按需可省 ≈ ' + fmtBytes(lazyBytes) + ' (' + fmtTokens(lazyBytes) + ')'),
           ),
         )
 
@@ -1325,6 +1341,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                 (matchingSummary && state.status === 'err' ? ' dshhubgate-trigger-err' : '') +
                 (badge ? ' dshhubgate-trigger-on' : ''),
               type: 'button',
+              role: props?.hubAnchor ? 'menuitem' : undefined,
               'aria-haspopup': 'dialog',
               'aria-expanded': state.open,
               onClick: openDialog,
@@ -1379,7 +1396,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
 
           mount('conversation.input.right', function () {
-            return ctx.slots.register(
+            return (registerEntry || ((o, c) => ctx.slots.register(o, c)))(
               {
                 name: 'conversation.input.right',
                 id: 'dsh-session-hub-gate-bar',
@@ -1459,7 +1476,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
     id: 'dsh-session-hub-prompts',
 
 
-    factory: function (require, moduleCss) {
+    factory: function (require, moduleCss, registerEntry) {
       var React = require('react')
       var h = React.createElement
 
@@ -1584,6 +1601,11 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
 
 
+      function PromptSlot(props) {
+
+        return h(PromptTrigger, Object.assign({}, props, { key: props?.sessionId || '' }))
+      }
+
       function PromptTrigger(props) {
         var t = props && typeof props.t === 'function' ? props.t : function (key) { return ZH[key] || key }
         var inputActions = props && props.inputActions
@@ -1626,8 +1648,15 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         var panelRef = React.useRef(null)
         var restoreRef = React.useRef(null)
         var armTimer = React.useRef(null)
+        var requests = React.useRef({ list: 0, writing: false, active: true })
         React.useEffect(function () {
-          return function () { if (armTimer.current !== null) window.clearTimeout(armTimer.current) }
+          var current = requests.current
+          current.active = true
+          return function () {
+            current.active = false
+            current.list++
+            if (armTimer.current !== null) window.clearTimeout(armTimer.current)
+          }
         }, [])
 
         var patch = React.useCallback(function (next) {
@@ -1640,7 +1669,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
 
         var measure = React.useCallback(function () {
-          var element = btnRef.current
+          var element = props?.hubAnchor?.current || btnRef.current
           if (!element || typeof window === 'undefined') return null
           var rect = element.getBoundingClientRect()
           var vw = window.innerWidth
@@ -1669,7 +1698,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
             top: Math.max(12, rect.bottom + gap),
             maxHeight: Math.max(200, Math.min(520, spaceDown)),
           }
-        }, [])
+        }, [props?.hubAnchor])
 
         var close = React.useCallback(function () {
           setState(function (prev) {
@@ -1689,8 +1718,10 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         }, [])
 
         var loadList = React.useCallback(function () {
+          var version = ++requests.current.list
           patch({ loading: true, listError: '' })
           return requestJson('/list', { method: 'GET' }).then(function (result) {
+            if (version !== requests.current.list) return
             if (!result.ok) {
               patch({ loading: false, listError: errorText(result) })
               return
@@ -1710,7 +1741,6 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
             open: true,
             query: '',
             draft: '',
-            saving: false,
             editingN: 0,
             editText: '',
             armedN: 0,
@@ -1787,6 +1817,30 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           }
         }
 
+
+        function writeList(route, payload, onSuccess, optimistic) {
+          var request = requests.current
+          if (!request.active || request.writing) return
+          request.writing = true
+          patch(Object.assign({ saving: route, notice: '' }, optimistic))
+          postJson(route, payload).then(function (result) {
+            request.writing = false
+            if (!request.active) return
+            if (!result.ok) {
+              patch({ saving: false, notice: errorText(result) })
+              if (optimistic) loadList()
+              return
+            }
+
+            request.list++
+            setState(function (prev) {
+              return Object.assign({}, prev, {
+                saving: false, loading: false, listError: '', items: result.data.items,
+              }, onSuccess && onSuccess(prev))
+            })
+          })
+        }
+
         function moveItem(fromN, toN) {
           var items = state.items.slice()
           var from = -1
@@ -1801,52 +1855,30 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           }
           var moved = items.splice(from, 1)[0]
           items.splice(to, 0, moved)
-          patch({ items: items, dragN: 0, overN: 0 })
-          postJson('/reorder', { order: items.map(function (item) { return item.n }) }).then(function (result) {
-            if (!result.ok) {
-              patch({ notice: errorText(result) })
-              loadList()
-              return
-            }
-            patch({ items: result.data.items })
-          })
+          writeList('/reorder', { order: items.map(function (item) { return item.n }) }, null,
+            { items: items, dragN: 0, overN: 0 })
         }
 
         function saveNew() {
           var text = state.draft
           if (!text.trim()) return
-          patch({ saving: true, notice: '' })
-          postJson('/create', { text: text }).then(function (result) {
-            if (!result.ok) {
-              patch({ saving: false, notice: errorText(result) })
-              return
-            }
-            patch({ saving: false, items: result.data.items, draft: '', query: '', notice: '' })
+          writeList('/create', { text: text }, function (prev) {
+            return { draft: prev.draft === text ? '' : prev.draft, query: prev.query === state.query ? '' : prev.query }
           })
         }
 
         function saveEdit() {
           if (!state.editText.trim()) return
           var n = state.editingN
-          postJson('/update', { n: n, text: state.editText }).then(function (result) {
-            if (!result.ok) {
-              patch({ notice: errorText(result) })
-              return
-            }
-            patch({ items: result.data.items, editingN: 0, editText: '', notice: '' })
+          writeList('/update', { n: n, text: state.editText }, function (prev) {
+            return prev.editingN === n && prev.editText === state.editText ? { editingN: 0, editText: '' } : null
           })
         }
 
         function onDeleteClick(item, event) {
           event.stopPropagation()
           if (state.armedN === item.n) {
-            postJson('/delete', { n: item.n }).then(function (result) {
-              if (!result.ok) {
-                patch({ notice: errorText(result) })
-                return
-              }
-              patch({ items: result.data.items, armedN: 0, notice: '' })
-            })
+            writeList('/delete', { n: item.n }, function () { return { armedN: 0 } })
             return
           }
 
@@ -1866,7 +1898,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           : state.items.filter(function (item) {
             return String(item.text).toLowerCase().indexOf(query) >= 0
           })
-        var canReorder = query === ''
+        var canReorder = query === '' && !state.saving
 
         function renderRow(item) {
           var editing = state.editingN === item.n
@@ -1896,6 +1928,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                 h('button', {
                   type: 'button',
                   className: 'dshhubpp-btn dshhubpp-btn-primary',
+                  disabled: !!state.saving || !state.editText.trim(),
                   onClick: function (event) { event.stopPropagation(); saveEdit() },
                 }, t('save')),
                 h('button', {
@@ -1954,6 +1987,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
               h('button', {
                 type: 'button',
                 className: 'dshhubpp-btn',
+                disabled: state.saving === '/delete',
                 onClick: function (event) {
                   event.stopPropagation()
                   patch({ editingN: item.n, editText: item.text, armedN: 0 })
@@ -1962,6 +1996,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
               h('button', {
                 type: 'button',
                 className: 'dshhubpp-btn' + (armed ? ' dshhubpp-btn-danger' : ''),
+                disabled: !!state.saving,
                 onClick: function (event) { onDeleteClick(item, event) },
               }, armed ? t('confirmDelete') : t('delete')),
             ),
@@ -2035,10 +2070,10 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                 h('button', {
                   type: 'button',
                   className: 'dshhubpp-btn dshhubpp-btn-primary',
-                  disabled: state.saving || state.draft.trim() === '',
+                  disabled: !!state.saving || state.draft.trim() === '',
                   onMouseDown: keepEditorFocus,
                   onClick: function (event) { event.stopPropagation(); saveNew() },
-                }, state.saving ? t('saving') : t('save')),
+                }, state.saving === '/create' ? t('saving') : t('save')),
               ),
             ),
             state.notice
@@ -2055,6 +2090,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           h('button', {
             ref: btnRef,
             type: 'button',
+            role: props?.hubAnchor ? 'menuitem' : undefined,
             className: 'dshhubpp-trigger'
               + (state.open ? ' dshhubpp-trigger-open' : '')
               + (state.listError ? ' dshhubpp-trigger-err' : ''),
@@ -2097,7 +2133,8 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           function mount(slotName, options) {
             try {
               function register() {
-                return ctx.slots.register(Object.assign({ name: slotName }, options), PromptTrigger)
+                const meta=Object.assign({ name: slotName }, options)
+                return registerEntry ? registerEntry(meta, PromptSlot) : ctx.slots.register(meta, PromptSlot)
               }
               off = typeof ctx.slots.inject === 'function' ? ctx.slots.inject(slotName, register) : register()
             } catch (error) {
@@ -2122,7 +2159,10 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
               + (failures.length ? '，' + failures.length + ' 项失败' : ''))
           } catch (_ignored) {  }
 
+          var disposed = false
           return function dispose() {
+            if (disposed) return
+            disposed = true
             for (var fn of [off, offLocale, removeStyles]) {
               try { if (typeof fn === 'function') fn() } catch (_) {  }
             }
@@ -2174,7 +2214,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
     id: 'dsh-session-hub-presets',
 
 
-    factory: function (require, moduleCss) {
+    factory: function (require, moduleCss, registerEntry) {
       var React = require('react')
       var h = React.createElement
 
@@ -2207,9 +2247,15 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         return preset.id
       }
 
+      function useNoSessions() { return undefined }
+
 
       function PresetBar(props) {
         var sessionId = props && props.sessionId ? String(props.sessionId) : ''
+
+
+        var useSessions = props.useSessions || useNoSessions
+        var projected = useSessions(function (s) { return s.byId[sessionId]?.projectionValues?.agentPreset })
         var [state, setState] = React.useState({ status: 'idle', data: null, error: '' })
         var [open, setOpen] = React.useState(false)
         var [busy, setBusy] = React.useState('')
@@ -2218,6 +2264,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         var popRef = React.useRef(null)
         var [anchor, setAnchor] = React.useState(null)
         var request = React.useRef(0)
+        var switching = React.useRef(null)
 
         var load = React.useCallback(function () {
           var generation = ++request.current
@@ -2242,7 +2289,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
         React.useEffect(function () {
           load()
-          return function () { request.current++ }
+          return function () { request.current++; switching.current = null }
         }, [load])
 
 
@@ -2263,7 +2310,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
         React.useEffect(function () {
           if (!open) { setAnchor(null); return }
-          var el = wrapRef.current
+          var el = props.hubAnchor?.current || wrapRef.current
           if (!el) return
           function measure() {
             const r = el.getBoundingClientRect(), vw=window.innerWidth, vh=window.innerHeight
@@ -2276,7 +2323,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           measure()
           window.addEventListener('resize',measure)
           return ()=>window.removeEventListener('resize',measure)
-        }, [open])
+        }, [open, props.hubAnchor])
 
 
         React.useEffect(function () {
@@ -2288,7 +2335,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
             setOpen(false)
           }
           function onKey(ev) {
-            if(ev.key==='Escape'){setOpen(false); wrapRef.current?.querySelector('button')?.focus(); return}
+            if(ev.key==='Escape'){setOpen(false); (props.hubAnchor?.current || wrapRef.current?.querySelector('button'))?.focus(); return}
             if(!popRef.current || !['ArrowUp','ArrowDown','Home','End'].includes(ev.key))return
             const opts=[...popRef.current.querySelectorAll('[role=option]:enabled')]
             if(!opts.length)return
@@ -2305,18 +2352,22 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
         }, [open])
 
         var data = state.data
-        var presets = ((data && data.presets) || []).map(entry=>!entry.name && entry.id==='chat' ? {...entry,name:'聊天模式'} : entry)
-        var currentId = data ? data.current : null
+        var presets = data?.presets || []
+
+        var currentId = typeof projected === 'string' && projected ? projected : data?.current
         var current = null
         for (var i = 0; i < presets.length; i++) if (presets[i].id === currentId) current = presets[i]
 
         var display = current || (currentId ? { id: currentId, name: null } : null)
         var showName = !(data && data.showPresetName === false)
-        var text = state.status === 'loading' ? '…' : labelOf(display, showName)
+        var text = state.status === 'loading' && !display ? '…' : labelOf(display, showName)
+        var message = notice && (!notice.id || notice.id === currentId) ? notice.text : ''
 
         function pick(preset) {
-          if (!preset || busy || preset.broken || !data?.canSwitchLive) return
+          if (!preset || switching.current || busy || preset.broken || !data?.canSwitchLive || state.status !== 'ready') return
           if (preset.id === currentId) { setOpen(false); return }
+          var operation = {}
+          switching.current = operation
           setBusy(preset.id)
           setNotice('')
           fetch(API + '/switch', {
@@ -2326,17 +2377,23 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           })
             .then(function (r) { return r.json() })
             .then(function (d) {
+              if (switching.current !== operation) return
               if (d && d.ok) {
-                setNotice(d.mode === 'unchanged' ? '已经是这个模式' : '已切到「' + labelOf(preset, true) + '」，下一条消息生效')
-                load()
+                setNotice({ id: preset.id, text: d.mode === 'unchanged' ? '已经是这个模式' : '已切到「' + labelOf(preset, true) + '」，下一条消息生效' })
               } else {
                 var msg = (d && d.message) || '切换失败'
-                setNotice('切换失败：' + msg)
-                load()
+                setNotice({ text: '切换失败：' + msg })
               }
             })
-            .catch(function (e) { setNotice('切换失败：' + String((e && e.message) || e)) })
-            .finally(function () { setBusy('') })
+            .catch(function (e) {
+              if (switching.current === operation) setNotice({ text: '切换失败：' + String((e && e.message) || e) })
+            })
+            .finally(function () {
+              if (switching.current !== operation) return
+              switching.current = null
+              setBusy('')
+              load()
+            })
         }
 
         var dead = !!data && !data.canSwitchLive
@@ -2378,7 +2435,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                         ),
                       )
                     }),
-                notice ? h('div', { className: 'dshhubpc-note' + (/失败/.test(notice) ? ' dshhubpc-err' : '') }, notice) : null,
+                message ? h('div', { className: 'dshhubpc-note' + (/失败/.test(message) ? ' dshhubpc-err' : '') }, message) : null,
                 dead
                   ? h('div', { className: 'dshhubpc-note dshhubpc-warn' },
                       data.switchBlocked + '。恢复空闲后重新打开菜单即可刷新。')
@@ -2392,6 +2449,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           h('button', {
             type: 'button',
             className: 'dshhubpc-btn',
+            role: props.hubAnchor ? 'menuitem' : undefined,
             'data-open': open ? '1' : '0',
             'aria-haspopup':'listbox','aria-expanded':open,
             'data-dead': dead ? '1' : '0',
@@ -2400,6 +2458,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           },
             h('svg', {width:14,height:14,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.4,strokeLinejoin:'round',strokeLinecap:'round','aria-hidden':true},
               h('path',{d:'M1.5 5 8 1.8 14.5 5 8 8.2ZM1.5 8.1 8 11.3l6.5-3.2M1.5 11.2 8 14.4l6.5-3.2'})),
+            props.hubAnchor && h('span', null, '预设'),
             h('span', {className:'dshhubpc-label'}, text),
           ),
           pop,
@@ -2413,7 +2472,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
                     onClick: function () { pick(p) },
                   }, h('span', { className: 'dshhubpc-tick' }, p.id === currentId ? '✓' : ''), h('span', { className: 'dshhubpc-name' }, labelOf(p, true)))
                 }),
-                h('div', { className: 'dshhubpc-note' }, notice || data?.switchBlocked || state.error),
+                h('div', { className: 'dshhubpc-note' }, message || data?.switchBlocked || state.error),
               )
             : null,
         )
@@ -2441,7 +2500,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
           }
 
           mount(SLOT, function () {
-            return ctx.slots.register(
+            return (registerEntry || ((meta,component)=>ctx.slots.register(meta,component)))(
               {
                 name: SLOT,
                 id: 'dsh-session-hub-presets-bar',
@@ -2508,7 +2567,7 @@ const sheets={"theme":"/* DSH puts the effective theme on body, including portal
 
 localLoader.load({
   id: "dsh-session-hub-router",
-  factory: (require,moduleCss) => {
+  factory: (require,moduleCss,registerEntry) => {
     "use strict";
 
     const React = require("react");
@@ -2546,6 +2605,23 @@ localLoader.load({
     const ALLOW_INHERIT = "inherit";
     const ALLOW_NONE = "none";
     const ALLOW_LIST = "list";
+    const CHOOSE_EFFORT = "由主对话选择";
+    const NOTE_LIMIT = 500;
+
+    function describeModel(route) {
+      return route.provider + "/" + route.model + " · 思考强度：" + (route.reasoningEffort || CHOOSE_EFFORT);
+    }
+
+    function matchText(result) {
+      const { chosen, matched, why } = result;
+      if (result.ok === false) return why || "试算失败";
+      if (!chosen && why?.includes("主动选择") && why.includes("主模型")) return why;
+      const outcome = chosen
+        ? (result.permitted === false ? "不可直接委派：" : "命中：") + describeModel(chosen) +
+          (matched ? "（" + matched.keyword + (why?.includes(matched.reason) ? "" : "，" + matched.reason) + "）" : "")
+        : "未命中路由。主对话须主动选择模型，不会自动派给主模型。";
+      return why ? outcome + "\n" + why : outcome;
+    }
 
 
 
@@ -2564,7 +2640,7 @@ localLoader.load({
 
     function safeRegister(ctx, options, component) {
       try {
-        const d = ctx.slots.register(options, component);
+        const d = registerEntry ? registerEntry(options, component) : ctx.slots.register(options, component);
         recordSlot(options.id || options.key || "(unnamed)", true);
         return typeof d === "function" ? d : () => {};
       } catch (e) {
@@ -2600,7 +2676,7 @@ localLoader.load({
       } catch {
         throw new Error("宿主返回的不是 JSON（HTTP " + res.status + "）：" + text.slice(0, 200));
       }
-      if (!res.ok && data && data.ok !== true) throw new Error(data.error || "HTTP " + res.status);
+      if (!res.ok || !data || data.ok === false) throw new Error(data?.error || "HTTP " + res.status);
       return data;
     }
 
@@ -2773,9 +2849,10 @@ localLoader.load({
     function joinAllowed(mode, list) {
       if (mode === ALLOW_INHERIT) return null;
       if (mode === ALLOW_NONE) return [];
-      return list
-        .filter((m) => String(m.provider || "").trim() !== "" && String(m.model || "").trim() !== "")
-        .map((m) => ({
+      if (!list.length || list.some(m => !m.provider.trim() || !m.model.trim())) {
+        throw new Error("请补全子代理白名单的提供方和模型，或选择「禁止」。");
+      }
+      return list.map((m) => ({
           provider: String(m.provider).trim(),
           model: String(m.model).trim(),
           ...(String(m.reasoningEffort || "").trim() === "" ? {} : { reasoningEffort: String(m.reasoningEffort).trim() }),
@@ -2798,6 +2875,7 @@ localLoader.load({
         allowList: al.list,
 
         allowSelfSubagent: s.allowSelfSubagent !== false,
+        mainModelNote: typeof s.mainModelNote === "string" ? s.mainModelNote : "",
         taskRoutes: (Array.isArray(s.taskRoutes) ? s.taskRoutes : []).map((r) => ({
           task: r.task || "",
           provider: r.provider || "",
@@ -2810,12 +2888,21 @@ localLoader.load({
 
 
     function fromDraft(d) {
+      if (d.taskRoutes.length > 64 || (d.allowMode === ALLOW_LIST && d.allowList.length > 64)) {
+        throw new Error("路由和白名单各最多 64 条");
+      }
+      const mainModelNote = (d.mainModelNote || "").trim();
+      if (mainModelNote.length > NOTE_LIMIT) throw new Error("主模型说明最多 " + NOTE_LIMIT + " 字");
+      const seen = new Set();
       return {
         allowedSubagents: joinAllowed(d.allowMode, d.allowList),
         allowSelfSubagent: d.allowSelfSubagent !== false,
+        mainModelNote,
         taskRoutes: d.taskRoutes.map((r, i) => {
           const task = String(r.task).trim();
           if (task === "") throw new Error("第 " + (i + 1) + " 行：说明不能为空");
+          if (seen.has(task.toLowerCase())) throw new Error("第 " + (i + 1) + " 行：任务说明重复");
+          seen.add(task.toLowerCase());
           const provider = String(r.provider).trim();
           const model = String(r.model).trim();
           if (provider === "" || model === "") {
@@ -2838,7 +2925,43 @@ localLoader.load({
 
 
     function draftIsEmpty(d) {
-      return d.allowMode === ALLOW_INHERIT && d.taskRoutes.length === 0 && d.allowSelfSubagent !== false;
+      return d.allowMode === ALLOW_INHERIT && d.taskRoutes.length === 0 && d.allowSelfSubagent !== false && !(d.mainModelNote || "").trim();
+    }
+
+    function sameSettings(a, b) {
+      return JSON.stringify(toDraft(a)) === JSON.stringify(toDraft(b));
+    }
+
+
+    const changes = PLUGIN_ID + ':changed';
+    function watchChanges(refresh) {
+      let channel;
+      try {
+        channel = new BroadcastChannel(changes);
+        channel.onmessage = ev => { if (ev.data === 'refresh') refresh(); };
+      } catch {  }
+      window.addEventListener('focus', refresh);
+      return { channel, close() { channel?.close(); window.removeEventListener('focus', refresh); } };
+    }
+    function announceChange(sender) {
+      try {
+        if (sender) return sender.postMessage('refresh');
+
+        const channel = new BroadcastChannel(changes);
+        channel.postMessage('refresh');
+        channel.close();
+      } catch {  }
+    }
+
+    function routePreview(routes, label) {
+      if (!routes.length) return h('div', { className: 'dshhubmr-hint' }, '没有任务路由。');
+      const notes = routes.some(r => r.notes);
+      const cols = ['任务说明', '提供方', '模型', '思考强度', ...(notes ? ['备注'] : [])];
+      return h('table', { className: 'dshhubmr-preview', 'aria-label': label },
+        h('thead', null, h('tr', null, cols.map(c => h('th', { key: c, scope: 'col' }, c)))),
+        h('tbody', null, routes.map((r, i) => h('tr', { key: i },
+          [r.task, r.provider, r.model, r.reasoningEffort || CHOOSE_EFFORT, ...(notes ? [r.notes || ''] : [])]
+            .map((value, j) => h('td', { key: cols[j], 'data-label': cols[j] }, value))))));
     }
 
 
@@ -2855,7 +2978,7 @@ localLoader.load({
 
 
 
-    function ModelRouterPanel({ sessionId, onClose }) {
+    function ModelRouterPanel({ sessionId, onClose, drafts }) {
 
 
 
@@ -2883,9 +3006,14 @@ localLoader.load({
       const [loading, setLoading] = useState(true);
       const [saved, setSaved] = useState(null);
       const [preview, setPreview] = useState("");
-      const [inherited, setInherited] = useState("");
+      const [pending, setPending] = useState(null);
+      const [readFailed, setReadFailed] = useState(false);
       const [dataFile, setDataFile] = useState("");
-      const [providers, setProviders] = useState([]);
+      const [catalog, setCatalog] = useState(null);
+      const providers = catalog || [];
+      const [extraEfforts, setExtraEfforts] = useState(() => new Map());
+      const requested = useRef(new Set());
+      const modelRequests = useRef(null);
       const [modelsError, setModelsError] = useState("");
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState("");
@@ -2898,88 +3026,156 @@ localLoader.load({
       const [templates, setTemplates] = useState([]);
       const [defaultTemplateId, setDefaultTemplateId] = useState("");
       const [tplPick, setTplPick] = useState("");
+      const manualPick = useRef('');
       const [tplName, setTplName] = useState("");
+      const [refreshId, setRefreshId] = useState(0);
+      const refreshed = useRef(0);
+      const channelRef = useRef(null);
+      const draftBase = useRef(null);
       const listId = useRef(nextUid("models")).current;
       const alive = useRef(true);
+      const readSeq = useRef(0);
+      const testSeq = useRef(0);
+      const hasSession = !!sessionId;
+      const draftKey = sessionId.replace(/^session-(?=[0-9a-zA-Z])/, '');
+      const effective = saved?.effective || saved?.session;
+      const hasOwn = !draftIsEmpty(toDraft(saved?.session));
+
+      const dirty = hasSession && !!saved && JSON.stringify(draft) !== JSON.stringify(toDraft(effective));
+      const conflict = dirty && !sameSettings(draftBase.current, effective);
+      const locked = busy || loading || readFailed || !!pending;
+      const pickedTemplate = templates.find(t => t.id === tplPick) || null;
+      const isDefaultPicked = !!pickedTemplate && defaultTemplateId === tplPick;
+
+      useEffect(() => {
+        if (!hasSession || !saved || loading || readFailed) return;
+        if (dirty) drafts.set(draftKey, { draft, base: draftBase.current });
+        else {
+          draftBase.current = effective;
+          drafts.delete(draftKey);
+        }
+      }, [drafts, draftKey, hasSession, dirty, draft, saved, loading, readFailed]);
 
       useEffect(() => {
         alive.current = true;
         return () => {
           alive.current = false;
+          readSeq.current++;
+          testSeq.current++;
         };
       }, []);
 
-      const load = useCallback(async (previewOnly = false) => {
+      const load = useCallback(async ({ keepDraft, library, selected, warnings = [], applied } = {}) => {
+        const seq = ++readSeq.current;
+        ++testSeq.current;
+        setTestResult(null);
         setError("");
+        setNotice("");
         setLoading(true);
         try {
-          const d = await fetchJson(API_SESSION + "?sessionId=" + encodeURIComponent(sessionId));
-          if (!alive.current) return;
-          const s = d.session || {};
-          if (previewOnly !== true) {
-            setSaved(s);
-            setDraft(toDraft(s));
+
+          const [d, lib] = await Promise.all([
+            hasSession ? fetchJson(API_SESSION + "?sessionId=" + encodeURIComponent(sessionId)) : null,
+            library || fetchJson(API_TEMPLATES),
+          ]);
+          if (!alive.current || seq !== readSeq.current) return false;
+          if (d?.error || lib.error) throw new Error(d?.error || lib.error);
+          if (hasSession && (d?.sessionId !== sessionId || !d.session || !d.effective)) throw new Error("会话回读不匹配");
+          if (!Array.isArray(lib.templates)) throw new Error("模板列表格式错误");
+          const list = lib.templates;
+          if (applied) {
+            const snapshot = list.find(t => t.id === applied);
+            if (!snapshot || [d.session, d.effective].some(s => !sameSettings(s, snapshot))) {
+              throw new Error("回读的独立设置与套用的模板不一致");
+            }
           }
-          setTestResult(null);
-          setInherited(d.fromTemplate ? "当前继承默认模板「" + d.fromTemplate.name + "」" : d.inheritedFrom ? "继承父会话 " + shortId(d.inheritedFrom) : "");
-          setPreview(d.promptPreview || "");
-          setDataFile(d.dataFile || "");
-          if (d.error) setError(d.error);
-          setWarnings(Array.isArray(d.warnings) ? d.warnings : []);
+          const def = lib.defaultTemplateId || "";
+          const pick = list.find(t => t.id === selected) || list.find(t => t.id === d?.fromTemplate?.id)
+            || (d ? list.find(t => sameSettings(t, d.effective)) : list.find(t => t.id === def));
+          setTemplates(list);
+          setDefaultTemplateId(def);
+          if (pick?.id !== manualPick.current) manualPick.current = '';
+          setTplPick(pick?.id || "");
+          setSaved(d);
+          draftBase.current = keepDraft?.base || d?.effective;
+          setDraft(hasSession ? keepDraft?.draft || toDraft(d.effective) : toDraft(pick));
+          setPreview(d?.promptPreview || "");
+          setDataFile(d?.dataFile || lib.dataFile || "");
+          setWarnings([...new Set([...warnings, ...(d?.warnings || [])])]);
+          setReadFailed(false);
+          return true;
         } catch (e) {
-          if (alive.current) setError("读本对话设置失败：" + errText(e));
+          if (alive.current && seq === readSeq.current) {
+            setReadFailed(true);
+            setError((library ? "操作已提交，回读失败：" : "读取失败：") + errText(e) + "。请重新读取。");
+          }
+          return false;
         } finally {
-          if (alive.current) setLoading(false);
+          if (alive.current && seq === readSeq.current) setLoading(false);
         }
-      }, [sessionId]);
+      }, [sessionId, hasSession]);
 
       useEffect(() => {
-        load();
-      }, [load]);
+        load({ keepDraft: drafts.get(draftKey) });
+      }, [load, drafts, draftKey]);
 
-
-      const loadTemplates = useCallback(async () => {
-        try {
-          const d = await fetchJson(API_TEMPLATES);
-          if (!alive.current) return;
-          setTemplates(Array.isArray(d.templates) ? d.templates : []);
-          setDefaultTemplateId(typeof d.defaultTemplateId === "string" ? d.defaultTemplateId : "");
-        } catch (e) {
-          if (alive.current) setError("读模板列表失败：" + errText(e));
-        }
+      useEffect(() => {
+        const watch = watchChanges(() => setRefreshId(n => n + 1));
+        channelRef.current = watch.channel;
+        return () => { channelRef.current = null; watch.close(); };
       }, []);
 
+
       useEffect(() => {
-        loadTemplates();
-      }, [loadTemplates]);
+        if (locked || refreshed.current === refreshId) return;
+        refreshed.current = refreshId;
+        load({ keepDraft: drafts.get(draftKey), selected: manualPick.current });
+      }, [locked, refreshId, load, drafts, draftKey]);
+
+      function confirmAction(text, run) {
+        setPending({ text, run });
+      }
 
 
-      const tplCall = useCallback(async (body, okText) => {
+      async function commit(body, okText) {
+        const sessionWrite = !body.action || body.action === "apply";
+        if (locked || (!hasSession && sessionWrite)) return;
         setBusy(true);
         setError("");
         setNotice("");
         try {
-          const d = await fetchJson(API_TEMPLATES, {
+          const d = await fetchJson(body.action ? API_TEMPLATES : API_SESSION_SET, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body),
           });
-          if (!alive.current) return null;
-          setTemplates(Array.isArray(d.templates) ? d.templates : []);
-          setDefaultTemplateId(typeof d.defaultTemplateId === "string" ? d.defaultTemplateId : "");
-          if (okText) setNotice(okText);
-          if (body.action !== "apply") await load(true);
-          return d;
+          if (d.ok !== true) throw new Error("宿主未确认写入");
+
+          const finish = () => {
+            if (sessionWrite && drafts.get(draftKey)?.draft === draft) drafts.delete(draftKey);
+            announceChange(channelRef.current);
+          };
+          if (!alive.current) { finish(); return; }
+          if (body.action === "save") setTplName("");
+          const ok = await load({
+            keepDraft: !sessionWrite && dirty ? drafts.get(draftKey) : null,
+            library: body.action ? d : null,
+            selected: d.template?.id || body.id || tplPick,
+            applied: body.action === "apply" ? body.id : null,
+            warnings: d.warnings,
+          });
+          if (ok || !alive.current) finish();
+          else announceChange(channelRef.current);
+          if (ok) setNotice(okText);
         } catch (e) {
           if (alive.current) setError(errText(e));
-          return null;
         } finally {
           if (alive.current) setBusy(false);
         }
-      }, [load]);
+      }
 
 
-      const saveAsTemplate = useCallback(async () => {
+      function saveAsTemplate() {
         const name = String(tplName).trim();
         if (name === "") {
           setError("先给模板起个名字");
@@ -2993,68 +3189,58 @@ localLoader.load({
           return;
         }
         const existing = templates.find(t => t.name === name);
-        if (existing && !window.confirm("覆盖已有模板「" + name + "」？")) return;
-        const d = await tplCall(
+        const run = () => commit(
           { action: "save", template: { id: existing?.id, name, ...payload } },
-          "模板「" + name + "」已保存。",
+          "已存为模板「" + name + "」，未写入本对话。",
         );
-        if (d) { setTplName(""); setTplPick(d.template?.id || ""); }
-      }, [tplName, draft, templates, tplCall]);
+        if (existing) confirmAction("覆盖模板「" + name + "」？跟随它的对话也会更新。", run);
+        else return run();
+      }
 
-
-      const applyPickedTemplate = useCallback(async () => {
-        if (tplPick === "") {
-          setError("先选一个模板");
-          return;
-        }
-        const t = templates.find((x) => x.id === tplPick);
-        if (typeof window !== "undefined" && !window.confirm(
-          "用模板「" + (t ? t.name : tplPick) + "」覆盖本对话当前的子代理配置？\n（只影响本对话，模板本身不变）")) return;
-        const d = await tplCall(
-          { action: "apply", id: tplPick, sessionId },
-          "已套用模板「" + (t ? t.name : tplPick) + "」。",
+      function pickTemplate(t) {
+        if (locked || !t) return;
+        setTplPick(t.id);
+        setNotice("");
+        if (!hasSession) { manualPick.current = t.id; return setDraft(toDraft(t)); }
+        const run = () => commit(
+          { action: "apply", id: t.id, sessionId, expectedUpdatedAt: saved.session.updatedAt ?? null },
+          "已套用「" + t.name + "」并保存为本对话独立配置。",
         );
-        if (d) await load();
-      }, [tplPick, templates, sessionId, tplCall, load]);
+        if (dirty || hasOwn) confirmAction((dirty ? "放弃未保存的草稿，" : "") + "用「" + t.name + "」覆盖并保存本对话设置？", run);
+        else return run();
+      }
 
 
-      const toggleDefaultTemplate = useCallback(async () => {
-        if (tplPick === "") {
-          setError("先选一个模板");
-          return;
-        }
+      function toggleDefaultTemplate() {
+        if (!pickedTemplate) return;
         const next = defaultTemplateId === tplPick ? null : tplPick;
-        const t = templates.find((x) => x.id === tplPick);
-        await tplCall(
-          { action: "setDefault", id: next },
-          next === null
-            ? "已取消默认模板。"
-            : "没有独立设置的对话会自动继承「" + (t ? t.name : tplPick) + "」。",
-        );
-      }, [tplPick, defaultTemplateId, templates, tplCall]);
+        const action = next ? "将「" + pickedTemplate.name + "」设为默认" : "取消默认模板";
+        confirmAction(action + "？影响所有没有独立设置的对话。", () => commit({ action: "setDefault", id: next }, "已" + action + "。"));
+      }
 
 
-      const deletePickedTemplate = useCallback(async () => {
-        if (tplPick === "") {
-          setError("先选一个模板");
-          return;
-        }
-        const t = templates.find((x) => x.id === tplPick);
-        if (typeof window !== "undefined" && !window.confirm("删掉模板「" + (t ? t.name : tplPick) + "」？不影响已经套用过它的对话。")) return;
-        const d = await tplCall({ action: "delete", id: tplPick }, "模板已删除。");
-        if (d) setTplPick("");
-      }, [tplPick, templates, tplCall]);
+      function deletePickedTemplate() {
+        if (!pickedTemplate) return;
+        confirmAction("删除模板「" + pickedTemplate.name + "」？" + (isDefaultPicked ? "跟随默认的对话会停止继承。" : "已套用的副本不受影响。"),
+          () => commit({ action: "delete", id: tplPick }, "模板已删除。"));
+      }
 
       useEffect(() => {
+        if (!hasSession) return;
         let gone = false;
+        const controller = new AbortController();
+        modelRequests.current = controller;
         (async () => {
           try {
-            const d = await fetchJson(API_MODELS);
+            const d = await fetchJson(API_MODELS, { signal: controller.signal });
             if (gone) return;
-            setProviders(Array.isArray(d.providers) ? d.providers : []);
+            setCatalog(Array.isArray(d.providers) ? d.providers : []);
             setModelsError(d.error || "");
           } catch (e) {
-            if (!gone) setModelsError("取模型清单失败：" + errText(e));
+            if (!gone) {
+              setCatalog([]);
+              setModelsError("取模型清单失败：" + errText(e));
+            }
           }
         })();
         (async () => {
@@ -3067,11 +3253,49 @@ localLoader.load({
         })();
         return () => {
           gone = true;
+          controller.abort();
         };
       }, []);
 
 
+      const modelKey = r => JSON.stringify([r.provider.trim(), r.model.trim()]);
+      const byModel = React.useMemo(() => {
+        const map = new Map();
+        for (const p of catalog || []) {
+          for (const m of Array.isArray(p?.models) ? p.models : []) {
+            if (m?.id) map.set(JSON.stringify([p.provider, m.id]), m);
+          }
+        }
+        return map;
+      }, [catalog]);
+      const missing = JSON.stringify([...new Set(draft.taskRoutes
+        .filter(r => r.provider.trim() && r.model.trim()).map(modelKey)
+        .filter(key => !byModel.get(key)?.effortKnown))]);
+      useEffect(() => {
+        if (!hasSession || !catalog || missing === "[]") return;
+        const timer = setTimeout(() => {
+          for (const key of JSON.parse(missing)) {
+            if (requested.current.has(key)) continue;
+            requested.current.add(key);
+            const [provider, model] = JSON.parse(key);
+            fetchJson(API_MODELS + "?" + new URLSearchParams({ provider, model }), { signal: modelRequests.current.signal })
+              .then(data => {
+                if (alive.current && data.effortKnown && Array.isArray(data.efforts)) {
+                  setExtraEfforts(prev => new Map(prev).set(key, data));
+                }
+              })
+              .catch(() => {  });
+          }
+        }, 400);
+        return () => clearTimeout(timer);
+      }, [hasSession, catalog, missing]);
+
+
       const wrapRef = useRef(null);
+      const cancelRef = useRef(null);
+      useEffect(() => {
+        if (pending) cancelRef.current?.focus();
+      }, [pending]);
       useEffect(() => {
         const before=document.activeElement;
         wrapRef.current?.querySelector('.dshhubmr-x')?.focus({preventScroll:true});
@@ -3085,12 +3309,15 @@ localLoader.load({
 
 
 
-          if (el && !isHeadlessClick(el, ev.target)) onClose();
+          if (el && !busy && !isHeadlessClick(el, ev.target)) onClose();
         }
         function onKey(ev) {
-          if (ev.key === "Escape") onClose();
+          if (ev.key === "Escape" && !busy) {
+            if (pending) setPending(null);
+            else onClose();
+          }
           if (ev.key !== 'Tab' || !wrapRef.current) return;
-          const nodes=[...wrapRef.current.querySelectorAll('button:enabled,input:enabled,select:enabled,summary')].filter(n=>n.getClientRects().length);
+          const nodes=[...wrapRef.current.querySelectorAll('button:enabled,input:enabled,select:enabled,textarea:enabled,summary')].filter(n=>n.getClientRects().length);
           const edge=ev.shiftKey?nodes[0]:nodes.at(-1);
           if (nodes.length && (document.activeElement===edge || !wrapRef.current.contains(document.activeElement))) {
             ev.preventDefault(); (ev.shiftKey?nodes.at(-1):nodes[0]).focus();
@@ -3102,7 +3329,7 @@ localLoader.load({
           document.removeEventListener("mousedown", onDown);
           document.removeEventListener("keydown", onKey);
         };
-      }, [onClose]);
+      }, [onClose, pending, busy]);
 
 
 
@@ -3162,74 +3389,72 @@ localLoader.load({
       const listAllowModel = listId + "-am";
 
 
+      function editRow(group, i, field, value) {
+        setDraft(prev => {
+          const rows = prev[group].slice();
+          const row = rows[i];
+          const switched = (field === "provider" || field === "model") && row[field].trim() !== value.trim();
+          rows[i] = { ...row, [field]: value, ...(switched ? { reasoningEffort: "" } : {}) };
+          return { ...prev, [group]: rows };
+        });
+      }
 
-
-      const nothingToClear = saved === null ? true : draftIsEmpty(toDraft(saved));
-
-
-
-
-      const dirty = (() => {
-        if (saved === null) return false;
-        try {
-          const a = fromDraft(draft);
-          const b = fromDraft(toDraft(saved));
-          return JSON.stringify(a) !== JSON.stringify(b);
-        } catch {
-          return true;
+      function effortField(route, i) {
+        const key = modelKey(route);
+        const model = extraEfforts.get(key) || byModel.get(key);
+        const value = route.reasoningEffort;
+        const props = {
+          className: "dshhubmr-in", "data-w": "e", name: "reasoningEffort", value,
+          "aria-label": "第 " + (i + 1) + " 行思考强度", "aria-describedby": listId + "-effort",
+          onChange: ev => editRow("taskRoutes", i, "reasoningEffort", ev.target.value),
+        };
+        if (!model?.effortKnown || !Array.isArray(model.efforts)) {
+          return h("input", { ...props, maxLength: 60, placeholder: CHOOSE_EFFORT,
+            title: "档位未知，可手填模型支持的档位 ID，或留空" });
         }
-      })();
+        const legacy = value && !model.efforts.includes(value);
+        return h("select", { ...props, disabled: !model.efforts.length && !legacy,
+          title: legacy ? "原档位不在当前目录中，可另选或清空" : !model.efforts.length ? "此模型不支持设置思考强度" : value || CHOOSE_EFFORT },
+          h("option", { value: "" }, CHOOSE_EFFORT),
+          legacy && h("option", { value }, value + "（旧值）"),
+          model.efforts.map(id => h("option", { key: id, value: id }, id)),
+        );
+      }
 
-      async function save() {
-        setBusy(true);
-        setError("");
-        setNotice("");
+      function save() {
+        if (!hasSession || !dirty || locked) return;
         try {
           const session = fromDraft(draft);
-          const body = { sessionId, session };
-          const d = await fetchJson(API_SESSION_SET, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          if (!alive.current) return;
-          setWarnings(Array.isArray(d.warnings) ? d.warnings : []);
-          setNotice("已保存。");
-          await load();
+          if (draftIsEmpty(draft)) return clearAll();
+          const run = () => commit({ sessionId, session, expectedUpdatedAt: saved.session.updatedAt ?? null }, "本对话设置已保存。");
+          if (conflict) return confirmAction('生效配置已变化，仍用草稿覆盖本对话设置？', run);
+          return run();
         } catch (e) {
-          if (alive.current) setError(errText(e));
-        } finally {
-          if (alive.current) setBusy(false);
+          setError(errText(e));
         }
       }
 
-      async function clearAll() {
-        setBusy(true);
-        setError("");
-        setNotice("");
-        try {
-          await fetchJson(API_SESSION_SET, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ sessionId, clear: true }),
-          });
-          if (!alive.current) return;
-          setNotice("已清空本对话的设置。");
-          await load();
-        } catch (e) {
-          if (alive.current) setError(errText(e));
-        } finally {
-          if (alive.current) setBusy(false);
-        }
+      function clearAll() {
+        if (!hasSession || locked) return;
+        confirmAction((dirty ? "放弃未保存的草稿，" : "") + "清空独立设置并恢复继承？",
+          () => commit({ sessionId, clear: true, expectedUpdatedAt: saved.session.updatedAt ?? null }, "已清空本对话的独立设置。"));
+      }
+
+      function reload() {
+        if (busy || loading) return;
+        if (dirty || drafts.has(draftKey)) confirmAction("放弃未保存的草稿并重新读取？", () => load());
+        else return load();
       }
 
       async function runTest() {
+        if (!hasSession || locked) return;
+        const seq = ++testSeq.current;
         setTestResult(null);
         try {
           const d = await fetchJson(API_MATCH + "?sessionId=" + encodeURIComponent(sessionId) + "&task=" + encodeURIComponent(test));
-          setTestResult(d);
+          if (alive.current && seq === testSeq.current) setTestResult(d);
         } catch (e) {
-          setTestResult({ ok: false, why: "试算失败：" + errText(e) });
+          if (alive.current && seq === testSeq.current) setTestResult({ ok: false, why: "试算失败：" + errText(e) });
         }
       }
 
@@ -3252,6 +3477,16 @@ localLoader.load({
       const sections = [];
 
 
+      const same = hasOwn && templates.find(t => sameSettings(t, effective));
+      const source = !hasSession
+        ? "新对话预览" + (pickedTemplate ? "「" + pickedTemplate.name + "」" : "") + "，未套用。建立对话后可单独保存。"
+        : saved?.fromTemplate ? "继承默认模板「" + saved.fromTemplate.name + "」"
+        : saved?.inheritedFrom ? "继承父对话 " + shortId(saved.inheritedFrom)
+        : hasOwn ? "本对话独立配置" + (same ? "（同「" + same.name + "」）" : "") : "本对话未设置路由";
+      const sourceText = readFailed ? "当前配置待核实" : !saved && loading ? "正在读取设置…" : source +
+        (hasSession ? " · " + (effective?.taskRoutes?.length || 0) + " 条路由" : "") + (dirty ? "；下方草稿未保存" : "");
+
+
 
 
 
@@ -3269,16 +3504,8 @@ localLoader.load({
           );
           allowRows.push(
             h("div", { className: "dshhubmr-row", key: "al" + i },
-              input(m.provider, (v) => {
-                const next = draft.allowList.slice();
-                next[i] = { ...next[i], provider: v };
-                setDraft({ ...draft, allowList: next });
-              }, "p", "provider", listProvider),
-              input(m.model, (v) => {
-                const next = draft.allowList.slice();
-                next[i] = { ...next[i], model: v };
-                setDraft({ ...draft, allowList: next });
-              }, "m", "model", listAllowModelRow),
+              input(m.provider, v => editRow("allowList", i, "provider", v), "p", "provider", listProvider),
+              input(m.model, v => editRow("allowList", i, "model", v), "m", "model", listAllowModelRow),
               h("button", {
                 className: "dshhubmr-rm", type: "button", title: "删掉这一条",
                 onClick: () => setDraft({ ...draft, allowList: draft.allowList.filter((_, j) => j !== i) }),
@@ -3299,18 +3526,18 @@ localLoader.load({
         h("summary", { className: "dshhubmr-sum" }, "子代理白名单"),
         h("div", { className: "dshhubmr-foldbody" },
           h("div", { className: "dshhubmr-hint" },
-            "约束本模块的显式选择和任务路由。未命中且未显式指定时，子代理继承本对话模型，不受这张表限制。"),
+            "白名单同时约束任务路由和显式选择，包括复用主模型。"),
           h("div", { className: "dshhubmr-radios" },
             h("label", null,
               h("input", {
                 type: "radio", name: "dshhubmr-allow", checked: draft.allowMode === ALLOW_INHERIT,
                 onChange: () => setDraft({ ...draft, allowMode: ALLOW_INHERIT }),
-              }), "未设置（不禁）"),
+              }), "不额外限制"),
             h("label", null,
               h("input", {
                 type: "radio", name: "dshhubmr-allow", checked: draft.allowMode === ALLOW_NONE,
                 onChange: () => setDraft({ ...draft, allowMode: ALLOW_NONE }),
-              }), "禁止（只准继承本对话模型）"),
+              }), "禁止本模块委派"),
             h("label", null,
               h("input", {
                 type: "radio", name: "dshhubmr-allow", checked: draft.allowMode === ALLOW_LIST,
@@ -3318,8 +3545,6 @@ localLoader.load({
               }), "只允许下面这些"),
           ),
           allowRows.length > 0 ? h("div", null, allowRows) : null,
-          h("div", { className: "dshhubmr-hint", style: { marginTop: "6px" } },
-            "「未设置」与「禁止」不是一回事：前者不限制，后者把显式路由全部挡掉。"),
         ),
       );
 
@@ -3337,22 +3562,15 @@ localLoader.load({
           );
           routeRows.push(
             h("tr", { key: "tr" + i },
-              h("td", null, input(r.task, (v) => {
-                const next = draft.taskRoutes.slice();
-                next[i] = { ...next[i], task: v };
-                setDraft({ ...draft, taskRoutes: next });
-              }, "t", "任务说明或关键词")),
-              h("td", { style: { width: "140px" } }, input(r.provider, (v) => {
-                const next = draft.taskRoutes.slice();
-                next[i] = { ...next[i], provider: v };
-                setDraft({ ...draft, taskRoutes: next });
-              }, "p", "provider", listProvider)),
-              h("td", { style: { width: "200px" } }, input(r.model, (v) => {
-                const next = draft.taskRoutes.slice();
-                next[i] = { ...next[i], model: v };
-                setDraft({ ...draft, taskRoutes: next });
-              }, "m", "model", listRouteModelRow)),
-              h("td", { style: { width: "30px" } },
+              h("td", null, h('textarea', {
+                className: 'dshhubmr-in', 'data-w': 't', rows: 3, value: r.task,
+                placeholder: '任务说明或关键词', 'aria-label': '任务说明或关键词',
+                onChange: ev => editRow('taskRoutes', i, 'task', ev.target.value),
+              })),
+              h("td", null, input(r.provider, v => editRow("taskRoutes", i, "provider", v), "p", "provider", listProvider)),
+              h("td", null, input(r.model, v => editRow("taskRoutes", i, "model", v), "m", "model", listRouteModelRow)),
+              h("td", { className: "dshhubmr-effort" }, h("span", null, "思考强度"), effortField(r, i)),
+              h("td", null,
                 h("button", {
                   className: "dshhubmr-rm", type: "button", title: "删掉这一行",
                   onClick: () => setDraft({ ...draft, taskRoutes: draft.taskRoutes.filter((_, j) => j !== i) }),
@@ -3363,15 +3581,26 @@ localLoader.load({
         });
       }
 
+      if (dirty && (conflict || (!routeRows.length && effective.taskRoutes.length))) {
+        sections.push(h('div', { key: 'current', className: 'dshhubmr-sec dshhubmr-current' },
+          h('div', { className: 'dshhubmr-sech' }, '当前生效的任务路由'),
+          conflict && h('div', { className: 'dshhubmr-hint', role: 'status' }, '生效配置已变化，下方保留了你的草稿。保存时需确认覆盖。'),
+          routePreview(effective.taskRoutes, '当前生效的任务路由')));
+      }
       sections.push(
         h("div", { className: "dshhubmr-sec", key: "routes" },
-          h("div", { className: "dshhubmr-sech" }, "任务路由"),
+          h("div", { className: "dshhubmr-sech" }, !hasSession ? "路由预览" : dirty ? "任务路由草稿" : "任务路由"),
           h("div", { className: "dshhubmr-hint" },
-            "按任务说明匹配模型。先匹配整句，再匹配最长关键词，最后使用 * 作为默认规则。"),
+            "先匹配整句，再匹配最长关键词，最后尝试 *。未命中时须主动选择模型。"),
+          h("div", { className: "dshhubmr-hint", id: listId + "-effort" },
+            "同一模型可按任务设置不同思考强度。留空不锁档，主对话每次委派可通过 reasoning_effort 单独选择。"),
           routeRows.length > 0
-            ? h("table", { className: "dshhubmr-tbl" }, h("tbody", null, routeRows))
+            ? h("table", { className: "dshhubmr-tbl" },
+                h("thead", null, h("tr", null, ["任务说明", "提供方", "模型", "思考强度", ""].map(name =>
+                  h("th", { key: name, scope: "col" }, name)))),
+                h("tbody", null, routeRows))
             : null,
-          h("div", { className: "dshhubmr-row", style: { marginTop: "3px" } },
+          hasSession && h("div", { className: "dshhubmr-row", style: { marginTop: "3px" } },
             h("button", {
               className: "dshhubmr-btn2", type: "button",
               disabled: loading,
@@ -3416,46 +3645,55 @@ localLoader.load({
             h("span", null, "允许子代理使用本对话的主模型"),
           ),
           h("div", { className: "dshhubmr-hint" },
-            "关闭后，指向当前主模型的委派将被拒绝。"),
+            draft.allowSelfSubagent ? "即使命中主模型，也须显式指定 provider 和 model，并满足白名单。" : "已禁止委派给当前主模型。"),
+          draft.allowSelfSubagent && h("label", { className: "dshhubmr-note" },
+            h("span", null, "主模型说明（可选）", h("span", null, draft.mainModelNote.length + " / " + NOTE_LIMIT)),
+            h("textarea", { className: "dshhubmr-in", name: "mainModelNote", rows: 2, maxLength: NOTE_LIMIT,
+              "aria-label": "主模型说明", value: draft.mainModelNote, placeholder: "说明哪些任务适合交给主模型，供主对话选择时参考",
+              onChange: ev => setDraft({ ...draft, mainModelNote: ev.target.value }),
+            }),
+          ),
         ),
       );
 
 
 
 
-      const pickedTemplate = templates.find((x) => x.id === tplPick) || null;
-      const isDefaultPicked = tplPick !== "" && defaultTemplateId === tplPick;
-      sections.push(
-        h("div", { className: "dshhubmr-sec", key: "tpl" },
-          h("div", { className: "dshhubmr-sech" }, "路由模板"),
+      const management = h("details", { className: "dshhubmr-fold" },
+          h("summary", { className: "dshhubmr-sum" }, "管理路由模板"),
           h("div", { className: "dshhubmr-hint" },
-            "没有独立设置的对话跟随默认模板。套用后生成独立副本，不再跟随模板变化。"),
+            hasSession ? "选择模板仅预览，不会替换草稿。套用后保存独立副本，不再跟随默认模板。" : "选择模板仅预览，建立对话后再套用。"),
           h("div", { className: "dshhubmr-row" },
             h("select", {
               className: "dshhubmr-in", "data-w": "t", value: tplPick, "aria-label":"选择路由模板",
-              onChange: (ev) => setTplPick(ev.target.value),
+              onChange: (ev) => {
+                manualPick.current = ev.target.value;
+                setTplPick(ev.target.value);
+                setNotice("");
+                if (!hasSession) setDraft(toDraft(templates.find(t => t.id === ev.target.value)));
+              },
             },
               h("option", { value: "" }, templates.length === 0 ? "（还没有模板）" : "（选一个模板）"),
               templates.map((t) => h("option", { key: t.id, value: t.id },
                 t.name + (t.id === defaultTemplateId ? "　★默认" : ""))),
             ),
-            h("button", {
+            hasSession && h("button", {
               className: "dshhubmr-btn2", type: "button", disabled: busy || tplPick === "",
               title: tplPick === "" ? "先选一个模板" : "用这个模板覆盖本对话的配置（模板本身不变）",
-              onClick: applyPickedTemplate,
+              onClick: () => pickTemplate(pickedTemplate),
             }, "套用到本对话"),
-            h("button", {
+            hasSession && h("button", {
               className: "dshhubmr-btn2", type: "button", disabled: busy || tplPick === "",
               title: tplPick === "" ? "先选一个模板" : (isDefaultPicked ? "取消默认" : "设为无独立配置对话的默认模板"),
               onClick: toggleDefaultTemplate,
             }, isDefaultPicked ? "取消默认" : "设为默认"),
-            h("button", {
+            hasSession && h("button", {
               className: "dshhubmr-btn2", "data-danger": "1", type: "button", disabled: busy || tplPick === "",
               title: tplPick === "" ? "先选一个模板" : "删掉这个模板",
               onClick: deletePickedTemplate,
             }, "删除模板"),
           ),
-          h("div", { className: "dshhubmr-row", style: { marginTop: "6px" } },
+          hasSession && h("div", { className: "dshhubmr-row", style: { marginTop: "6px" } },
             h("input", {
               className: "dshhubmr-in", "data-w": "t", value: tplName,
               placeholder: "新模板名称", "aria-label":"新模板名称",
@@ -3469,50 +3707,45 @@ localLoader.load({
           ),
           pickedTemplate
             ? h("div", { className: "dshhubmr-hint", style: { marginTop: "6px" } },
-                "模板「" + pickedTemplate.name + "」里：" +
+                "模板预览「" + pickedTemplate.name + "」：" +
                 pickedTemplate.taskRoutes.length + " 条路由 · " +
                 (pickedTemplate.allowedSubagents === null
                   ? "白名单未设置"
                   : "白名单 " + pickedTemplate.allowedSubagents.length + " 条") +
-                " · 自我指定" + (pickedTemplate.allowSelfSubagent !== false ? "允许" : "禁止"))
+                " · 主模型复用" + (pickedTemplate.allowSelfSubagent !== false ? "允许" : "禁止"),
+                pickedTemplate.allowSelfSubagent !== false && pickedTemplate.mainModelNote &&
+                  h("div", null, "主模型说明：" + pickedTemplate.mainModelNote),
+                routePreview(pickedTemplate.taskRoutes, '模板预览「' + pickedTemplate.name + '」'))
             : null,
-        ),
       );
 
       sections.push(allowSection);
 
 
-      sections.push(
+      if (hasSession) sections.push(
         h("div", { className: "dshhubmr-sec", key: "test" },
           h("div", { className: "dshhubmr-sech" }, "路由试算"),
-          h("div", { className: "dshhubmr-hint" }, "使用已保存的规则和白名单进行匹配，不启动子代理。"),
+          h("div", { className: "dshhubmr-hint" }, "只匹配已生效的规则，不使用草稿，也不启动子代理。"),
           h("div", { className: "dshhubmr-row" },
             h("input", {
               className: "dshhubmr-in", "data-w": "t", value: test,
-              placeholder: "例如：帮我翻译文档", "aria-label":"试算任务说明", onChange: (ev) => setTest(ev.target.value),
+              placeholder: "例如：帮我翻译文档", "aria-label":"试算任务说明", onChange: (ev) => { ++testSeq.current; setTestResult(null); setTest(ev.target.value); },
             }),
             h("button", { className: "dshhubmr-btn2", type: "button", onClick: runTest }, "试算"),
           ),
           testResult
-            ? h("div", { className: testResult.ok === false || testResult.permitted === false ? "dshhubmr-err" : "dshhubmr-ok" },
-                testResult.ok === false
-                  ? String(testResult.why || "失败")
-                  : (testResult.chosen
-                      ? "→ " + testResult.chosen.provider + " / " + testResult.chosen.model +
-                        (testResult.matched ? "（命中：" + testResult.matched.keyword + "，" + testResult.matched.reason + "）" : "") +
-                        "\n" + String(testResult.why || "")
-                      : "没有命中任何路由 ⇒ 子代理继承本对话自己的模型。\n" + String(testResult.why || "")))
+            ? h("div", { role: "status", className: "dshhubmr-result " + (testResult.ok === false || testResult.permitted === false ? "dshhubmr-err" : "dshhubmr-ok") }, matchText(testResult))
             : null,
         ),
       );
 
 
-      sections.push(
+      if (hasSession) sections.push(
         h("div", { className: "dshhubmr-sec", key: "preview" },
-          h("div", { className: "dshhubmr-sech" }, "已保存的路由说明"),
+          h("div", { className: "dshhubmr-sech" }, "当前生效的路由说明"),
           preview
             ? h("div", { className: "dshhubmr-pre" }, preview)
-            : h("div", { className: "dshhubmr-hint" }, "保存路由后，可在这里查看发给主模型的说明。"),
+            : h("div", { className: "dshhubmr-hint" }, "当前没有发送给主模型的路由说明。"),
         ),
       );
 
@@ -3555,9 +3788,6 @@ localLoader.load({
 
       const popup = h("div", {
         className: "dshhubmr-mask",
-        onMouseDown: (ev) => {
-          if (ev.target === ev.currentTarget) onClose();
-        },
       },
         h("div", {
           className: "dshhubmr-pop",
@@ -3568,45 +3798,53 @@ localLoader.load({
         },
         h("div", { className: "dshhubmr-head" },
           h("div", { className: "dshhubmr-title" }, "子代理模型路由"),
-          h("button", { className: "dshhubmr-x", type: "button", onClick: onClose, title: "关闭（Esc）", "aria-label":"关闭" }, "×"),
+          h("button", { className: "dshhubmr-x", type: "button", disabled: busy, onClick: onClose, title: "关闭（Esc）", "aria-label":"关闭" }, "×"),
         ),
-        h("div", { className: "dshhubmr-hint",title:shortId(sessionId) }, "仅影响本对话的 " + (diag?.toolName || "delegate") + " 委派，不更改主模型或原生 subagent。"),
-        inherited && h("div", { className: "dshhubmr-hint" }, inherited + "。下方编辑的是本对话独立配置，保存后将取代继承。"),
-
-
-
-
-
-
-        loading && saved === null
-          ? h("div", { className: "dshhubmr-hint" }, "正在读取设置…（也可以直接手填，下面就是输入框）")
-          : null,
-        h("div", null, sections),
-
-        error ? h("div", { className: "dshhubmr-err" }, error) : null,
-        notice ? h("div", { className: "dshhubmr-ok" }, notice) : null,
+        h("div", { className: "dshhubmr-hint", title: shortId(sessionId) }, "仅用于 " + (diag?.toolName || "delegate") + " 委派，不更改主模型或原生 subagent。"),
+        h("div", { className: "dshhubmr-source", role: "status" }, sourceText),
+        h("div", { onChange: () => { setNotice(""); setError(""); } },
+          h("fieldset", { className: "dshhubmr-fields", disabled: locked },
+            templates.length > 0 && h("div", { className: "dshhubmr-row dshhubmr-quick" },
+              h("span", null, hasSession ? "套用并保存" : "预览模板"),
+              templates.map(t => h("button", {
+                key: t.id, type: "button", className: "dshhubmr-btn2", "data-template-id": t.id,
+                "aria-label": (hasSession ? "套用并保存「" : "预览「") + t.name + "」",
+                title: t.name + "（" + t.taskRoutes.length + " 条路由）" + (hasSession ? "，保存为独立副本" : "，仅预览"),
+                onClick: () => pickTemplate(t),
+              }, t.name, t.id === defaultTemplateId ? "（默认）" : "", " · " + t.taskRoutes.length + " 条")),
+            ),
+            management,
+          ),
+          h("fieldset", { className: "dshhubmr-fields", disabled: locked || !hasSession }, sections),
+        ),
         modelsError ? h("div", { className: "dshhubmr-hint" }, "（模型清单不可用：" + modelsError + "　仍可直接手填 provider/model）") : null,
 
         diagProblems.length > 0 && h('div', {className:'dshhubmr-err', role:'alert'},diagProblems.join('\n')),
         dataFile && h('div', {className:'dshhubmr-foot'},h('details',null,
           h('summary',{className:'dshhubmr-sum'},'数据文件位置'), h('div',{className:'dshhubmr-mono'},dataFile))),
         h("div", { className: "dshhubmr-actions" },
-          h("div", { className: "dshhubmr-row" },
-            h("button", {
-              className: "dshhubmr-btn2", "data-danger": "1", type: "button", disabled: busy || nothingToClear,
-              title: nothingToClear ? "本对话还没有任何设置" : "清空本对话的设置（不影响别的对话）",
-              onClick: () => {
-                if (typeof window !== "undefined" && !window.confirm("清空这个对话的全部模型路由设置？只影响本对话。")) return;
-                clearAll();
-              },
+          error && h("div", { className: "dshhubmr-err", role: "alert" }, error),
+          !error && notice && h("div", { className: "dshhubmr-ok", role: "status" }, notice),
+          pending ? h("div", { className: "dshhubmr-row dshhubmr-confirm" },
+            h("span", { role: "alert" }, pending.text),
+            h("button", { className: "dshhubmr-btn2", type: "button", "data-cancel": "1", ref: cancelRef, onClick: () => setPending(null) }, "取消"),
+            h("button", { className: "dshhubmr-btn2", type: "button", "data-confirm": "1", "data-primary": "1", onClick: () => {
+              setPending(null);
+              return pending.run();
+            } }, "确认"),
+          ) : h("div", { className: "dshhubmr-row" },
+            hasSession && h("button", {
+              className: "dshhubmr-btn2", "data-danger": "1", type: "button", disabled: locked || !hasOwn,
+              title: !hasOwn ? "本对话没有独立设置" : "清空本对话独立设置并恢复继承",
+              onClick: clearAll,
             }, "清空本对话设置"),
             h("button", {
-              className: "dshhubmr-btn2", type: "button", disabled: busy, onClick: load,
+              className: "dshhubmr-btn2", type: "button", disabled: busy || loading, onClick: reload,
             }, "重新读取"),
-            h("button", {
-              className: "dshhubmr-btn2", "data-primary": "1", type: "button", disabled: busy || !dirty,
-              onClick: () => save(),
-            }, busy ? "保存中…" : (dirty ? "保存本对话设置" : "已保存")),
+            hasSession && h("button", {
+              className: "dshhubmr-btn2", "data-primary": "1", type: "button", disabled: locked || !dirty,
+              onClick: save,
+            }, busy ? "保存中…" : !readFailed && !dirty && hasOwn ? "已保存" : "保存本对话设置"),
           ),
         ),
 
@@ -3637,34 +3875,38 @@ localLoader.load({
 
 
     function ModelRouterButton(props) {
-      const sessionId = props && props.sessionId ? String(props.sessionId) : "";
+      const sessionId = props && props.sessionId ? String(props.sessionId).trim() : "";
       const [open, setOpen] = useState(false);
-      const [hasConfig, setHasConfig] = useState(false);
+      const [configuredId, setConfiguredId] = useState("");
+      const hasConfig = !!sessionId && configuredId === sessionId;
+      const drafts = useRef(new Map()).current;
       const wrapRef = useRef(null);
 
 
       useEffect(() => {
-        if (sessionId === "") return;
-        let gone = false;
-        (async () => {
+        if (!sessionId || open) return;
+        let seq = 0;
+        const refresh = async () => {
+          const ticket = ++seq;
           try {
             const d = await fetchJson(API_SESSION + "?sessionId=" + encodeURIComponent(sessionId));
-            if (gone) return;
+            if (ticket !== seq) return;
             const s = d.effective || d.session || {};
             const any = !draftIsEmpty(toDraft(s));
-            setHasConfig(!!any);
+            setConfiguredId(any && !d.error && d.sessionId === sessionId ? sessionId : "");
           } catch {
-
+            if (ticket === seq) setConfiguredId("");
           }
-        })();
-        return () => { gone = true; };
+        };
+        const watch = watchChanges(refresh);
+        refresh();
+        return () => { seq++; watch.close(); };
       }, [sessionId, open]);
-
-      if (sessionId === "") return null;
 
       return h("div", { className: "dshhubmr-wrap", ref: wrapRef },
         h("button", {
           className: "dshhubmr-btn",
+          role: props?.hubAnchor ? 'menuitem' : undefined,
           type: "button",
 
 
@@ -3673,14 +3915,14 @@ localLoader.load({
           "data-dshhubmr-toggle": "1",
           "data-on": hasConfig ? "1" : "0",
           "aria-expanded": open, "aria-haspopup":"dialog",
-          title: hasConfig ? "本对话已设子代理模型路由（点开修改）" : "给本对话设子代理模型路由",
+          title: !sessionId ? "新对话路由预览" : hasConfig ? "本对话已有子代理路由配置（点开修改）" : "给本对话设子代理模型路由",
           onClick: () => setOpen((v) => !v),
         },
           h(RouteIcon, { size: 14 }),
           h("span", null, "路由"),
           hasConfig ? h("span", { className: "dshhubmr-dot" }) : null,
         ),
-        open ? h(ModelRouterPanel, { key: sessionId, sessionId, onClose: () => setOpen(false) }) : null,
+        open ? h(ModelRouterPanel, { key: sessionId, sessionId, drafts, onClose: () => setOpen(false) }) : null,
       );
     }
 
@@ -3760,14 +4002,17 @@ function mountSettings(ctx, api) {
   const h = React.createElement
   const groups = [
     ['会话工具', [
-      ['gate', '工具可见性门控', '按插件或 MCP 服务器选择模型可使用的工具。'],
+      ['gate', '工具可见性门控', '按插件或 MCP 服务器整组管理工具，也可逐项调整。'],
       ['prompts', '提示词面板', '管理常用提示词，按需插入会话输入框。'],
       ['presets', '预设切换器', '在输入框旁切换当前会话的 Agent 预设。'],
     ]],
     ['模型选择', [
-      ['router', '子代理模型路由', '为当前会话的子代理任务指定模型。'],
+      ['router', '子代理模型路由', '为子代理设置候选模型和默认思考强度，主对话可逐次选择。'],
       ['search', '模型搜索', '在输入框的模型菜单中按关键词查找模型。'],
       ['tags', '分类标签与收藏', '按提供商筛选模型，收藏常用模型。'],
+    ]],
+    ['输入栏', [
+      ['singleEntry', '单入口模式', '把已开启的路由、工具门控、提示词和预设收进「会话中枢」菜单。'],
     ]],
   ]
   const sources = { gate: '工具门控', prompts: '提示词', presets: '预设', router: '子代理路由', picker: '模型筛选与收藏' }
@@ -3862,6 +4107,7 @@ function mountSettings(ctx, api) {
       try {
         if (key) await api.set(key, !api.get().features[key])
         else await api.refresh()
+        if (api.get().configError) { setFeedback(''); return }
         if (!key) setFailures({})
         setFeedback(key ? `已保存${label}偏好` : '已同步')
       } catch (error) {
@@ -3893,7 +4139,7 @@ function mountSettings(ctx, api) {
         h('button', {
           type: 'button', role: 'switch', 'aria-checked': Boolean(state.features[key]),
           'aria-labelledby': id, 'aria-describedby': `${id}-note`, 'aria-disabled': busy,
-          onClick: () => run(key, label),
+          disabled:!!state.configError, onClick: () => run(key, label),
         }, h('span', { className: 'hub-track', 'aria-hidden': true })))
     }
 
@@ -3905,6 +4151,7 @@ function mountSettings(ctx, api) {
           h('span', { role: 'status', className: 'hub-feedback' }, feedback),
           h('button', { type: 'button', className: 'hub-refresh', 'aria-disabled': busy, onClick: () => run('') }, '同步设置')),
         failures[''] && h('div', { className: 'hub-problem', role: 'alert' }, failures[''])),
+      state.configError && h('div', {role:'alert',className:'hub-problem'},state.configError),
       state.loading && h('div', { role: 'status', className: 'hub-note' }, Object.values(state.errors || {})[0] || '正在读取会话中枢设置…'),
       !state.loading && groups.map(([title, items]) => h('div', { key: title, role: 'group', 'aria-label': title },
         h('h3', null, title), h('div', { className: 'hub-card' }, items.map(row)))),
@@ -3990,7 +4237,7 @@ function mountPicker(ctx, features) {
   const cache = 'dsh-session-hub/favorites/v1';
   const favKey = (p, m) => JSON.stringify([p, m]);
   const favorites = new Map();
-  let ready = false, online = false, note = '';
+  let ready = false, online = false, note = '', revision = 0;
   function loadItems(data) {
     favorites.clear();
     const items = Array.isArray(data) ? data : data?.items;
@@ -4004,6 +4251,7 @@ function mountPicker(ctx, features) {
   }
   function refresh() { if (!ended) for (const view of menus.values()) view.update(); }
   function save() {
+    const at = ++revision;
     const body = JSON.stringify({ items: [...favorites.values()] });
     let cached = false;
     try { localStorage.setItem(cache, body); cached = true; } catch {  }
@@ -4012,14 +4260,16 @@ function mountPicker(ctx, features) {
 
 
     mountPicker.pending = (mountPicker.pending || Promise.resolve()).then(async () => {
+      let result = '';
       try {
         const r = await fetch('/dsh-session-hub/favorites/save.json', {
           method: 'POST', headers: { 'content-type': 'application/json' }, body, cache: 'no-store',
           signal: AbortSignal.timeout(6000),
         });
         if (!r.ok || !(await r.json()).ok) throw Error();
-        note = '';
-      } catch { note = fallback; }
+      } catch { result = fallback; }
+      if (ended || at !== revision) return;
+      note = result;
       refresh();
     });
   }
@@ -4044,9 +4294,9 @@ function mountPicker(ctx, features) {
     refresh();
   }
   function toggleFavorite(row) {
-    if (!ready || !row || row.el.disabled) return;
+    if (ended || !ready || !row?.el.isConnected || row.el.disabled) return;
     if (!favorites.delete(row.key)) {
-      if (favorites.size >= 500) { note = '收藏已满，请先取消一个收藏'; refresh(); return; }
+      if (favorites.size >= 500) { revision++; note = '收藏已满，请先取消一个收藏'; refresh(); return; }
       favorites.set(row.key, { p: row.p, m: row.m });
     }
     note = '';
@@ -4082,6 +4332,9 @@ function mountPicker(ctx, features) {
     const fav = Symbol('favorites');
     const buttons = new Map();
     let tag = null, catalog = [], visible = [], search = null, marked = null, ownsActive = false;
+    let fullCatalog = false, disposed = false, skipped = new Set();
+    const valid = () => !disposed && card.isConnected && card.matches(menuSelector) &&
+      card.querySelector(listSelector) === list && bar.parentNode === card;
     const focus = el => el?.focus({ preventScroll: true });
     const moveIn = () => focus(search || buttons.get(tag) || buttons.get(fav) || visible[0]?.el);
     const active = () => visible.find(r => r.el === document.activeElement) ||
@@ -4104,6 +4357,7 @@ function mountPicker(ctx, features) {
       ownsActive = !!search && narrowed;
     }
     function clear() {
+      if (!valid()) return;
       tag = null;
       field.value = '';
       moveIn();
@@ -4143,6 +4397,7 @@ function mountPicker(ctx, features) {
           b.type = 'button';
           if (id === fav) b.dataset.fav = '';
           b.onclick = () => {
+            if (!valid() || buttons.get(id) !== b) return;
             tag = tag === id ? null : id;
             list.scrollTop = 0;
             if (document.activeElement !== b) focus(search || b);
@@ -4181,7 +4436,7 @@ function mountPicker(ctx, features) {
         if (star.title !== title) star.title = title;
         star.setAttribute('aria-label', star.title);
         star.setAttribute('aria-pressed', String(on));
-        star.onclick = () => toggleFavorite(row);
+        star.onclick = () => { if (star.isConnected && valid() && visible.includes(row)) toggleFavorite(row); };
         if (star.disabled !== (!ready || el.disabled)) star.disabled = !ready || el.disabled;
         if (star.hidden !== el.hasAttribute('data-hub-skip')) star.hidden = !star.hidden;
         const mark = on ? '★' : '☆';
@@ -4190,9 +4445,10 @@ function mountPicker(ctx, features) {
       for (const [el, star] of stars) if (!kept.has(el)) { star.remove(); stars.delete(el); }
     }
     function update() {
-      if (!list.isConnected || !card.matches(menuSelector)) return;
+      if (!valid()) return;
       const native = card.querySelector('input[role="searchbox"]');
       if (features.search && !native) {
+        if (field.getAttribute('aria-controls') !== list.id) field.setAttribute('aria-controls', list.id);
         if (!field.isConnected) bar.prepend(field);
         search = field;
       } else {
@@ -4216,21 +4472,28 @@ function mountPicker(ctx, features) {
       }
 
 
-      if (!native?.value || !catalog.length) catalog = rows.map(({ id, p, key }) => ({ id, p, key }));
+
+      if (!native?.value) fullCatalog = rows.length > 0;
+      if (!native?.value || !fullCatalog) catalog = rows.map(({ id, p, key }) => ({ id, p, key }));
       if (features.tags) renderTags();
-      const groups = new Set();
+      const groups = new Set(), hiddenRows = new Set();
       visible = [];
       for (const r of rows) {
-        const hit = (tag === null || (tag === fav ? favorites.has(r.key) : tag === r.id)) &&
-          (!q || [r.p, r.m, r.el.textContent, r.id, r.modelId, `${r.id}/${r.modelId}`].join(' ').toLowerCase().includes(q));
+        const hit = !list.hidden && !r.group.hidden && !r.el.hidden &&
+          (tag === null || (tag === fav ? favorites.has(r.key) : tag === r.id)) &&
+          (!q || [r.p, r.m, r.el.textContent, r.id, r.modelId && `${r.id}/${r.modelId}`].join(' ').toLowerCase().includes(q));
         if (!hit && r.el.contains(document.activeElement)) moveIn();
-        r.el.toggleAttribute('data-hub-skip', !hit);
-        if (hit) {
+        if (!hit) hiddenRows.add(r.el);
+        else {
           groups.add(r.group);
           if (!r.el.disabled) visible.push(r);
         }
       }
-      for (const group of sections) group.toggleAttribute('data-hub-skip', !!(tag || q) && !groups.has(group));
+      if (tag || q) for (const group of sections) if (!groups.has(group)) hiddenRows.add(group);
+
+      for (const el of skipped) if (!hiddenRows.has(el)) el.removeAttribute('data-hub-skip');
+      for (const el of hiddenRows) el.toggleAttribute('data-hub-skip', true);
+      skipped = hiddenRows;
       if (features.tags) renderStars(rows);
       highlight();
       const empty = !groups.size && !!(tag || q) && !list.hidden;
@@ -4249,12 +4512,12 @@ function mountPicker(ctx, features) {
 
     function pointer() { list.removeAttribute('data-hub-keys'); }
     function keydown(e) {
-      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || !valid()) return;
       if (features.tags) list.toggleAttribute('data-hub-keys', true);
       const key = e.key, onTag = strip.contains(e.target);
       const consume = () => { e.preventDefault(); e.stopPropagation(); };
       if (e.altKey && !e.ctrlKey && !e.metaKey && features.tags) {
-        if (key.toLowerCase() === 's') { consume(); toggleFavorite(active()); return; }
+        if (key.toLowerCase() === 's') { consume(); if (!e.repeat) toggleFavorite(active()); return; }
         if (key.toLowerCase() === 't' && buttons.size) { consume(); (buttons.get(tag) || buttons.get(fav)).focus(); return; }
       }
       if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === 'f' && search && features.search) {
@@ -4270,7 +4533,14 @@ function mountPicker(ctx, features) {
         tags[(tags.indexOf(e.target) + (key === 'ArrowLeft' ? -1 : 1) + tags.length) % tags.length]?.focus();
         return;
       }
-      if (onTag && key === 'Tab' && !e.shiftKey) { consume(); focus(search || active()?.el); return; }
+      if (key === 'Tab' && !e.shiftKey && (onTag || e.target === search) && !reset.hidden) {
+        consume(); reset.focus(); return;
+      }
+      if (onTag && key === 'Tab' && !e.shiftKey) {
+        const target = search || active()?.el;
+        if (target) { consume(); focus(target); }
+        return;
+      }
       if (!onTag && !tag && search !== field) return;
       if (key === 'ArrowDown' || key === 'ArrowUp') {
         consume();
@@ -4290,6 +4560,7 @@ function mountPicker(ctx, features) {
     card.addEventListener('pointermove', pointer);
     card.addEventListener('pointerdown', pointer);
     const watch = new MutationObserver(changes => {
+      if (!valid()) { scan(); return; }
       if (changes.every(c => c.attributeName === 'data-highlighted')) { highlight(); return; }
       if (changes.every(c => bar.contains(c.target) || c.target.closest?.('.sh-picker-star') ||
         (c.type === 'childList' && [...c.addedNodes, ...c.removedNodes].every(n => n.matches?.('.sh-picker-star'))))) return;
@@ -4297,18 +4568,18 @@ function mountPicker(ctx, features) {
       update();
     });
     watch.observe(card, { childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ['data-highlighted', 'data-provider-id', 'data-model-id', 'value', 'title', 'disabled', 'hidden'] });
+      attributeFilter: ['data-highlighted', 'data-provider-id', 'data-model-id', 'value', 'title', 'disabled', 'hidden',
+        'role', 'id', 'aria-labelledby'] });
     update();
-    return { list, update, dispose() {
+    return { valid, update, dispose() {
+      disposed = true;
       watch.disconnect();
       card.removeEventListener('keydown', keydown, true);
       card.removeEventListener('pointermove', pointer);
       card.removeEventListener('pointerdown', pointer);
       pointer();
       for (const star of stars.values()) star.remove();
-      for (const el of list.querySelectorAll('[data-hub-skip],[data-hub-active]')) {
-        el.removeAttribute('data-hub-skip'); el.removeAttribute('data-hub-active');
-      }
+      for (const el of skipped) el.removeAttribute('data-hub-skip');
       tag = null;
       search = card.querySelector('input[role="searchbox"]');
       highlight();
@@ -4318,9 +4589,10 @@ function mountPicker(ctx, features) {
   }
 
   function scan() {
+    if (ended) return;
     if (legacy()) { stop(); return; }
     for (const [card, view] of menus) {
-      if (!card.isConnected || !card.matches(menuSelector) || view.list.parentNode !== card) {
+      if (!view.valid()) {
         view.dispose(); menus.delete(card);
       }
     }
@@ -4330,9 +4602,12 @@ function mountPicker(ctx, features) {
     }
   }
 
+  const portal = '[data-model-menu],.dsh-ms-bar';
+  const hasPortal = n => n.matches?.(portal) || (n.childElementCount && n.querySelector(portal));
   const observer = new MutationObserver(changes => {
-    if (changes.some(c => c.target.matches?.('[data-model-menu]') ||
-      [...c.addedNodes, ...c.removedNodes].some(n => n.matches?.('[data-model-menu],.dsh-ms-bar')))) scan();
+    if (changes.some(c => c.attributeName === 'data-model-menu' || c.target.matches?.('[data-model-menu]') ||
+      (c.type === 'attributes' && c.target.parentElement?.matches('[data-model-menu]')) ||
+      [...c.addedNodes, ...c.removedNodes].some(hasPortal))) scan();
   });
   function stop() {
     ended = true;
@@ -4341,10 +4616,98 @@ function mountPicker(ctx, features) {
     menus.clear();
     css.remove();
   }
-  observer.observe(document.documentElement, { subtree: true, childList: true });
+  observer.observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ['data-model-menu', 'role', 'id'] });
   scan();
   if (features.tags) initFavorites();
   return stop;
+}
+
+
+
+function mountToolbar(ctx, api) {
+  const React=require('react'), h=React.createElement, slot='conversation.input.right'
+  let entries=[]
+  const listeners=new Set()
+  const changed=()=>{for(const fn of listeners)fn()}
+  const subscribe=fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}
+  const read=()=>entries
+  const compactMode=()=>!!api.get().features.singleEntry
+  function register(meta,Component) {
+    if(meta.name!==slot || entries.some(e=>e.id===meta.id))throw Error('重复或无效的中枢入口')
+    const entry={...meta,Component}
+    entries=[...entries,entry].sort((a,b)=>a.order-b.order)
+    changed()
+    return ()=>{entries=entries.filter(e=>e!==entry);changed()}
+  }
+  function Toolbar(props) {
+    const items=React.useSyncExternalStore(subscribe,read)
+    const compact=React.useSyncExternalStore(api.subscribe,compactMode)
+    const [expanded,setExpanded]=React.useState(false)
+    const trigger=React.useRef(null), list=React.useRef(null), initial=React.useRef(0)
+    const id=React.useId()
+    const open=compact && expanded && items.length>0
+    const buttons=()=>[...list.current.querySelectorAll('[role=menuitem]:enabled')]
+    const restore=()=>trigger.current?.focus({preventScroll:true})
+    const show=index=>{initial.current=index;setExpanded(true)}
+    React.useLayoutEffect(()=>{setExpanded(false)},[props.sessionId,compact,items])
+    React.useLayoutEffect(()=>{
+      if(!open)return
+      const menu=list.current,anchor=trigger.current
+      const place=()=>{
+        const r=anchor.getBoundingClientRect(), vw=window.innerWidth, vh=window.innerHeight
+        const above=r.top-16,below=vh-r.bottom-16,up=above>=menu.scrollHeight+2 || above>=below
+        const available=Math.max(above,below)
+        menu.style.maxHeight=Math.max(0,available<120?vh-16:(up?above:below))+'px'
+        menu.style.left=Math.max(8,Math.min(vw-menu.offsetWidth-8,r.right-menu.offsetWidth))+'px'
+        menu.style.top=Math.max(8,Math.min(vh-menu.offsetHeight-8,up?r.top-menu.offsetHeight-8:r.bottom+8))+'px'
+      }
+
+      if(menu.showPopover){menu.setAttribute('popover','manual');menu.showPopover()}
+      place()
+      const target=initial.current===null?menu:buttons().at(initial.current)
+      target?.focus({preventScroll:true})
+      const outside=e=>{if(!menu.contains(e.target)&&!anchor.contains(e.target))setExpanded(false)}
+      const controller=new AbortController(), options={capture:true,signal:controller.signal}
+      document.addEventListener('pointerdown',outside,options)
+      document.addEventListener('focusin',outside,options)
+      window.addEventListener('resize',place,options)
+      document.addEventListener('scroll',place,options)
+      const observer=new ResizeObserver(place)
+      observer.observe(anchor);observer.observe(menu)
+      return ()=>{
+        observer.disconnect();controller.abort()
+        if(menu.hidePopover && menu.matches(':popover-open'))menu.hidePopover()
+        menu.removeAttribute('popover')
+        for(const key of ['top','left','maxHeight'])menu.style[key]=''
+      }
+    },[open])
+    if(!items.length)return null
+    function navigate(e) {
+      if(!open || !list.current.contains(e.target))return
+      if(e.key==='Tab'){setExpanded(false);return}
+      const nodes=buttons(),n=nodes.length,i=nodes.indexOf(document.activeElement)
+      if(!n || !['Escape','Home','End','ArrowDown','ArrowUp'].includes(e.key))return
+      e.preventDefault();e.stopPropagation()
+      if(e.key==='Escape'){setExpanded(false);restore();return}
+      nodes[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1)%n:i<0?n-1:(i+n-1)%n].focus()
+    }
+    return h('div',{className:'sh-toolbar','data-compact':compact?'1':'0'},
+      compact && h('button',{className:'sh-launch',ref:trigger,type:'button',title:'会话中枢',
+        'aria-haspopup':'menu','aria-expanded':open,'aria-controls':id,
+        onClick:e=>open?setExpanded(false):show(e.detail?null:0),
+        onKeyDown:e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();show(e.key==='ArrowDown'?0:-1)}}},
+        h('svg',{width:16,height:16,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.35,'aria-hidden':true},
+          [2,9].flatMap(x=>[2,9].map(y=>h('rect',{key:x+':'+y,x,y,width:5,height:5,rx:1.4})))),
+        h('span',null,'会话中枢')),
+      h('div',{key:'entries',id,ref:list,className:'sh-entries',hidden:compact&&!open,
+        role:compact?'menu':'group',tabIndex:compact?-1:undefined,'aria-label':'会话中枢',onKeyDown:navigate,
+        onClickCapture:e=>{
+          if(!open || !list.current.contains(e.target) || !e.target.closest('[role=menuitem]'))return
+          restore();setExpanded(false)
+        }},items.map(({id,Component})=>h(Component,{...props,key:id,hubAnchor:compact?trigger:null}))))
+  }
+  const dispose=ctx.slots.inject(slot,()=>ctx.slots.register({name:slot,id:'dsh-session-hub-bar',order:100,label:'会话中枢',locale:'dsh-session-hub-prompts'},Toolbar))
+  return {register,dispose:()=>{listeners.clear();dispose?.()}}
 }
 
 function activateHub(ctx) {
@@ -4366,7 +4729,7 @@ function activateHub(ctx) {
           const old = mounted.get(k)
           if (old) { mounted.delete(k); await old.dispose() }
         } else if (!mounted.has(k)) {
-          const mod = factory(require,sheets[k])
+          const mod = factory(require,sheets[k],toolbar.register)
           const fiber = ctx.plugin({name:`dsh-session-hub-${k}`,inject:mod.inject,apply:child=>mod.apply(child)})
           mounted.set(k,fiber)
           await fiber
@@ -4432,14 +4795,17 @@ function activateHub(ctx) {
   theme.dataset.plugin='dsh-session-hub'
   theme.textContent=sheets.theme
   document.head.append(theme)
-  let off
-  try { off=mountSettings(ctx,api) } catch(error) { theme.remove(); channel?.close(); throw error }
+  let off,toolbar
+  try {
+    toolbar=mountToolbar(ctx,api)
+    off=mountSettings(ctx,api)
+  } catch(error) { toolbar?.dispose(); theme.remove(); channel?.close(); throw error }
   if (channel) channel.onmessage=refresh
   window.addEventListener('focus',refresh,{signal:stop.signal})
   refresh()
   return async()=>{
     closed=true; clearTimeout(retry); stop.abort(); channel?.close(); listeners.clear()
-    off?.(); pickerOff?.(); theme.remove()
+    off?.(); toolbar.dispose(); pickerOff?.(); theme.remove()
     await pending
     for (const fiber of mounted.values()) try { await fiber.dispose() } catch(e) {warn('dispose',e)}
     mounted.clear()

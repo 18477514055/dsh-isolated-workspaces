@@ -363,7 +363,7 @@ try {
     const rows = [
       { type: 'session', version: 4, id, cwd: projA, createdAt: 1000, isSeeded: false, delegationDepth: 0 },
       { type: 'session/title', data: { title: id }, seq: 0, time: 2000 },
-      { type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'Alpha' }] }, seq: 1, time: 3000, surfaceOp: 'append' },
+      { type: 'user/message', data: { source:{kind:'user'}, role: 'user', content: [{ type: 'text', text: 'Alpha' }] }, seq: 1, time: 3000, surfaceOp: 'append' },
       { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'thinking', text: 'hidden' }, { type: 'text', text: 'Beta' }] } }, seq: 2, time: 4000, surfaceOp: 'append' },
     ].map(row => Buffer.from(JSON.stringify(row) + '\n'))
     fs.writeFileSync(path.join(dir, compressed ? 'session.v4.jsonl.zstd' : 'session.v4.jsonl'), Buffer.concat(compressed ? rows.map(row => zlib.zstdCompressSync(row)) : rows))

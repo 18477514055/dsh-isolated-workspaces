@@ -44,7 +44,7 @@ files.set('package.json', JSON.stringify(manifest, null, 2) + '\n')
 for (const name of [
   'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json',
   'lib/index.js', 'lib/inherit.js', ...keys.map(key => `lib/${key}/index.js`),
-  'lib/gate/grouping.js', 'lib/gate/store.js', 'lib/router/routes.js',
+  'lib/gate/grouping.js', 'lib/gate/store.js', 'lib/gate/owners.js', 'lib/router/routes.js', 'lib/router/effort.js',
   'lib/gate/locale/en.json', 'lib/gate/locale/zh.json',
 ]) {
   let text = read(name)
@@ -64,7 +64,7 @@ const client = [
   `;(function(){'use strict';const loader=window.__ModuleLoader__;if(!loader||loader.modules?.['${id}'])return;`,
   `loader.load({id:'${id}',factory:function(require){const factories=Object.create(null);`,
   `const sheets=${JSON.stringify(sheets)};`,
-  ...modules, read('src/settings.js'), read('src/picker.js'), read('src/controller.js'),
+  ...modules, read('src/settings.js'), read('src/picker.js'), read('src/toolbar.js'), read('src/controller.js'),
   `return {inject:['slots'],apply:activateHub};}});})();`,
 ].join('\n') + '\n'
 new Script(client, { filename: 'lib/client.js' })

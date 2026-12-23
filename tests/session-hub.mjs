@@ -134,7 +134,8 @@ async function exercise(t, Host) {
   assert.equal(h.status, 'ready')
   const state = await f.api('state')
   assert.deepEqual(state.errors, {})
-  assert.deepEqual(state.features, Object.fromEntries(keys.map(k => [k, true])))
+  assert.deepEqual(state.features, { ...Object.fromEntries(keys.map(k => [k, true])), singleEntry: false })
+  assert.equal((await f.api('settings', { key: 'singleEntry', enabled: true })).features.singleEntry, true)
   assert.deepEqual((await f.api('favorites.json')).items, items)
   assert.equal(fs.existsSync(path.join(f.main, 'plugin-data', HUB)), false)
   assert(f.tools.has('delegate'))
@@ -156,10 +157,11 @@ async function exercise(t, Host) {
   const again = f.start()
   await again.ready
   assert.equal((await f.api('state')).report.copied, 0)
+  assert.equal((await f.api('state')).features.singleEntry, true)
   assert.equal(f.routes.size, size)
   await again.dispose()
 }
-test('real vendor: six toggles, native services, local migration, restart and disposal', t => exercise(t, Context))
+test('real vendor: six modules and single entry, local migration, restart and disposal', t => exercise(t, Context))
 let cordis = process.env.DSH_TEST_CORDIS
 if (!cordis) try { cordis = import.meta.resolve('@deepseek-ai/cordis') } catch { /* optional peer */ }
 if (cordis) {

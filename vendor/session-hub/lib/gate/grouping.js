@@ -7,18 +7,10 @@
 
 
 
+const MCP_PREFIX_RE = /^mcp__([A-Za-z0-9_-]{1,32}?)__/
 
-
-
-
-
-
-
-
-
-
-
-const MCP_PREFIX_RE = /^mcp__([A-Za-z0-9_-]{1,32})__/
+export const DESCRIBE_TOOL_NAME = 'describe_tool'
+export const isLockedTool = name => name === 'run_code' || name === DESCRIBE_TOOL_NAME
 
 
 export const UNGROUPED_ID = 'ungrouped'
@@ -115,7 +107,8 @@ export function countParams(schema) {
 
 
 
-export function groupSchemas(schemas, catalog) {
+
+export function groupSchemas(schemas, catalog, owners) {
   const list = Array.isArray(schemas) ? schemas : []
   const plugins = catalog && typeof catalog === 'object' && catalog.plugins ? catalog.plugins : {}
 
@@ -154,7 +147,7 @@ export function groupSchemas(schemas, catalog) {
 
       group = ensure(`${MCP_PREFIX}${server}`, 'mcp', server)
     } else {
-      const pkgName = toolToPlugin.get(toolName)
+      const pkgName = isLockedTool(toolName) ? undefined : toolToPlugin.get(toolName) ?? owners?.get(toolName)
       if (pkgName !== undefined) {
 
         const entry = plugins[pkgName] ?? {}
@@ -230,14 +223,14 @@ export function resolveHiddenToolNames(grouped, hiddenGroupIds, hiddenToolNames)
     if (group.kind === 'ungrouped') continue
     if (!groupSet.has(group.id)) continue
     for (const toolName of group.toolNames) {
-      if (toolName === 'run_code') continue
+      if (isLockedTool(toolName)) continue
       hidden.add(toolName)
     }
   }
 
 
   for (const toolName of toolSet) {
-    if (toolName === 'run_code') continue
+    if (isLockedTool(toolName)) continue
     hidden.add(toolName)
   }
 
@@ -282,7 +275,7 @@ export function resolveToolModes(grouped, modes) {
   const byTool = new Map()
 
   const put = (name, state) => {
-    if (name === 'run_code') return
+    if (isLockedTool(name)) return
     const prev = byTool.get(name)
 
     const rank = { disabled: 3, lazy: 2, resident: 1 }

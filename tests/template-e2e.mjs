@@ -246,7 +246,10 @@ try {
   fs.appendFileSync(patchCPath, '\n- id: permission\n  config:\n    defaultPreset: workspace-write\n')
   const installInfo = resolveDshInstall({})
   {
-    const syncRes = syncAppSettingsFromMain({ space: spaceC, mainHome, installAnchor: installInfo.installAnchor })
+    const defaults = syncAppSettingsFromMain({ space: spaceC, mainHome, installAnchor: installInfo.installAnchor })
+    assert.ok(!defaults.ids.includes('permission'))
+    assert.match(fs.readFileSync(patchCPath,'utf8'),/defaultPreset: workspace-write/)
+    const syncRes = syncAppSettingsFromMain({ space: spaceC, mainHome, installAnchor: installInfo.installAnchor, includePermission:true })
     assert.equal(syncRes.ok, true)
     assert.equal(syncRes.presetsCopied, 0)
     assert.equal(fs.readFileSync(path.join(linkedDir, 'outside.txt'), 'utf8'), 'unchanged')

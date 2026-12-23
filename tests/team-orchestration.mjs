@@ -19,7 +19,7 @@ import { handleSpaceDelegateRoute, verifyInternalDelegateToken } from '../lib/sp
 import { TeamBoardStore } from '../lib/team-board.js'
 import { groupIdOfTool, installToolGateBridge } from '../lib/tool-gate-bridge.js'
 
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-team-orch-'))
+const tmpRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'dshws-team-orch-'))
 let passed = 0
 let failed = 0
 let fakeServer = null
@@ -434,6 +434,13 @@ try {
     },
   }
 
+  // Validate workspace schemas against exactly the same SDK as main tools.
+  const { installWorkspaceManagementTools } = await import('../lib/workspace-tools.js')
+  const workspace = installWorkspaceManagementTools({ctx:mockMainCtx,policy:{},onlineAssets:async()=>assert.fail('schema only')})
+  assert.ok(tools.has('workspace_online_extensions'))
+  workspace.dispose()
+  assert.equal(tools.size,0)
+
   const orch = installMainOrchestratorTools({
     ctx: mockMainCtx,
     mainHome,
@@ -448,9 +455,10 @@ try {
 
   console.log('=== 主界面 21 专职工具与跨空间智能体团队化 E2E 测试（Q1–Q12）===')
 
-  await runCase('1. 21 个单职责工具全量注册 + 常驻路由速查卡动态开关', async () => {
-    assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 21)
-    assert.equal(tools.size, 21)
+  await runCase('1. 22 个单职责工具全量注册 + 常驻路由速查卡动态开关', async () => {
+    assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 22)
+    assert.equal(tools.size, 22)
+    assert(tools.has('workspaces_resources'))
     for (const n of MAIN_ORCHESTRATOR_TOOLS) assert.ok(tools.has(n), `缺少工具 ${n}`)
     assert.ok(registeredPromptSection, '应注册主界面常驻系统提示词路由速查卡')
     const cardText = registeredPromptSection.text()
@@ -706,6 +714,7 @@ try {
     assert.equal(groupIdOfTool('Skill'), 'builtin:skills')
     assert.equal(groupIdOfTool('ledger_write'), 'plugin:dsh-ledger-memory')
     assert.equal(groupIdOfTool('workspace_inspect'), 'plugin:dsh-isolated-workspaces')
+    assert.equal(groupIdOfTool('workspace_online_extensions'), 'plugin:dsh-isolated-workspaces')
 
     // 8b. 查询目标空间实时能力清单（含每个模型支持的思考强度档位、权限预设与 Agent 预设）
     const sessTool = tools.get('workspaces_sessions')

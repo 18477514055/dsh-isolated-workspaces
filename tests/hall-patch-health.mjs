@@ -12,7 +12,7 @@ import { BEGIN, END, REVISION } from '../lib/hall/desktop-patch.js'
 
 // Text-only anchors. No reading, launching or modifying an installed desktop.
 const main = [
-  'async function main() {', 'function createWindow(preload, show = false, primary = false', 'webviewTag: primary,',
+  'async function main() {', 'const child = spawn(this.node, [', 'function createWindow(preload, show = false, primary = false', 'webviewTag: primary,',
   'createWindow(appPreload, false, true', '...hostEnvironment,', 'inspectPort: developmentHostInspectPort(development),',
   'const graceful = await exitsWithin(exited, ', 'inspectQuit: () => host.inspectQuit(),', 'const currentDialogWindow = () => ',
   'label: messages.openApplication,\n\t\t\t\tclick: () => {\n\t\t\t\t\tthis.options.open();\n\t\t\t\t}\n\t\t\t},',

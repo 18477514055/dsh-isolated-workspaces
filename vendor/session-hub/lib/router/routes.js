@@ -49,6 +49,9 @@ export const MAX_ALLOWED = 64;
 export const MAX_KEYWORD_LEN = 120;
 
 
+export const MAX_MAIN_MODEL_NOTE_LEN = 500;
+
+
 
 
 
@@ -200,6 +203,8 @@ function normalizeSession(v, warnings, sid) {
 
   out.allowSelfSubagent = v?.allowSelfSubagent === false ? false : true;
 
+  out.mainModelNote = str(v?.mainModelNote, MAX_MAIN_MODEL_NOTE_LEN);
+
 
 
 
@@ -262,6 +267,11 @@ function normalizeSession(v, warnings, sid) {
 }
 
 
+function isEmptyConfig(s) {
+  return s.allowedSubagents === null && !s.taskRoutes.length && s.allowSelfSubagent && !s.mainModelNote;
+}
+
+
 
 
 
@@ -283,8 +293,7 @@ export function normalizeDoc(raw) {
     if (!sid) { warnings.push("忽略无效会话键"); continue; }
     const s = normalizeSession(src[rawSid], warnings, sid);
 
-
-    if (s.allowedSubagents === null && s.taskRoutes.length === 0 && s.allowSelfSubagent === true) continue;
+    if (isEmptyConfig(s)) continue;
     if (sessions[sid] !== undefined && sid !== rawSid) {
       warnings.push(sid + "：同一个会话同时存在带/不带 `session-` 前缀的两条记录，已合并（后者覆盖前者）");
     }
@@ -312,6 +321,7 @@ export function normalizeDoc(raw) {
         allowedSubagents: s.allowedSubagents,
         taskRoutes: s.taskRoutes,
         allowSelfSubagent: s.allowSelfSubagent,
+        mainModelNote: s.mainModelNote,
         createdAt: typeof t.createdAt === "string" ? t.createdAt : null,
         updatedAt: typeof t.updatedAt === "string" ? t.updatedAt : null,
       };
@@ -515,26 +525,59 @@ export function pickRoute(taskRoutes, hint) {
 
 
 
-
-
-
 export function renderRouteTable(session, opts = {}) {
-  const tasks = Array.isArray(session?.taskRoutes) ? session.taskRoutes : [];
-  if (tasks.length === 0) return "";
-  const toolName = typeof opts.toolName === "string" && opts.toolName !== "" ? opts.toolName : "delegate";
-  const lines = [];
-  lines.push("These child-model choices apply only to `" + toolName + "`. Pass a listed description as `task` for automatic routing, or explicitly pass both `provider` and `model` to override it. They do not change the primary model or the built-in subagent tool.");
-  lines.push("");
-  for (const r of tasks) {
-    const notes = r.notes ? " — " + r.notes : "";
-    lines.push("- " + r.task + "  ->  " + r.provider + " / " + r.model + (r.reasoningEffort ? " (" + r.reasoningEffort + ")" : "") + notes);
+  const toolName = str(opts.toolName) || "delegate";
+  const allowed = Array.isArray(session?.allowedSubagents) ? session.allowedSubagents : null;
+  const lines = [`子代理路由（\`${toolName}\`）：即使没有路由也禁止自动自派或默认继承主模型，禁止用原生 subagent / subagent_fork 无参派发（省略模型选择）。`];
+  if (allowed?.length === 0) {
+    lines.push("本会话白名单为空，禁止派发任何子代理，包括主模型同款。请自行完成任务。");
+    return lines.join("\n");
   }
-  const allowed = session?.allowedSubagents;
-  if (Array.isArray(allowed)) {
-    lines.push("");
-    lines.push(allowed.length === 0
-      ? "This conversation currently allows no explicit child model: delegations without an explicit model inherit this conversation's own model."
-      : "Child models this conversation may select: " + allowed.map((m) => m.provider + "/" + m.model).join(", ") + ".");
+
+  const main = normalizeModel(opts.mainModel);
+  const same = (a, b) => a?.provider === b.provider && a?.model === b.model;
+  const inList = m => !allowed || allowed.some(a => same(a, m));
+  const canReuse = session?.allowSelfSubagent !== false;
+  const tasks = Array.isArray(session?.taskRoutes) ? session.taskRoutes : [];
+  const routes = tasks.filter(r => inList(r) && (canReuse || !same(main, r)));
+  const candidates = [];
+  for (const m of allowed ?? [...routes, main]) {
+    if (!m || (!canReuse && same(main, m)) || candidates.some(c => same(c, m))) continue;
+    candidates.push(m);
+  }
+
+  lines.push(`先按用户说明权衡任务质量、成本、速度，选择合适的模型。优先用 \`${toolName}\`，每次派发都要显式传 provider + model，选择主模型同款也不例外。`);
+  lines.push(`每次独立决定 reasoning_effort，同一模型可按任务选不同档位，每次调用单独传参。路由强度仅作缺省值，显式传参优先。档位未知时先用 \`${toolName}\` 传 inspect_only=true、provider、model、task 和 prompt="check efforts"，仅查档位不启动队友。正式派发时去掉 inspect_only。仍未知可用 \`list_subagent_models\`（若可用）核实确切 ID，不要猜测或自行映射档位。没有可选档位时不传该参数。`);
+  if (!canReuse) {
+    lines.push("禁止复用主模型，即使白名单或路由中包含它。");
+  } else if (main && !inList(main)) {
+    lines.push("主模型不在白名单内，不可复用。");
+  } else {
+    const note = str(session?.mainModelNote, MAX_MAIN_MODEL_NOTE_LEN);
+    const identity = main ? `（${routeKey(main.provider, main.model)}）` : "（请先确认 provider + model）";
+    lines.push(`允许将主对话当前模型${identity}作为候选，但仍须满足白名单。` + (note ? "用户对该主模型的说明：" + JSON.stringify(note) : ""));
+  }
+  if (allowed && !candidates.length) {
+    lines.push("白名单中没有可用候选，禁止派发任何子代理。");
+    return lines.join("\n");
+  }
+  lines.push(allowed ? "仅可选择下列白名单候选：" : "未设置白名单，插件不另限模型。请核实可用模型，不要只因没有其他路由就选主模型。");
+  const models = Array.isArray(opts.models) ? opts.models : [];
+  for (const m of candidates) {
+    const info = models.find(item => same(item, m));
+    const raw = info?.efforts;
+    let detail = "档位未知";
+    if (info?.effortKnown !== false && Array.isArray(raw)) {
+      const efforts = [...new Set(raw.map(e => str(e)).filter(Boolean))];
+      if (efforts.length) detail = "支持档位：" + efforts.join("、");
+      else if (info.effortKnown && !raw.length) detail = "不支持可选档位，不传 reasoning_effort";
+    }
+    lines.push(`- ${routeKey(m.provider, m.model)}${same(main, m) ? "（主模型）" : ""}；${detail}`);
+  }
+  if (routes.length) lines.push("用户配置的任务路由：");
+  for (const r of routes) {
+    lines.push(`- ${r.task} → ${routeKey(r.provider, r.model)}` +
+      (r.reasoningEffort ? "（缺省强度：" + r.reasoningEffort + "）" : "") + (r.notes ? " — " + r.notes : ""));
   }
   return lines.join("\n");
 }
@@ -560,6 +603,20 @@ export function emptyTemplates() {
 }
 
 
+function templateView(t) {
+  return {
+    id: t.id,
+    name: t.name,
+    allowedSubagents: Array.isArray(t.allowedSubagents) ? t.allowedSubagents : null,
+    taskRoutes: Array.isArray(t.taskRoutes) ? t.taskRoutes : [],
+    allowSelfSubagent: t.allowSelfSubagent !== false,
+    mainModelNote: str(t.mainModelNote, MAX_MAIN_MODEL_NOTE_LEN),
+    createdAt: t.createdAt ?? null,
+    updatedAt: t.updatedAt ?? null,
+  };
+}
+
+
 export function listTemplates(doc) {
   const all = doc?.templates !== null && typeof doc?.templates === "object" && !Array.isArray(doc.templates)
     ? doc.templates
@@ -567,15 +624,7 @@ export function listTemplates(doc) {
   return Object.values(all)
     .filter((t) => t && typeof t.id === "string")
     .sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")))
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      allowedSubagents: Array.isArray(t.allowedSubagents) ? t.allowedSubagents : null,
-      taskRoutes: Array.isArray(t.taskRoutes) ? t.taskRoutes : [],
-      allowSelfSubagent: t.allowSelfSubagent !== false,
-      createdAt: t.createdAt ?? null,
-      updatedAt: t.updatedAt ?? null,
-    }));
+    .map(templateView);
 }
 
 
@@ -585,15 +634,7 @@ export function getTemplate(doc, id) {
   if (all === null || typeof all !== "object" || Array.isArray(all)) return null;
   const t = all[id];
   if (!t || typeof t.id !== "string") return null;
-  return {
-    id: t.id,
-    name: t.name,
-    allowedSubagents: Array.isArray(t.allowedSubagents) ? t.allowedSubagents : null,
-    taskRoutes: Array.isArray(t.taskRoutes) ? t.taskRoutes : [],
-    allowSelfSubagent: t.allowSelfSubagent !== false,
-    createdAt: t.createdAt ?? null,
-    updatedAt: t.updatedAt ?? null,
-  };
+  return templateView(t);
 }
 
 
@@ -614,13 +655,9 @@ export function upsertTemplate(doc, input) {
 
   const warnings = [];
 
-  const norm = normalizeSession({
-    allowedSubagents: input?.allowedSubagents === undefined ? null : input.allowedSubagents,
-    taskRoutes: input?.taskRoutes === undefined ? [] : input.taskRoutes,
-    allowSelfSubagent: input?.allowSelfSubagent,
-  }, warnings, "模板「" + name + "」");
-  if (norm.allowedSubagents === null && norm.taskRoutes.length === 0 && norm.allowSelfSubagent === true) {
-    return { ok: false, error: "模板是空的（白名单未设置、也没有任何路由）—— 存了也没有意义" };
+  const norm = normalizeSession(input, warnings, "模板「" + name + "」");
+  if (isEmptyConfig(norm)) {
+    return { ok: false, error: "模板是空的，请设置白名单、任务路由或主模型复用选项" };
   }
 
   const now = new Date().toISOString();
@@ -636,6 +673,7 @@ export function upsertTemplate(doc, input) {
     allowedSubagents: norm.allowedSubagents,
     taskRoutes: norm.taskRoutes,
     allowSelfSubagent: norm.allowSelfSubagent,
+    mainModelNote: norm.mainModelNote,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -673,14 +711,19 @@ export function setDefaultTemplate(doc, id) {
 export function applyTemplateToSession(doc, sessionId, id) {
   const tpl = getTemplate(doc, id);
   if (tpl === null) return { ok: false, error: "模板不存在" };
+
+  if (isEmptyConfig(tpl)) {
+    return { ok: false, error: "模板内容为空，未覆盖本对话" };
+  }
   const key = normalizeSessionId(sessionId);
   if (key === null) return { ok: false, error: "缺少 sessionId" };
   const next = JSON.parse(JSON.stringify(doc ?? {}));
   if (next.sessions === null || typeof next.sessions !== "object" || Array.isArray(next.sessions)) next.sessions = {};
   next.sessions[key] = {
-    allowedSubagents: tpl.allowedSubagents,
-    taskRoutes: tpl.taskRoutes,
+    allowedSubagents: tpl.allowedSubagents?.map(m => ({ ...m })) ?? null,
+    taskRoutes: tpl.taskRoutes.map(r => ({ ...r })),
     allowSelfSubagent: tpl.allowSelfSubagent,
+    mainModelNote: tpl.mainModelNote,
     updatedAt: new Date().toISOString(),
   };
   return { ok: true, doc: next };
@@ -688,14 +731,16 @@ export function applyTemplateToSession(doc, sessionId, id) {
 
 
 export function summarizeSession(session) {
-  const s = session ?? { allowedSubagents: null, taskRoutes: [] };
+  const s = session ?? {};
+  const tasks = Array.isArray(s.taskRoutes) ? s.taskRoutes : [];
   return {
-    allowedSubagents: s.allowedSubagents,
+    allowedSubagents: s.allowedSubagents ?? null,
     allowedIsExplicit: Array.isArray(s.allowedSubagents),
-    taskRoutes: s.taskRoutes,
-    taskCount: s.taskRoutes.length,
+    taskRoutes: tasks,
+    taskCount: tasks.length,
 
     allowSelfSubagent: s.allowSelfSubagent !== false,
+    mainModelNote: str(s.mainModelNote, MAX_MAIN_MODEL_NOTE_LEN),
     updatedAt: s.updatedAt ?? null,
   };
 }

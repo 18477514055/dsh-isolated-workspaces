@@ -72,7 +72,7 @@ test('only actionable conflicts allow requests; no success with a missing approv
   session.additions=['mcp:test']
   await act(async()=>button('刷新').props.onClick())
   await act(async()=>button('提交审批申请').props.onClick())
-  assert.match(JSON.stringify(view.toJSON()),/未收到审批编号/)
+  assert.match(JSON.stringify(view.toJSON()),/未收到监测中心编号/)
   assert.doesNotMatch(JSON.stringify(view.toJSON()),/申请已提交到大厅/)
 })
 

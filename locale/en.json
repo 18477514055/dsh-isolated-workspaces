@@ -19,7 +19,7 @@
     "cardDetails": "Workspace Details",
     "cardDetailsDesc": "Inspect ledger summary, recent sessions, allowlists, and disk usage; clone, archive, or delete.",
     "templates": "Create a workspace template",
-    "approvals": "Approvals and history",
+    "approvals": "Monitoring Center",
     "doctor": "Workspace diagnostics",
     "teams": "Team board",
     "settings": "Workspace plugin settings",

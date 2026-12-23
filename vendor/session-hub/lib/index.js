@@ -10,7 +10,8 @@ import * as router from './router/index.js'
 export const name = 'dsh-session-hub'
 export const inject = ['webServer']
 const modules = {gate, prompts, presets, router}
-const keys = [...Object.keys(modules), 'search', 'tags']
+const featureKeys = [...Object.keys(modules), 'search', 'tags']
+const keys = [...featureKeys, 'singleEntry']
 const oldNames = {
   gate: 'dsh-int-tool-visibility-gate', prompts: 'dsh-prompt-palette',
   presets: 'dsh-agent-preset-swap', router: 'dsh-int-model-router', picker: 'dsh-int-model-search'
@@ -43,6 +44,14 @@ function save(file, data) {
     fs.renameSync(tmp,file)
   } finally { fs.rmSync(tmp,{force:true}) }
 }
+function preferences(file) {
+  const saved=read(file)
+  if(saved!==undefined && (saved?.schemaVersion!==1 || !featureKeys.every(k=>typeof saved.features?.[k]==='boolean') ||
+      ('singleEntry' in saved.features && typeof saved.features.singleEntry!=='boolean'))) {
+    throw Error('Invalid configuration')
+  }
+  return Object.fromEntries(keys.map(k=>[k,saved?.features[k]??(k!=='singleEntry')]))
+}
 function favorites(input) {
   const list = Array.isArray(input) ? input : input?.items
   if (!Array.isArray(list) || list.length > 500) return null
@@ -74,15 +83,16 @@ export async function apply(ctx, config = {}) {
     busy = next.catch(() => {})
     return next
   }
-  let features = Object.fromEntries(keys.map(k => [k,true]))
-  let errors = {}, conflicts = {}, storage, file, fav, legacyKey, unavailable = false
+  let features = Object.fromEntries(keys.map(k => [k,k!=='singleEntry']))
+  let errors = {}, conflicts = {}, storage, file, fav, legacyKey, unavailable = false, configError=false, loadedOnce=false
   const snapshot = () => {
     const issues={...errors}
     for (const [key,child] of children) {
       if (child.state === 0) issues[key]='等待宿主服务就绪，请稍后同步设置。'
       if (child.state === 3) issues[key]='模块启动失败，请检查宿主日志。'
     }
-    return {ok:true, version, features:{...features}, errors:issues, conflicts:{...conflicts}, report:storage?.report}
+    return {ok:true, version, features:{...features}, errors:issues, conflicts:{...conflicts}, report:storage?.report,
+      ...(configError ? {configError:'开关配置无法读取，已保留上次状态。修复后点击「同步设置」。'} : {})}
   }
   const warn = (k,e) => ctx.logger?.warn?.(`[${name}] ${k}: ${e?.code ?? e?.name ?? 'error'}`)
   async function stop(k) {
@@ -91,8 +101,7 @@ export async function apply(ctx, config = {}) {
   }
   async function reconcile(force = false) {
     const legacy = runningLegacy(ctx)
-    const changed = legacy.join(',') !== legacyKey
-    if (!force && !changed) return
+    const changed = legacy.join(',') !== legacyKey || unavailable
     if (changed) {
       conflicts = {}
       for (const k of legacy) {
@@ -104,17 +113,27 @@ export async function apply(ctx, config = {}) {
         storage = await inherit(ctx,{...config,skipLegacy:legacy})
         file = path.join(storage.root,'config.json')
         fav = path.join(storage.dirs.picker,'favorites.json')
-        const saved = read(file)
-        if (saved !== undefined) {
-          if (saved?.schemaVersion !== 1 || !keys.every(k=>typeof saved.features?.[k] === 'boolean')) throw Error('Invalid configuration')
-          features = Object.fromEntries(keys.map(k=>[k,saved.features[k]]))
-        }
         unavailable = false
       } catch (e) {
         unavailable = true
         warn('storage',e)
       }
       legacyKey = legacy.join(',')
+    }
+    if (!unavailable) {
+      try {
+        const current=preferences(file)
+        if (!force && !changed && !configError && keys.every(k=>current[k]===features[k])) return
+        features=current
+        configError=false
+        loadedOnce=true
+      } catch(e) {
+        if (!configError) warn('config',e)
+        configError=true
+
+        if (!changed) return
+        if (!loadedOnce) unavailable=true
+      }
     }
     errors = {}
     for (const k of keys) {
@@ -166,10 +185,9 @@ export async function apply(ctx, config = {}) {
     route('settings','POST',async input=>{
       if (!keys.includes(input?.key) || typeof input.enabled!=='boolean') return [400,{error:'无效开关'}]
       await reconcile()
-      if (unavailable) return [503,{error:'数据目录或配置异常，未写入。'}]
-      const next={...features,[input.key]:input.enabled}
+      if (unavailable || configError) return [503,{error:'数据目录或配置异常，未写入。'}]
+      const next={...preferences(file),[input.key]:input.enabled}
       save(file,{schemaVersion:1,features:next})
-      features=next
       await reconcile(true)
       return [200,snapshot()]
     })

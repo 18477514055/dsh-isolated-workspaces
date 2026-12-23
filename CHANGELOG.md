@@ -2,6 +2,30 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.7.0] - 2026-12-23
+
+### 中文
+
+- **桌面补丁 rev.5 · 外部零改盘单插件跳过保底**：当本插件缺失、损坏或独立大厅启动失败（以及使用 `--dsh-official-start` / `DSH_HALL_OFF=1` 启动）时，通过纯内存 Node 24 模块钩子仅跳过 `dsh-isolated-workspaces` 这一项（经官方 `skippedBundles` 通道并兜底短路 ESM import），零修改磁盘 `profiles/desktop/package.json` 且保留台账、会话中枢等其他第三方插件，直接以官方模式启动主界面。
+- **监测中心 & 主界面救援（不依赖 AI 模型）**：原「变更审批与历史中心」更名为「监测中心」，接入独立大厅捕获的主界面启动/运行报错与主端档案损坏告警；内置「主界面救援」面板，支持查看脱敏崩溃日志与 `pnpm.log`、逐项停用/启用单个第三方插件（保护官方核心包、修改前自动备份）以及锁文件与配置备份一键可逆回滚。
+- **空间防主端档案损坏连坐**：主界面 `profiles/desktop/package.json` 或 `cordis.patch.yml` 损坏时，普通与隔离空间跳过覆盖重写，直接沿用空间自身完好的 `profiles/web/` 档案正常启动；大厅目录枚举、监测中心与空间体检同步容错降级。
+- **平级实例与资源中心**：新增快速、详细定制多源合并、模板与复制四种创建入口；增强能力逐空间自选，对外协作三档与入站保护/隐身独立配置；修复官方配置追加行在空间重启后丢失；新增「资源中心」按来源统一管理接入、版本与摘要校验回退，支持兼容 `dsh/instance-scope` 协议的池 MCP 同进程分实例配置与旧共享插件备份迁移。
+- **内置会话中枢同步至 1.3.0**：支持插件工具组、单入口输入栏、路由预览与单次委派思考强度；按当前实例独立判定外置优先、内置兜底。
+- **对等管理与跨空间大对话检索**：独立大厅介导 15 项主端同名对等管理工具，按 `main` / `self` / `<spaceId>` 分开配置并逐次原生弹窗确认；新增后台逐帧 Zstd 大对话检索，支持裸 UUID 跨空间定位、翻页与损坏提示。
+- **空间独立资源分页与在线扩展**：插件、MCP、技能、轻量工具、模型与提供商独立拆页（宽屏上限 1504px），上区主端白名单、下区本空间专属；支持从 DSH 社区目录、npm、MCP Registry 与公开 GitHub 仓库在线搜索安装至当前空间并保留上一版离线回退；`workspace_extensions` 默认作用于当前空间。
+- **能力等效与设置同步加固**：新建空间默认放行 `plugin:*` 并支持显式例外；普通与隔离空间均支持按项、多选或全部插件设置同步；跨端口保留空间布局与语言；修复安全启动、官方连接器热切换与默认开关持久化边界问题。
+
+### English
+
+- **Desktop adapter rev.5 (zero-disk-write single-plugin fallback):** When this plugin is broken/missing, the standalone hall fails to boot, or `--dsh-official-start` / `DSH_HALL_OFF=1` is set, inject a self-contained in-memory Node 24 loader hook to bypass only `dsh-isolated-workspaces` via official `skippedBundles` without editing `profiles/desktop/package.json` or disabling any other third-party plugins.
+- **Monitoring Center & AI-free Main App Rescue:** Renamed Approvals & History to Monitoring Center with main-app failure reporting and a built-in Main App Rescue tab (redacted crash/`pnpm.log` viewer, per-plugin toggle with automatic backups and official-bundle protection, and reversible profile/lockfile backup restore).
+- **Workspaces survive main-profile corruption:** Hardened workspace startup, catalog discovery, Monitoring Center and diagnostics so existing Normal and Isolated workspaces boot from their last valid `profiles/web/` profile without overwriting snapshots when the main desktop profile is damaged.
+- **Peer instances & Resource Center:** Four creation paths, opt-in per-instance enhancements, independent outbound tiers and inbound protection, native settings preservation across restarts, source-qualified Resource Center with digest-verified rollback, `dsh/instance-scope` scoped pool MCP support and legacy shared-plugin migration.
+- **Bundled Session Hub 1.3.0:** Plugin tool groups, optional unified composer entry, route preview and per-delegation reasoning effort; per-instance external-first yielding.
+- **Peer controls & large-history search:** 15 main-equivalent peer tools mediated by the desktop hall with one-time native confirmation; off-thread multi-frame Zstd search by bare UUID or text with pagination.
+- **Dedicated resource pages & online installs:** Separate wide settings pages per resource type (main allowlist above, workspace-only below), online installs from the DSH community index, npm, MCP Registry and public GitHub repositories with offline rollback, and `workspace_extensions` defaulting to the current workspace.
+- **Parity & persistence fixes:** Default `plugin:*` group policy with explicit exclusions, selectable plugin settings sync in both runtime modes, cross-port layout and language persistence, and official connector/settings preservation fixes.
+
 ## [1.5.0] - 2026-12-20
 
 ### English

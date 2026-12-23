@@ -30,6 +30,8 @@ export const name = 'dsh-session-hub-gate'
 export const inject = ['tools', 'systemPrompt', 'webServer']
 
 import {
+  DESCRIBE_TOOL_NAME,
+  isLockedTool,
   UNGROUPED_ID,
   applyGate,
   buildLazyCatalog,
@@ -38,12 +40,7 @@ import {
   resolveToolModes,
 } from './grouping.js'
 import { NEW_SESSION_PREVIEW, StateStore, normalizeSessionId } from './store.js'
-
-
-
-
-
-const DESCRIBE_TOOL_NAME = 'describe_tool'
+import { createOwners } from './owners.js'
 
 
 const LAZY_CATALOG_SECTION = `${name}:lazy-catalog`
@@ -154,8 +151,8 @@ export const apply = (ctx, config) => {
     return live.length > 0 ? live : lastGlobalSchemas
   }
 
-  function allGroupIds() {
-    const ids = groupSchemas(globalSchemasForUI(), store.catalog).groups.map((g) => g.id)
+  function allGroupIds(sessionId) {
+    const ids = groupOf(panelSchemas(sessionId)).groups.map((g) => g.id)
     store.setAllGroupIds(ids)
     return ids
   }
@@ -203,6 +200,28 @@ export const apply = (ctx, config) => {
 
 
   const defCache = new Map()
+  const scopedCache = new WeakMap()
+  const schemaOwner = new WeakMap()
+  function activeDefinitions() {
+    const definitions = new Set(visibleDefinitions(undefined))
+    try {
+      for (const agent of ctx.get?.('agents')?.list?.() ?? []) {
+        for (const d of visibleDefinitions(agent)) definitions.add(d)
+      }
+    } catch {  }
+    return [...definitions]
+  }
+  const owners = createOwners(ctx, activeDefinitions())
+  if (enabled && ctx.registry) attempt('监听插件工具归属', owners.observe)
+
+  function groupOf(schemas) {
+    const packages = new Map()
+    for (const schema of schemas) {
+      const pkg = schemaOwner.get(schema)
+      if (pkg) packages.set(schema.name, pkg)
+    }
+    return groupSchemas(schemas, store.catalog, packages)
+  }
 
   const PROJECT_EMPTY = Object.freeze({ type: 'object', properties: {} })
 
@@ -221,10 +240,13 @@ export const apply = (ctx, config) => {
     }
   }
 
-  function rememberDefinitions(list) {
+  function rememberDefinitions(list, cache = defCache) {
     for (const definition of Array.isArray(list) ? list : []) {
       const projected = projectDefinition(definition)
-      if (projected !== null) defCache.set(projected.name, projected)
+      if (projected === null) continue
+      const pkg = owners.owner(definition)
+      if (pkg) schemaOwner.set(projected, pkg)
+      cache.set(projected.name, projected)
     }
   }
 
@@ -259,10 +281,24 @@ export const apply = (ctx, config) => {
 
 
   function snapshotSchemas(scope) {
-    rememberDefinitions(visibleDefinitions(scope))
-    rememberDefinitions(snapshotSchemasLegacy(scope))
+    const current = visibleDefinitions(scope)
+    const cache = scope ? scopedCache.get(scope) ?? new Map() : defCache
+    if (scope) scopedCache.set(scope, cache)
+
+
+    if (!scope && current.length > 0) cache.clear()
+    rememberDefinitions(snapshotSchemasLegacy(scope), cache)
+    rememberDefinitions(current, cache)
     const out = new Map(defCache)
+    if (scope) for (const [name, schema] of cache) out.set(name, schema)
     return [...out.values()]
+  }
+
+  function panelSchemas(sessionId) {
+    const global = globalSchemasForUI()
+    const norm = normalizeSessionId(sessionId)
+    const agent = norm === null ? null : restrictApi?.findAgent(norm)
+    return agent ? snapshotSchemas(agent) : global
   }
 
 
@@ -313,6 +349,7 @@ export const apply = (ctx, config) => {
 
 
   if (enabled) {
+    globalSchemasForUI()
     installRestrictPath()
     installDescribeTool()
     installAssemblePath()
@@ -387,7 +424,7 @@ export const apply = (ctx, config) => {
           const live = snapshotSchemas(agent)
           const known = restrictApi?.knownNames(agent) ?? new Set(live.map((s) => s.name))
           const byName = new Map(live.map((s) => [s.name, s]))
-          const modes = resolveModes(groupSchemas([...byName.values()], store.catalog), norm)
+          const modes = resolveModes(groupOf(live), norm)
           const found = []
           const missing = []
           for (const n of wanted) {
@@ -533,13 +570,15 @@ export const apply = (ctx, config) => {
       try {
 
 
-        rememberDefinitions(visibleDefinitions(agent))
         const known = knownNames(agent)
         if (known === null) return { ok: false, reason: 'no-tool-registry' }
+        const cache = scopedCache.get(agent)
+        if (cache) for (const n of cache.keys()) if (!known.has(n)) cache.delete(n)
+        const byName = new Map(snapshotSchemas(agent).map(s => [s.name, s]))
         const names = [...known]
-        const registryKey = names.slice().sort().join('\u0000')
+        const registryKey = names.map(n => n + '\u0001' + (schemaOwner.get(byName.get(n)) ?? '')).sort().join('\u0000')
         if (registrationOnly && lastRegistry.get(agent) === registryKey) return { ok: true, reason: 'same-registry' }
-        const grouped = groupSchemas(names.map((name) => ({ name })), store.catalog)
+        const grouped = groupOf(names.map(name => byName.get(name) ?? { name }))
         const modes = resolveModes(grouped, norm)
         const loaded = loadedBySession.get(norm)
         if (loaded) for (const n of loaded) if (!modes.lazy.has(n)) loaded.delete(n)
@@ -616,7 +655,18 @@ export const apply = (ctx, config) => {
     attempt('监听工具注册变更', () => ctx.on('tools/change', () => {
 
 
-      if (!stopping && changing === 0) syncAll(true)
+      if (!stopping && changing === 0) {
+        globalSchemasForUI()
+        syncAll(true)
+      }
+    }))
+    if (ctx.registry) attempt('核对插件工具归属', () => ctx.on('internal/status', fiber => {
+      try {
+        if (!stopping && owners.activated(fiber, activeDefinitions)) {
+          globalSchemasForUI()
+          syncAll(true)
+        }
+      } catch {  }
     }))
 
     attempt('同步现有会话门控', () => syncAll())
@@ -648,7 +698,7 @@ export const apply = (ctx, config) => {
         if (agent) restrictApi.syncAgent(agent, true)
         const oldTools = Array.isArray(out?.tools) ? out.tools : null
         const live = snapshotSchemas(agent ?? undefined)
-        if (live.length > 0) lastGlobalSchemas = live
+        if (!agent && live.length > 0) lastGlobalSchemas = live
         const mounted = agent ? restrictApi.knownNames(agent) : null
 
 
@@ -660,7 +710,7 @@ export const apply = (ctx, config) => {
         const schemas = mountedOrOld
           ? [...mountedOrOld].map((n) => byName.get(n) ?? { name: n })
           : candidates
-        const grouped = groupSchemas(schemas, store.catalog)
+        const grouped = groupOf(schemas)
         const groupIds = grouped.groups.map((g) => g.id)
         const hiddenGroups = store.hiddenGroupsOf(sessionId, groupIds)
         const hiddenToolNames = store.hiddenToolsOf(sessionId)
@@ -801,9 +851,9 @@ export const apply = (ctx, config) => {
             const preview = normalizeSessionId(requestedId) === null && url.searchParams.get('preview') === '1'
             const sessionId = preview ? NEW_SESSION_PREVIEW : requestedId
 
-            const effectiveSchemas = globalSchemasForUI()
+            const effectiveSchemas = panelSchemas(sessionId)
             const sessionSet = sessionSchemasOf(sessionId)
-            const grouped = groupSchemas(effectiveSchemas, store.catalog)
+            const grouped = groupOf(effectiveSchemas)
             const hidden = store.hiddenGroupsOf(sessionId, grouped.groups.map((g) => g.id))
             const hiddenTools = store.hiddenToolsOf(sessionId)
 
@@ -824,7 +874,7 @@ export const apply = (ctx, config) => {
               sessionId: requestedId || null,
 
               sessionKnown: sessionSet !== null,
-              allowedGroups: store.allowedGroupsOf(sessionId),
+              allowedGroups: store.allowedGroupsOf(sessionId, grouped.groups.map(g => g.id)),
               hiddenGroups: [...hidden],
               hiddenTools: [...hiddenTools],
               lazyGroups: [...lazyGroups],
@@ -882,7 +932,7 @@ export const apply = (ctx, config) => {
 
                     loaded: modes.lazy.has(t.name) && loadedSet.has(t.name),
                     mounted: inSession(t.name),
-                    locked: t.name === 'run_code',
+                    locked: isLockedTool(t.name),
                     lastUsedAt: lastUse.get(t.name) ?? null,
                   })),
                   hiddenToolCount: g.toolNames.filter((t) => hiddenTools.has(t.name)).length,
@@ -910,7 +960,7 @@ export const apply = (ctx, config) => {
               json(400, { error: 'missing name' })
               return
             }
-            const found = globalSchemasForUI().find((s) => s?.name === toolName)
+            const found = panelSchemas(sessionId).find((s) => s?.name === toolName)
             if (found === undefined) {
               json(404, { error: 'tool not found', name: toolName })
               return
@@ -937,14 +987,14 @@ export const apply = (ctx, config) => {
             const groupId = typeof body?.groupId === 'string' ? body.groupId : ''
             const toolName = typeof body?.toolName === 'string' ? body.toolName : ''
             const nextHidden = body?.hidden === true
-            allGroupIds()
+            allGroupIds(sessionId)
 
             const snap = lastAssembly.get(normalizeSessionId(sessionId) ?? '__global__')
 
 
             if (toolName !== '') {
-              if (toolName === 'run_code') {
-                json(400, { error: 'run_code 不可隐藏（PTC 模式唯一调用通道）' })
+              if (isLockedTool(toolName)) {
+                json(400, { error: `${toolName} 是调用入口，不可隐藏` })
                 return
               }
               const curTools = store.hiddenToolsOf(sessionId)
@@ -1012,6 +1062,7 @@ export const apply = (ctx, config) => {
 
 
           if (route === '/templates' && req.method === 'GET') {
+            const allGroups = allGroupIds(url.searchParams.get('sessionId'))
             const def = store.defaultTemplateOf()
             json(200, {
               ok: true,
@@ -1020,7 +1071,7 @@ export const apply = (ctx, config) => {
               defaultId: def === null ? null : def.id,
 
               migrated: [],
-              allGroups: allGroupIds(),
+              allGroups,
             })
             return
           }
@@ -1069,13 +1120,14 @@ export const apply = (ctx, config) => {
               json(400, { error: '缺少 sessionId' })
               return
             }
+            const all = allGroupIds(norm)
             const cur = store.entryOf(norm)
 
 
             const r = store.saveTemplate({
               id,
               name: tpl.name,
-              groups: store.allowedGroupsOf(norm) ?? allGroupIds().filter((g) => !store.hiddenGroupsOf(norm).has(g)),
+              groups: store.allowedGroupsOf(norm) ?? all.filter((g) => !store.hiddenGroupsOf(norm).has(g)),
               hiddenTools: [...store.hiddenToolsOf(norm)],
               lazy: [...store.lazyGroupsOf(norm)],
               lazyTools: [...store.lazyToolsOf(norm)],
@@ -1135,7 +1187,7 @@ export const apply = (ctx, config) => {
             const snap = lastAssembly.get(normalizeSessionId(sessionId) ?? '__global__')
 
 
-            const saved = store.applyTemplate(sessionId, tpl.id, allGroupIds())
+            const saved = store.applyTemplate(sessionId, tpl.id, allGroupIds(sessionId))
             if (saved === null) {
               json(404, { error: '模板不存在' })
               return
@@ -1190,13 +1242,13 @@ export const apply = (ctx, config) => {
               return
             }
 
-            if (tools.includes('run_code') || lazyTools.includes('run_code')) {
-              json(400, { error: 'run_code 不可隐藏/按需（PTC 模式唯一调用通道）' })
+            if (tools.some(isLockedTool) || lazyTools.some(isLockedTool)) {
+              json(400, { error: 'run_code 和 describe_tool 是调用入口，不可隐藏/按需' })
               return
             }
 
             const snap = lastAssembly.get(normalizeSessionId(sessionId) ?? '__global__')
-            allGroupIds()
+            allGroupIds(sessionId)
             const saved = store.setModes(sessionId, {
               groups, tools, lazyGroups, lazyTools,
               allowedGroups: body.allowedGroups, knownGroupIds: body.knownGroupIds, legacy: body.legacy === true,

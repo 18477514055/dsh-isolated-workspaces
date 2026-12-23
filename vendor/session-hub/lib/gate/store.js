@@ -15,7 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { UNGROUPED_ID } from './grouping.js'
+import { UNGROUPED_ID, PLUGIN_PREFIX, isLockedTool } from './grouping.js'
 
 
 export const NEW_SESSION_PREVIEW = Symbol('new-session-preview')
@@ -53,7 +53,6 @@ export function appendJsonlSafe(file, record) {
 export function defaultCatalog() {
   return {
     version: 1,
-
 
     plugins: {},
 
@@ -220,7 +219,7 @@ export class StateStore {
         key,
 
         entry: {
-          ...(def.legacy ? { hidden: def.hidden } : { groups: def.groups }),
+          ...(def.legacy ? { hidden: def.hidden } : { groups: def.groups, pluginGroups: def.pluginGroups }),
           hiddenTools: def.hiddenTools,
           lazy: def.lazy,
           lazyTools: def.lazyTools,
@@ -265,16 +264,28 @@ export class StateStore {
   hiddenGroupsOf(sessionId, groupIds = this.groupIds) {
     const { entry } = this.entryOf(sessionId)
     if (Array.isArray(entry?.groups)) {
-      const allow = new Set(entry.groups)
+      const allow = new Set(this.expandGroups(entry, groupIds))
       return new Set(groupIds.filter((g) => g !== UNGROUPED_ID && !allow.has(g)))
     }
     const list = Array.isArray(entry?.hidden) ? entry.hidden : []
     return new Set(list.filter((x) => typeof x === 'string'))
   }
 
-  allowedGroupsOf(sessionId) {
+
+
+
+  expandGroups(entry, ids) {
+    if (!Array.isArray(entry?.groups)) return null
+    const groups = new Set(entry.groups.filter(g => typeof g === 'string'))
+    if (entry.pluginGroups !== true && ![...groups].some(g => g.startsWith(PLUGIN_PREFIX))) {
+      for (const id of ids) if (id.startsWith(PLUGIN_PREFIX) && !Object.hasOwn(this.catalog.plugins, id.slice(PLUGIN_PREFIX.length))) groups.add(id)
+    }
+    return [...groups]
+  }
+
+  allowedGroupsOf(sessionId, ids = this.groupIds) {
     const { entry } = this.entryOf(sessionId)
-    return Array.isArray(entry?.groups) ? [...entry.groups] : null
+    return this.expandGroups(entry, ids)
   }
 
 
@@ -288,7 +299,7 @@ export class StateStore {
   hiddenToolsOf(sessionId) {
     const { entry } = this.entryOf(sessionId)
     const list = Array.isArray(entry?.hiddenTools) ? entry.hiddenTools : []
-    return new Set(list.filter((x) => typeof x === 'string'))
+    return new Set(list.filter((x) => typeof x === 'string' && !isLockedTool(x)))
   }
 
 
@@ -315,7 +326,7 @@ export class StateStore {
   lazyToolsOf(sessionId) {
     const { entry } = this.entryOf(sessionId)
     const list = Array.isArray(entry?.lazyTools) ? entry.lazyTools : []
-    return new Set(list.filter((x) => typeof x === 'string'))
+    return new Set(list.filter((x) => typeof x === 'string' && !isLockedTool(x)))
   }
 
 
@@ -366,7 +377,7 @@ export class StateStore {
 
     const entry = allowGroups === null
       ? { hidden: legacyHidden, hiddenTools: tools, lazy: lazyG, lazyTools: lazyT }
-      : { groups: allowGroups, hiddenTools: tools, lazy: lazyG, lazyTools: lazyT }
+      : { groups: allowGroups, pluginGroups: true, hiddenTools: tools, lazy: lazyG, lazyTools: lazyT }
     const nextState = key === null
       ? { ...this.state, global: entry }
       : { ...this.state, sessions: { ...this.state.sessions, [key]: { ...entry, updatedAt: new Date().toISOString() } } }
@@ -481,15 +492,15 @@ export class StateStore {
     return all
       .filter((t) => t && typeof t.id === 'string')
       .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
-      .map((t) => this._normalizeTemplate(t))
+      .map((t) => this._normalizeTemplate(t, this.groupIds))
   }
 
 
-  getTemplate(id) {
+  getTemplate(id, ids = []) {
     if (typeof id !== 'string' || id === '') return null
     const t = this.templates.templates?.[id]
     if (!t || typeof t.id !== 'string') return null
-    return this._normalizeTemplate(t)
+    return this._normalizeTemplate(t, ids)
   }
 
 
@@ -500,14 +511,15 @@ export class StateStore {
 
 
 
-  _normalizeTemplate(t) {
+  _normalizeTemplate(t, ids) {
     const arr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [])
     const hasAllow = Array.isArray(t.groups)
     return {
       id: t.id,
       name: t.name,
 
-      groups: arr(t.groups),
+      groups: this.expandGroups(t, ids) ?? [],
+      pluginGroups: t.pluginGroups === true,
       tools: arr(t.tools),
 
       lazy: arr(t.lazy),
@@ -543,7 +555,13 @@ export class StateStore {
 
     const now = new Date().toISOString()
 
-    const id = typeof input?.id === 'string' && input.id !== '' ? input.id : `tpl-${Date.now().toString(36)}`
+    let id = input?.id
+    if (typeof id !== 'string' || id === '') {
+      const base = `tpl-${Date.now().toString(36)}`
+      id = base
+
+      for (let i = 1; Object.hasOwn(this.templates.templates, id); i++) id = `${base}-${i}`
+    }
     const existing = this.templates.templates?.[id]
 
     const clean = (v) => [...new Set((v ?? []).filter((x) => typeof x === 'string'))]
@@ -569,16 +587,18 @@ export class StateStore {
 
 
     if (lazy.includes(UNGROUPED_ID)) return { ok: false, error: '模板不能把未归类组设为按需' }
-    if (lazyTools.includes('run_code')) return { ok: false, error: '模板不能把 run_code 设为按需' }
+    if (lazyTools.some(isLockedTool)) return { ok: false, error: '模板不能把 run_code 或 describe_tool 设为按需' }
 
 
     const lazyInAllow = lazy.filter((x) => groups.includes(x))
     const hiddenTools = clean(input?.hiddenTools ?? existing?.hiddenTools)
+    if (hiddenTools.some(isLockedTool)) return { ok: false, error: '模板不能关闭 run_code 或 describe_tool' }
     const next = {
       ...existing,
       id,
       name,
       groups,
+      pluginGroups: true,
       tools: existing?.tools ?? tools,
       hiddenTools,
       lazy: lazyInAllow,
@@ -659,7 +679,7 @@ export class StateStore {
 
 
   applyTemplate(sessionId, id, allGroups) {
-    const tpl = this.getTemplate(id)
+    const tpl = this.getTemplate(id, allGroups)
     if (tpl === null) return null
 
     const r = this.setModes(sessionId, {

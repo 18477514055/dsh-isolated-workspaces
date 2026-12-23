@@ -80,9 +80,10 @@ async function data(promise) {
   return JSON.parse(result.data)
 }
 
-test('21 tools, nested role schemas and both routing guides', async t => {
+test('22 tools, nested role schemas and both routing guides', async t => {
   const { tools } = fixture(t)
-  assert.equal(tools.size, 21)
+  assert.equal(tools.size, 22)
+  assert(tools.has('workspaces_resources'))
   assert.deepEqual([...tools.keys()].sort(), [...MAIN_ORCHESTRATOR_TOOLS].sort())
   const p = tools.get('workspaces_sessions').parameters.properties
   assert.ok(p.action.enum.includes('roles'))

@@ -155,6 +155,7 @@ try {
 
   // 主界面 plugin-data
   writeJson(path.join(mainHome, 'plugin-data', 'demo-plug-a', 'state.json'), { fromMain: true, count: 7 })
+  writeJson(path.join(mainHome, 'plugin-data', 'demo-plug-a', 'settings.json'), { fontSize: 16 })
   writeJson(path.join(mainHome, 'plugin-data', 'dsh-opencode-pool', 'accounts.json'), { accounts: ['acc-1', 'acc-2'] })
 
   // 主界面凭据
@@ -347,8 +348,9 @@ try {
     assert.equal(itemA?.hasPluginData, true)
     assert.equal(itemPool?.assignedPort, 18800)
 
-    // 先只同步 demo-plug-a 的 Cordis 配置 + plugin-data
+    // Even a legacy full request is restricted to portable settings.
     const r1 = syncPluginConfigsFromMain({
+      mode: 'full',
       mainHome,
       space: spIso1,
       pluginIds: ['demo-plug-a'],
@@ -359,11 +361,13 @@ try {
     assert.deepEqual(r1.syncedDataIds, ['demo-plug-a'])
 
     const spaceHome1 = resolveSpaceHome(mainHome, spIso1.id)
-    assert.equal(JSON.parse(fs.readFileSync(path.join(spaceHome1, 'plugin-data', 'demo-plug-a', 'state.json'), 'utf8')).count, 7)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(spaceHome1, 'plugin-data', 'demo-plug-a', 'settings.json'), 'utf8')).fontSize,16)
+    assert.ok(!fs.existsSync(path.join(spaceHome1, 'plugin-data', 'demo-plug-a', 'state.json')))
     assert.ok(!fs.existsSync(path.join(spaceHome1, 'plugin-data', 'dsh-opencode-pool', 'accounts.json')), '未勾选的插件数据不应被同步')
 
     // 再单独同步 dsh-opencode-pool：其 cordis 配置里的 port 必须被强制保护为 18800（绝不被 18765 覆盖）！
     const r2 = syncPluginConfigsFromMain({
+      mode: 'full',
       mainHome,
       space: spIso1,
       pluginIds: ['dsh-opencode-pool'],
@@ -375,7 +379,11 @@ try {
     assert.ok(patchAfter.includes('secretFlag: from-main'), '增量同步第二插件时应保留之前同步的 demo-plug-a 配置')
     assert.ok(patchAfter.includes('probeIntervalMs: 30000'))
     assert.ok(!patchAfter.includes('port: 18765'), '手动同步插件配置必须自动保护防冲突端口不被 18765 覆写')
-    assert.ok(fs.existsSync(path.join(spaceHome1, 'plugin-data', 'dsh-opencode-pool', 'accounts.json')))
+    assert.ok(!fs.existsSync(path.join(spaceHome1, 'plugin-data', 'dsh-opencode-pool', 'accounts.json')))
+    const r3 = syncPluginConfigsFromMain({mainHome,space:spIso1,pluginIds:['dsh-opencode-pool']})
+    assert.equal(r3.preservedIsolatedPorts['dsh-opencode-pool'],18800)
+    assert.equal(r3.filesCopied,0)
+    assert.ok(!fs.readFileSync(path.join(spaceHome1,'profiles','web','cordis.patch.yml'),'utf8').includes('port: 18765'))
   })
 
   await runCase('5. 物理复制插件+外部依赖+Skills+轻量工具免疫主界面修改/卸载 + 主动刷新物理副本', async () => {
@@ -471,7 +479,8 @@ try {
     assert.equal(toIso.ok, true)
     assert.ok(toIso.detachedSharedData.copied.includes('demo-plug-a'), '迁移到隔离模式必须先物理拷贝原共享数据再解绑 Junction')
     assert.equal(fs.lstatSync(sharedLink).isSymbolicLink(), false, '迁移后 plugin-data 应为空间独立真实目录')
-    assert.equal(JSON.parse(fs.readFileSync(path.join(sharedLink, 'state.json'), 'utf8')).count, 7)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(sharedLink, 'settings.json'), 'utf8')).fontSize,16)
+    assert.ok(!fs.existsSync(path.join(sharedLink,'state.json')))
     // 主界面原文件完好无损
     assert.equal(JSON.parse(fs.readFileSync(path.join(mainHome, 'plugin-data', 'demo-plug-a', 'state.json'), 'utf8')).count, 7)
 
@@ -497,7 +506,7 @@ try {
     assert.equal(toNorm.ok, true)
     const backPatch = fs.readFileSync(path.join(migHome, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
     assert.match(backPatch, /isolatedLocalOnly:\s*false/)
-    assert.equal(JSON.parse(fs.readFileSync(path.join(sharedLink, 'state.json'), 'utf8')).count, 7, '切回普通模式不得破坏空间本地数据')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(sharedLink, 'settings.json'), 'utf8')).fontSize,16, '切回普通模式不得破坏空间本地数据')
   })
 
   await runCase('8. 零业务进程共享门禁（verifyMcpProxyToken 拒绝隔离空间）+ SpaceDoctor 隔离专项诊断', async () => {
@@ -596,7 +605,9 @@ try {
       })
       assert.equal(upd.ok, true)
       const aiSpaceHome = resolveSpaceHome(mainHome, parsed.space.id)
-      assert.ok(fs.existsSync(path.join(aiSpaceHome, 'plugin-data', 'demo-plug-a', 'state.json')))
+      assert.equal(JSON.parse(fs.readFileSync(path.join(aiSpaceHome, 'plugin-data', 'demo-plug-a', 'settings.json'))).fontSize,16)
+      assert.ok(!fs.existsSync(path.join(aiSpaceHome, 'plugin-data', 'demo-plug-a', 'state.json')))
+      assert.deepEqual(JSON.parse(upd.data).pluginSync.syncedDataIds,['demo-plug-a'])
     } finally {
       orch.dispose()
     }

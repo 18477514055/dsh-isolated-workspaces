@@ -8,19 +8,22 @@ import { Readable } from 'node:stream'
 import test from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { apply, name } from '../lib/index.js'
+import { safeRemoveDir } from '../lib/fs-utils.js'
+import { WORKSPACE_MANAGEMENT_TOOLS } from '../lib/workspace-skill.js'
 import { resolveSpaceHome } from '../lib/paths.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
 import { scanWorkspaceEvents, resolveWorkspaceEvent } from '../lib/events-center.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-host-audit-'))
+  const temp = fs.realpathSync.native(os.tmpdir())
+  const root = fs.mkdtempSync(path.join(temp, 'dsh-host-audit-'))
   const disposers = []
   t.after(() => {
     for (const dispose of disposers.reverse()) dispose()
-    assert.equal(path.dirname(root), path.resolve(os.tmpdir()))
+    assert.equal(path.dirname(root), temp)
     assert.match(path.basename(root), /^dsh-host-audit-[a-z0-9]+$/i)
-    fs.rmSync(root, { recursive: true, force: true })
+    safeRemoveDir(root)
   })
   const dirs = ['primary', 'extra1', 'extra2', 'relocated'].map(item => {
     const dir = path.join(root, item)
@@ -36,9 +39,10 @@ function fixture(t) {
     env: { A: '1', B: '2' }, ledger: { autoInit: false }, plugins: ['dsh-ledger-memory'],
   })
   const id = space.id
-  function mount(mode) {
+  function mount(mode, tools) {
     const routes = new Map()
     const ctx = {
+      tools,
       profileContext: { home: mainHome },
       get(key) { return this[key] },
       provide(key, value) { this[key] = value },
@@ -50,14 +54,14 @@ function fixture(t) {
       installAnchor: path.join(root, 'mock', 'package.json'),
     })
     disposers.push(dispose)
-    async function call(route, body, expectedStatus = 200) {
+    async function call(route, body, expectedStatus = 200, headers={}) {
       const proxy = route === '/reload-self'
       const prefix = `/${name}` + (proxy ? '/mcp-proxy' : '')
       const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : [])
       req.url = prefix + route
       req.method = body ? 'POST' : 'GET'
       req.socket = { remoteAddress: '127.0.0.1' }
-      req.headers = { 'x-workspace-id': id, 'x-workspace-token': 'fixture' }
+      req.headers = { 'x-workspace-id': id, 'x-workspace-token': 'fixture', 'content-type':'application/json', ...headers }
       let result, status
       await routes.get(prefix)(req, {
         writeHead(code) { status = code }, end(raw) { result = JSON.parse(raw) },
@@ -70,6 +74,17 @@ function fixture(t) {
   }
   return { id, dirs, registry, mount }
 }
+
+test('空间 Host 注入在线服务，八个管理工具与共享主端隔离', t => {
+  const { mount } = fixture(t)
+  const names = new Set()
+  const tools = { register(spec) { names.add(spec.name); return ()=>names.delete(spec.name) } }
+  mount('main',tools)
+  assert.ok(!names.has('workspace_online_extensions'))
+  mount('space',tools)
+  assert.ok(names.has('workspace_online_extensions'))
+  for (const key of WORKSPACE_MANAGEMENT_TOOLS) assert.ok(names.has(key),key)
+})
 
 test('活动探测覆盖第零序号回合、会话任务及重复的无主任务', async t => {
   const { ctx, call } = fixture(t).mount('space')
@@ -145,6 +160,8 @@ test('保存白名单保留模型参数，显式清空仍然生效', async t => 
   const { id, registry, mount } = fixture(t)
   const { call } = mount('space')
   const models = { allowed: ['a/b'], defaultModel: 'a/b', allowSubagentOtherModels: false, subagentAllowedModels: [] }
+  await call('/space-settings',{patch:{models}},403,{'sec-fetch-site':'cross-site'})
+  await call('/space-settings',{patch:{models}},403,{'content-type':'text/plain'})
   const saved = await call('/space-settings', { patch: { models } })
   assert.equal(saved.needsReload, false)
   assert.deepEqual(registry.get(id).models.defaultParams, { temperature: 0.4 })

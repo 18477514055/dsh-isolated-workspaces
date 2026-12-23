@@ -17,12 +17,6 @@
 
 
 
-
-
-
-
-
-
 export const name = 'dsh-session-hub-presets'
 export const inject = ['webServer']
 
@@ -43,6 +37,7 @@ const MAX_BODY = 64 * 1024
 
 const BUILTIN_NAMES = {
   standard: '标准模式',
+  chat: '聊天模式',
   ptc: 'PTC 模式',
   minimal: '极简模式',
   cordis: '创造模式',
@@ -240,6 +235,11 @@ export function apply(ctx, config = {}) {
       try { current = reg.presetForSession(agent.session) } catch { current = null }
       if (!current) {
 
+        try { current = reg.composedPreset?.(agent.ctx) } catch {  }
+        if (current) source = 'composed'
+      }
+      if (!current) {
+
         const cold = await readColdPreset(sessionId)
         current = cold.id
         source = cold.source
@@ -303,10 +303,6 @@ export function apply(ctx, config = {}) {
     const agent = findAgent(sessionId)
     const reason = blocked(agent)
     if (reason) return reason
-    if (typeof reg.mount !== 'function' && typeof reg.recompose !== 'function') {
-      return { ok: false, code: 'no-mount', message: '当前内核没有可用的预设挂载服务' }
-    }
-
 
     if (typeof agent.runMaintenance === 'function') {
       try {
@@ -318,8 +314,28 @@ export function apply(ctx, config = {}) {
     return commitSwitch(reg, agent, sessionId, presetId)
   }
 
+  function officiallySelectable(session, recorded) {
+    try {
+      const snapshot = ctx.get?.('sessionProjections')?.getProjections?.(session, ['agentPresetSelectable'])
+      const selectable = snapshot?.values?.agentPresetSelectable
+      if (!snapshot?.error && typeof selectable === 'boolean') return selectable
+    } catch {  }
+
+    return !recorded || !(agentsService()?.turnBoundaryOf?.(session)?.lastTurn > 0)
+  }
+
   async function commitSwitch(reg, agent, sessionId, presetId, signal) {
-    const before = reg.presetForSession?.(agent.session) ?? reg.composedPreset?.(agent.ctx) ?? reg.defaultId
+    const recorded = reg.presetForSession?.(agent.session)
+    if (typeof reg.select === 'function' && officiallySelectable(agent.session, recorded)) {
+
+      const current = await reg.select(agent, presetId)
+      if (current !== presetId) return { ok: false, code: 'wrong-preset', message: '官方返回的预设与请求不一致' }
+      return { ok: true, mode: 'live', current }
+    }
+    if (typeof reg.mount !== 'function' && typeof reg.recompose !== 'function') {
+      return { ok: false, code: 'no-mount', message: '当前内核没有可用的预设挂载服务' }
+    }
+    const before = recorded ?? reg.composedPreset?.(agent.ctx) ?? reg.defaultId
     if (!before || typeof agent.session.append !== 'function') {
       return { ok: false, code: 'not-ready', message: '当前会话尚未就绪，暂不切换' }
     }

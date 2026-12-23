@@ -14,6 +14,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 // Model the portion of the host picker touched by the private client. No
 // desktop connection, real localStorage, global module registry or network.
 class Element extends EventTarget {
+  style = {}
   dataset = {}
   children = []
   value = ''
@@ -27,6 +28,7 @@ class Element extends EventTarget {
   querySelector() { return null }
   querySelectorAll() { return [] }
   setAttribute(name, value) { this[name] = value }
+  getAttribute(name) { return this[name] ?? null }
   removeAttribute(name) { delete this[name] }
   hasAttribute(name) { return Object.hasOwn(this, name) }
   toggleAttribute(name, on) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name) }
@@ -50,7 +52,7 @@ async function fixture(t, saved, language = 'zh-CN') {
   })
   list.querySelectorAll = selector => selector.startsWith(':scope') ? sections : []
   list.parentNode = card
-  list.before = node => card.append(node)
+  list.before = node => { node.parentNode = card; card.append(node) }
   card.querySelector = selector => selector.startsWith(':scope') ? list : null
   const document = Object.assign(new Element(), {
     head: new Element(), body: new Element(), documentElement: new Element(),
@@ -65,24 +67,28 @@ async function fixture(t, saved, language = 'zh-CN') {
   const localStorage = { getItem: k => k === 'dsh-workspaces/lang' ? saved : null, setItem() {} }
   const window = Object.assign(new EventTarget(), { localStorage, innerWidth: 1200, innerHeight: 800 })
   const state = {
-    ok: true, features: { gate: true, prompts: true, presets: true, router: true, search: true, tags: true },
+    ok: true, features: { gate: true, prompts: true, presets: true, router: true, search: true, tags: true, singleEntry: false },
     report: { copied: 2, errors: 0, modules: { gate: { status: 'imported', copied: 2 } } },
     errors: {}, conflicts: {},
   }
   async function fetch(url, init) {
     calls.push({ url, init })
+    if (url === '/dsh-session-hub/settings' && init?.body) {
+      const { key, enabled } = JSON.parse(init.body)
+      state.features = { ...state.features, [key]: enabled }
+    }
     const data = url === '/dsh-session-hub/state' || url === '/dsh-session-hub/settings' ? state : {
       ok: true, current: 'standard', presets: [{ id: 'standard', name: '标准模式' }, { id: 'custom', name: '模型搜索' }],
       canSwitchLive: false, switchBlocked: '请先打开并恢复这个会话',
-      session: {}, fromTemplate: { name: '个人模板' }, templates: [], items: [],
+      sessionId: 'demo', session: {}, effective: { taskRoutes: [], allowedSubagents: null }, fromTemplate: { name: '个人模板' }, templates: [], items: [],
       groups: [{ id: 'ungrouped', kind: 'ungrouped', label: '未归类', locked: true, toolCount: 1, mountedCount: 1 }], totalTools: 1,
-      chosen: { provider: 'Example', model: 'test' }, matched: { keyword: 'test', reason: '关键词命中' }, why: '命中路由，且在本会话白名单内',
+      chosen: { provider: 'Example', model: 'test', reasoningEffort: 'high' }, matched: { keyword: 'test', reason: '关键词命中' }, why: '命中任务路由：关键词命中',
     }
     return { ok: true, json: async () => data, text: async () => JSON.stringify(data) }
   }
   const factory = runInNewContext(code.replace('export default entry.factory;', 'entry.factory;'), {
     document, window, localStorage, navigator: { language }, fetch, console, setTimeout, clearTimeout,
-    AbortController, AbortSignal, MutationObserver: class { observe() {} disconnect() {} },
+    AbortController, AbortSignal, MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
   })
   const ctx = {
     slots: {
@@ -102,7 +108,8 @@ async function fixture(t, saved, language = 'zh-CN') {
     assert.equal(getEventListeners(window, 'storage').length, 0)
   })
   await tick()
-  assert.equal(slots.size, 5)
+  assert.equal(slots.size, 2)
+  assert.ok(slots.has('dsh-session-hub-bar'))
   const props = { sessionId: 'demo', t: () => 'wrong-host-language' }
   await act(async () => {
     view = create(React.createElement(React.Fragment, null, ...[...slots.values()].map(({ component, meta }) =>
@@ -116,9 +123,9 @@ test('private Session Hub uses the saved language and updates open panels in pla
   const { slots, view, elements, change, calls, dump } = await fixture(t, 'en')
   const hub = slots.get('dsh-session-hub').meta
   assert.equal(hub.label, 'Session Hub')
-  assert.equal(view.root.findAllByProps({ role: 'switch' }).length, 6)
+  assert.equal(view.root.findAllByProps({ role: 'switch' }).length, 7)
   for (const text of ['Session tools', 'Tool visibility', 'Prompt palette', 'Preset switcher', 'Subagent model routing', 'Model search', 'Tags and favorites', 'Files copied: 2, errors: 0', 'Standard', 'Prompts']) assert.ok(dump().includes(text), text)
-  assert.doesNotMatch(dump(), /\p{Script=Han}|wrong-host-language/u)
+  assert.deepEqual([...new Set(dump().match(/\p{Script=Han}+|wrong-host-language/gu) || [])], [])
   const field = elements.find(el => el.type === 'search')
   const provider = elements.find(el => el.textContent === 'Example 1')
   const star = elements.find(el => el.className === 'sh-picker-star')
@@ -129,26 +136,39 @@ test('private Session Hub uses the saved language and updates open panels in pla
   const triggers = view.root.findAllByType('button').filter(node => node.props['aria-haspopup'])
   assert.equal(triggers.length, 4)
   await act(async () => { for (const button of triggers) button.props.onClick() })
-  for (const text of ['Search tool names or descriptions', '1 tool · Always on', 'Uncategorized', 'Search prompts…', 'Open and restore this session first', 'Task routes', 'Inheriting default template “个人模板”', '模型搜索']) assert.ok(dump().includes(text), text)
+  for (const text of ['Search plugins, MCP, tool names or descriptions', '1 tool · Always on', 'Uncategorized', 'Search prompts…', 'Open and restore this session first', 'Task routes', 'Inheriting default template “个人模板”', '模型搜索']) assert.ok(dump().includes(text), text)
   await act(async () => view.root.findAllByType('button').find(node => node.children[0] === 'Test').props.onClick())
-  assert.match(dump(), /matched: test, keyword/)
-  assert.match(dump(), /Route matched and the model is on the session allowlist/)
+  assert.ok(dump().includes('Matched: Example/test · Reasoning effort: high (test)'))
+  assert.ok(dump().includes('Task route matched: keyword'))
   const draft = view.root.findByProps({ className: 'dshhubpp-textarea' })
   await act(async () => draft.props.onChange({ target: { value: '草稿：模型搜索' } }))
   const before = calls.length
   await change('zh')
   assert.equal(hub.label, '会话中枢')
-  for (const text of ['会话工具', '工具可见性门控', '搜索提示词…', '标准模式', '当前继承默认模板「个人模板」', '已复制 2 个文件，0 个错误']) assert.ok(dump().includes(text), text)
+  for (const text of ['会话工具', '工具可见性门控', '搜索提示词…', '标准模式', '继承默认模板「个人模板」', '已复制 2 个文件，0 个错误']) assert.ok(dump().includes(text), text)
   assert.equal(field['aria-label'], '搜索模型、ID 或提供方')
   assert.match(provider.title, /转到标签/)
   assert.match(star['aria-label'], /加入收藏/)
-  assert.match(dump(), /命中路由，且在本会话白名单内/)
+  assert.ok(dump().includes('命中任务路由：关键词命中'))
   await change('en')
   assert.equal(field.value, 'test query')
   assert.equal(field['aria-label'], 'Search models, IDs or providers')
   assert.equal(draft.props.value, '草稿：模型搜索')
   assert.equal(calls.length, before, 'language switches do not refetch, save or remount')
-  assert.doesNotMatch(dump().replaceAll('草稿：模型搜索', '').replaceAll('模型搜索', '').replaceAll('个人模板', ''), /\p{Script=Han}|wrong-host-language/u)
+  assert.deepEqual([...new Set(dump().replaceAll('草稿：模型搜索', '').replaceAll('模型搜索', '').replaceAll('个人模板', '').match(/\p{Script=Han}+|wrong-host-language/gu) || [])], [])
+})
+
+test('single entry keeps all four tools and follows the workspace language', async t => {
+  const { view, slots, change } = await fixture(t, 'en')
+  await act(async () => view.root.findAllByProps({ role: 'switch' }).at(-1).props.onClick())
+  const launch = view.root.findByProps({ className: 'sh-launch' })
+  assert.equal(launch.props.title, 'Session Hub')
+  await act(async () => launch.props.onClick({detail:1}))
+  assert.equal(launch.props['aria-expanded'], true)
+  assert.equal(view.root.findAllByProps({ role: 'menuitem' }).length, 4)
+  await change('zh')
+  assert.equal(launch.props.title, '会话中枢')
+  assert.equal(slots.get('dsh-session-hub-bar').meta.label, '会话中枢')
 })
 
 test('saved Chinese overrides browser language; unknown events are ignored', async t => {

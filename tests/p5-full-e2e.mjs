@@ -177,7 +177,7 @@ fs.writeFileSync(
 )
 fs.writeFileSync(
   path.join(mainHome, 'profiles', 'desktop', 'package.json'),
-  JSON.stringify({ name: 'mock-desktop', dependencies: { 'dsh-session-hub': '1.1.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app','dsh-session-hub'] } } }),
+  JSON.stringify({ name: 'mock-desktop', dependencies: { 'dsh-session-hub': '1.3.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app','dsh-session-hub'] } } }),
   'utf8',
 )
 fs.writeFileSync(path.join(dirExtra, 'AGENTS.md'), '# Extra Repo Rules\nFollow strict typing.\n', 'utf8')
@@ -276,11 +276,13 @@ try {
   assert.equal(hubRes.status, 200, '内置中枢必须真的挂载')
   const hub = await hubRes.json()
   assert.equal(hub.ok, true)
-  assert.deepEqual(Object.keys(hub.features).sort(), ['gate', 'presets', 'prompts', 'router', 'search', 'tags'])
+  assert.deepEqual(Object.keys(hub.features).sort(), ['gate', 'presets', 'prompts', 'router', 'search', 'singleEntry', 'tags'])
+  assert.equal(hub.features.singleEntry, false)
   assert.deepEqual(hub.errors, {})
   const bundle = await fetch(`${started.origin}/dsh-isolated-workspaces/session-hub.mjs`, { headers: { cookie } })
   assert.match(bundle.headers.get('content-type'), /javascript/)
-  assert.match(await bundle.text(), /export default entry.factory/)
+  const hubClient = await bundle.text()
+  for (const part of ['export default entry.factory', 'dsh-session-hub-bar', 'singleEntry', 'reasoningEffort']) assert.ok(hubClient.includes(part), part)
   const roleList = await apiPost('/roles', { action: 'list' })
   assert.equal(roleList.hubMode, 'builtin')
   assert.equal(roleList.spaceId, 'ws-e2e')
@@ -378,7 +380,8 @@ try {
     config: { installAnchor: install.installAnchor },
   })
   try {
-    assert.equal(tools.size, 21)
+    assert.equal(tools.size, 22)
+    assert(tools.has('workspaces_resources'))
     assert(tools.has('workspaces_secret_input'))
     const library = await tools.get('workspaces_sessions').execute({action:'roles',roleAction:'list'}, {})
     assert.equal(JSON.parse(library.data).revision, 0)

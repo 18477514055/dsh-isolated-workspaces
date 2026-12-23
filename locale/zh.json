@@ -19,7 +19,7 @@
     "cardDetails": "查看各工作空间详情页",
     "cardDetailsDesc": "查看台账概览、最近会话、白名单与磁盘占用，执行克隆、归档或删除。",
     "templates": "创建工作空间模板",
-    "approvals": "变更审批与历史中心",
+    "approvals": "监测中心",
     "doctor": "空间体检医生",
     "teams": "跨空间团队看板",
     "settings": "工作空间总设置",

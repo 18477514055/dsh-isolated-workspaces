@@ -54,6 +54,7 @@ import {
   defaultTemplateOf,
   DOC_VERSION,
 } from "./routes.js";
+import { modelEfforts, validateEffort } from './effort.js';
 
 
 export const name = PKG_NAME;
@@ -74,7 +75,7 @@ const DEFAULT_TOOL_NAME = "delegate";
 
 
 
-const BUILD_TAG = "session-hub-0.3-activation";
+const BUILD_TAG = "session-hub-1.3.0-template-sync";
 
 
 
@@ -179,7 +180,7 @@ export function apply(ctx, config) {
 
 
   function emptySession() {
-    return { allowedSubagents: null, taskRoutes: [], allowSelfSubagent: true, updatedAt: null };
+    return { allowedSubagents: null, taskRoutes: [], allowSelfSubagent: true, mainModelNote: '', updatedAt: null };
   }
 
 
@@ -191,6 +192,11 @@ export function apply(ctx, config) {
     const key = normalizeSessionId(sessionId);
     if (key === null) return emptySession();
     return Object.hasOwn(cache.doc.sessions, key) ? cache.doc.sessions[key] : emptySession();
+  }
+
+
+  function staleSession(body) {
+    return Object.hasOwn(body, "expectedUpdatedAt") && body.expectedUpdatedAt !== sessionOf(body.sessionId).updatedAt;
   }
 
 
@@ -289,7 +295,6 @@ export function apply(ctx, config) {
 
 
 
-
   function ownRouteOf(agent) {
     if (agent === undefined || agent === null) return null;
 
@@ -327,7 +332,7 @@ export function apply(ctx, config) {
     const sid = sessionIdOf(agent);
     if (sid === "") return { sessionId: "", session: emptySession(), inheritedFrom: "" };
     const own = sessionOf(sid);
-    const hasOwn = own.taskRoutes.length > 0 || own.allowedSubagents !== null || own.allowSelfSubagent === false;
+    const hasOwn = own.taskRoutes.length > 0 || own.allowedSubagents !== null || own.allowSelfSubagent === false || !!own.mainModelNote;
     if (hasOwn) return { sessionId: sid, session: own, inheritedFrom: "" };
 
 
@@ -339,6 +344,7 @@ export function apply(ctx, config) {
           allowedSubagents: def.allowedSubagents,
           taskRoutes: def.taskRoutes,
           allowSelfSubagent: def.allowSelfSubagent,
+          mainModelNote: def.mainModelNote,
           updatedAt: def.updatedAt,
         },
         inheritedFrom: "",
@@ -354,9 +360,57 @@ export function apply(ctx, config) {
     return { sessionId: sid, session: own, inheritedFrom: "" };
   }
 
-  function promptFor(session) {
-    if (!promptInstalled.ok || !toolInstalled.ok || session.allowedSubagents?.length === 0) return "";
-    return renderRouteTable(session, { toolName });
+
+  const capabilities=new Map();
+  const keyOf=m=>JSON.stringify([m.provider,m.model]);
+  function capabilitiesFor(route,force=false) {
+    const key=keyOf(route),prior=capabilities.get(key);
+    if(prior?.pending || (!force && prior?.until>Date.now()))return prior.pending ?? Promise.resolve(prior.data);
+    const entry={data:prior?.data};
+    entry.pending=modelEfforts(ctx,route).catch(()=>({effortKnown:false,efforts:[]})).then(data=>{
+      entry.pending=null;entry.data=data;entry.until=Date.now()+(data.effortKnown?60000:10000);return data;
+    });
+    if(capabilities.size>=1024)capabilities.delete(capabilities.keys().next().value);
+    capabilities.set(key,entry);
+    return entry.pending;
+  }
+  function candidates(session,mainModel) {
+    const rows=session.allowedSubagents ?? [...session.taskRoutes,mainModel];
+    return [...new Map(rows.filter(m=>m && (session.allowSelfSubagent!==false || !mainModel || !sameModel(m,mainModel))).map(m=>[keyOf(m),m])).values()];
+  }
+  function promptFor(session,agent) {
+    if (!promptInstalled.ok || !toolInstalled.ok) return "";
+    const mainModel=ownRouteOf(agent);
+    const models=candidates(session,mainModel).map((m,i)=>{
+      const hit=capabilities.get(keyOf(m));
+      if (i<8 && (!hit || hit.until<Date.now())) void capabilitiesFor(m);
+      return {provider:m.provider,model:m.model,...(hit?.until>Date.now()?hit.data:{})};
+    });
+    return renderRouteTable(session, { toolName,mainModel,models });
+  }
+
+  function decide(session,own,task,args={}) {
+    const provider=String(args.provider??'').trim(), model=String(args.model??'').trim();
+    const explicit=!!(provider && model);
+    const hit=pickRoute(session.taskRoutes,task);
+    const route=explicit?{provider,model}:hit?.route;
+    const matchedRoute=hit && route && sameModel(route,hit.route) ? hit:null;
+    const allowed=session.allowedSubagents;
+    const allowEntry=route && allowed?.find(m=>sameModel(m,route));
+    const effort=args.reasoning_effort?.trim() || matchedRoute?.route.reasoningEffort || allowEntry?.reasoningEffort;
+    const chosen=route?{provider:route.provider,model:route.model,...(effort?{reasoningEffort:effort}:{})}:null;
+    const result={chosen,matched:matchedRoute?{keyword:matchedRoute.matched,reason:matchedRoute.reason}:null};
+    const reject=why=>({...result,permitted:false,why});
+    if (!!provider!==!!model)return reject('provider 和 model 必须成对传入。');
+    if (allowed?.length===0)return reject('白名单为空，本会话不允许使用模型进行委派。');
+    if (!chosen)return reject('未命中路由，不会自动派给主模型。请权衡候选模型后主动选择，明确传入 provider 和 model。');
+    if (allowed && !allowEntry)return reject('本会话不允许使用模型 '+routeKey(chosen.provider,chosen.model)+'，请从白名单中选择。');
+    if (!own && (!explicit || session.allowSelfSubagent===false))return reject('无法确认当前主模型，暂不自动派发。请检查会话模型选择。');
+    if (own && sameModel(own,chosen)) {
+      if (session.allowSelfSubagent===false)return reject('已关闭「允许模型指定自己作为子代理」，禁止复用主模型。');
+      if (!explicit)return reject('命中主模型同款，不会自动自派。请权衡后显式传入 provider 和 model。');
+    }
+    return {...result,permitted:true,why:explicit?'主对话明确选择模型':'命中任务路由：'+hit.reason};
   }
 
 
@@ -442,6 +496,24 @@ export function apply(ctx, config) {
         }
         out.push({ provider: id, models });
       }
+
+
+      const all=out.flatMap(p=>p.models.map(m=>[p.provider,m]));
+      for(const [provider,m] of all){
+        const hit=capabilities.get(keyOf({provider,model:m.id}));
+        Object.assign(m,(!force && hit?.until>Date.now())?hit.data:{effortKnown:false,efforts:[]});
+      }
+      const queue=all.length<=24?all:[];
+      const end=Date.now()+1000;
+      let cursor=0;
+      const worker=async()=>{
+        while(cursor<queue.length && Date.now()<end && !lifetime.signal.aborted){
+          const [provider,entry]=queue[cursor++];
+          const caps=await capabilitiesFor({provider,model:entry.id},force);
+          Object.assign(entry,caps);
+        }
+      };
+      await Promise.all(Array.from({length:Math.min(queue.length,6)},worker));
       providerChoices.cached = out;
       providerChoices.error = null;
       providerChoices.at = now;
@@ -482,10 +554,10 @@ export function apply(ctx, config) {
         name: toolName,
         host: "independent",
         description:
-          "Delegate a self-contained task to a subagent, using THIS conversation's own task routes. " +
-          "Pass `task` as a short description of the work; the router matches it against this conversation's route table " +
-          "(exact match beats keyword match, longer keyword beats shorter, `*` is the fallback) and runs the child on the routed model. " +
-          "Without a matching route the child inherits this conversation's own model. " +
+          "Before each delegation, compare the available models and the user's descriptions for suitability, cost and speed. " +
+          "Choose provider + model and reasoning_effort independently per teammate, even for two calls to the same model. " +
+          "If effort IDs are unknown, first pass inspect_only=true and the explicit provider + model to check supported IDs without starting a child. " +
+          "Never default to yourself. Only reuse the main model by explicit choice when allowed. No match never auto-inherits. " +
           "The child does NOT see this conversation's history, so the prompt must be self-contained.",
         parameters: {
           type: "object",
@@ -496,10 +568,11 @@ export function apply(ctx, config) {
                 "Short description of the work, used to pick the route (for example \"translate document\" or \"search code\"). " +
                 "Reuse the exact wording from the route table shown in the system prompt when one applies.",
             },
-            prompt: { type: "string", description: "The complete, self-contained task for the child agent." },
+            prompt: { type: "string", description: "The complete, self-contained task for the child agent. For inspect_only use 'check efforts'." },
+            inspect_only: { type: "boolean", description: "True: check the selected candidate's effort IDs only. No child is launched. Omit this field to delegate." },
             provider: { type: "string", description: "Optional explicit provider route, overriding the routed one. Must also pass model." },
             model: { type: "string", description: "Optional explicit model id, overriding the routed one. Must also pass provider." },
-            reasoning_effort: { type: "string", description: "Optional reasoning effort for the child (for example low, medium, high)." },
+            reasoning_effort: { type: "string", minLength:1,maxLength:60,description: "Choose a supported effort ID for THIS teammate. Overrides the matching task default for this call alone. Omit for models without such a control." },
             max_tokens: { type: "number", description: "Optional positive token ceiling for the child." },
             label: { type: "string", description: "Optional short display label for this run." },
           },
@@ -513,6 +586,9 @@ export function apply(ctx, config) {
               stopReason: { type: "string", description: "Terminal stop reason of the child run." },
               provider: { type: "string", description: "Provider route actually used." },
               model: { type: "string", description: "Model id actually used." },
+              reasoningEffort: { type:'string',description:'Effort requested for this child; absent if unspecified.' },
+              effortKnown: { type: 'boolean', description: 'Whether exact capabilities are available in inspection mode.' },
+              efforts: { type: 'array', items: { type: 'string' }, description: 'Supported effort IDs in inspection mode.' },
               routeMatched: { type: "string", description: "The route keyword that matched, or empty when none did." },
               routeReason: { type: "string", description: "Why that route matched (or why none did)." },
             },
@@ -520,7 +596,7 @@ export function apply(ctx, config) {
           },
           render: (args, value) => {
             const v = value ?? {};
-            const tag = v.provider && v.model ? " [" + v.provider + "/" + v.model + "]" : "";
+            const tag = v.provider && v.model ? " [" + v.provider + "/" + v.model + (v.reasoningEffort?' · '+v.reasoningEffort:'') + "]" : "";
             const why = v.routeMatched ? " via route \"" + v.routeMatched + "\"" : v.routeReason ? " (" + v.routeReason + ")" : "";
             return [{ type: "text", text: toolName + tag + why + " -> " + String(v.stopReason ?? "?") + "\n\n" + String(v.output ?? "") }];
           },
@@ -543,60 +619,34 @@ export function apply(ctx, config) {
           lifetime.signal.throwIfAborted();
           if (refresh().error) throw new Error(cache.error);
           const effective = effectiveFor(exec?.agent);
-          const session = effective.session;
-
-
-          let chosen = null;
-          let matched = "";
-          let reason = "";
-          const argProvider = typeof args?.provider === "string" ? args.provider.trim() : "";
-          const argModel = typeof args?.model === "string" ? args.model.trim() : "";
-          if (argProvider !== "" || argModel !== "") {
-            if (argProvider === "" || argModel === "") throw new Error("delegate: `provider` and `model` must be given together");
-            chosen = { provider: argProvider, model: argModel, origin: "工具显式指定" };
-          } else {
-
-            const hit = pickRoute(session.taskRoutes, task !== "" ? task : promptText.slice(0, 200));
-            if (hit !== null) {
-              chosen = { provider: hit.route.provider, model: hit.route.model, reasoningEffort: hit.route.reasoningEffort, origin: "任务路由" };
-              matched = hit.matched;
-              reason = hit.reason;
-            } else {
-              reason = "没有命中任何路由";
-            }
+          if (args.inspect_only !== undefined && typeof args.inspect_only !== 'boolean') throw Error(toolName+': inspect_only 必须为布尔值');
+          if (args.inspect_only && !(args.provider && args.model)) throw Error(toolName+': 查询档位须明确指定 provider 和 model。');
+          for (const k of ["provider","model","reasoning_effort"]) {
+            if (args[k] !== undefined && (typeof args[k] !== "string" || !args[k].trim())) throw Error("delegate: invalid "+k);
           }
-
-
-
-
-          const allowed = session.allowedSubagents;
-          if (chosen !== null && Array.isArray(allowed)) {
-            const ok = allowed.some((m) => sameModel(m, chosen));
-            if (!ok) {
-              throw new Error(
-                "delegate: 本会话不允许使用模型 " + routeKey(chosen.provider, chosen.model) +
-                "（路由来源：" + chosen.origin + "）。本会话允许的是：" +
-                (allowed.length === 0 ? "（空 —— 只允许继承本会话自己的模型）" : allowed.map((m) => routeKey(m.provider, m.model)).join("、")),
-              );
+          const decision=decide(effective.session,ownRouteOf(exec?.agent),task || promptText.slice(0,200),args);
+          if (!decision.permitted) throw Error(toolName+": "+decision.why);
+          const {chosen}=decision;
+          const matched=decision.matched?.keyword ?? "";
+          const reason=decision.why;
+          const parent = exec?.agent;
+          if (parent === undefined || parent === null) throw new Error("delegate: 这次调用没有关联的会话，无法委派");
+          const recheck = () => {
+            lifetime.signal.throwIfAborted();
+            exec.signal?.throwIfAborted();
+            if (refresh().error) throw Error(cache.error);
+            const latest=decide(effectiveFor(parent).session,ownRouteOf(parent),task || promptText.slice(0,200),args);
+            if (!latest.permitted || JSON.stringify(latest.chosen)!==JSON.stringify(chosen)) {
+              throw Error(toolName+': '+(latest.permitted?'路由在委派前发生变化，请重新选择。':latest.why));
             }
+          };
+          if (args.inspect_only) {
+            const {provider,model}=chosen;
+            const {effortKnown,efforts}=await capabilitiesFor(chosen,true);
+            recheck();
+            const info=!effortKnown?'暂未查到可选档位，请勿猜测。':efforts.length?'支持的 reasoning_effort：'+efforts.join('、'):'没有可选档位，请省略 reasoning_effort。';
+            return {provider,model,effortKnown,efforts,stopReason:'completed',output:'仅查询，未启动子代理。'+info};
           }
-
-
-
-
-
-          if (chosen !== null && session.allowSelfSubagent === false) {
-            const own = ownRouteOf(exec?.agent);
-            if (own !== null && sameModel(own, chosen)) {
-              throw new Error(
-                "delegate: 本会话已关闭「允许模型指定自己作为子代理」，而 " +
-                routeKey(chosen.provider, chosen.model) +
-                " 正是本会话正在用的模型（路由来源：" + chosen.origin + "）。" +
-                "改法：① 换一个别的模型；② 或在本对话的面板里重新打开这个开关。",
-              );
-            }
-          }
-
           const subagents = ctx.get("subagents");
 
 
@@ -606,9 +656,6 @@ export function apply(ctx, config) {
           if (!canStart) {
             throw new Error("delegate: 内核没有提供可用的 subagents 启动接口，无法启动子代理");
           }
-          const parent = exec?.agent;
-          if (parent === undefined || parent === null) throw new Error("delegate: 这次调用没有关联的会话，无法委派");
-
 
 
           const providerName = cfg.subagentProvider ?? "spawn";
@@ -621,13 +668,13 @@ export function apply(ctx, config) {
             );
           }
 
-          const inherited = ownRouteOf(parent);
-          const requested = chosen ? { provider: chosen.provider, model: chosen.model } : {};
-          const effort = (typeof args?.reasoning_effort === "string" && args.reasoning_effort.trim()) || chosen?.reasoningEffort;
-          if (effort) requested.reasoningEffort = effort;
-          if (Number.isFinite(args?.max_tokens) && args.max_tokens >= 1) requested.maxTokens = Math.floor(args.max_tokens);
-          const agentOptions = Object.keys(requested).length ? requested : undefined;
+          const requested={provider:chosen.provider,model:chosen.model};
+          const effort=await validateEffort(ctx,chosen,chosen.reasoningEffort);
 
+          recheck();
+          if (effort) requested.reasoningEffort=effort;
+          if (Number.isFinite(args?.max_tokens) && args.max_tokens >= 1) requested.maxTokens = Math.floor(args.max_tokens);
+          const agentOptions=requested;
           const label = typeof args?.label === "string" && args.label.trim() !== "" ? args.label.trim() : (task !== "" ? task : "delegate");
 
 
@@ -671,8 +718,8 @@ export function apply(ctx, config) {
           return {
             output: parts.filter((s) => s !== "").join("\n\n"),
             stopReason: stop,
-            provider: agentOptions?.provider ?? inherited?.provider ?? "",
-            model: agentOptions?.model ?? inherited?.model ?? "",
+            provider: agentOptions.provider, model: agentOptions.model,
+            ...(effort ? {reasoningEffort:effort} : {}),
             routeMatched: matched,
             routeReason: reason,
           };
@@ -725,7 +772,7 @@ export function apply(ctx, config) {
         text: (context) => {
           try {
             if (lifetime.signal.aborted || refresh().error) return "";
-            return promptFor(effectiveFor(context?.scope).session);
+            return promptFor(effectiveFor(context?.scope).session,context?.scope);
           } catch (e) {
 
 
@@ -770,6 +817,11 @@ export function apply(ctx, config) {
     reg("/models.json", async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
       const force = url.searchParams.get("refresh") === "1";
+      const provider=url.searchParams.get('provider')?.trim(), model=url.searchParams.get('model')?.trim();
+      if (provider!==undefined || model!==undefined) {
+        if(!provider || !model || provider.length>200 || model.length>300) return sendJson(res,400,{ok:false,error:'请提供有效的提供商和模型 ID'});
+        return sendJson(res,200,{ok:true,...await capabilitiesFor({provider,model},force)});
+      }
       const c = await listModelChoices(force);
       sendJson(res, 200, { ok: true, providers: c.cached ?? [], error: c.error });
     });
@@ -796,7 +848,7 @@ export function apply(ctx, config) {
         effective: summarizeSession(effective.session),
         fromTemplate: effective.fromTemplate ?? null,
         inheritedFrom: effective.inheritedFrom,
-        promptPreview: promptFor(effective.session),
+        promptPreview: promptFor(effective.session,lookupAgent(sid)),
         warnings: cache.warnings,
         error: cache.error,
         dataFile: paths.file,
@@ -812,7 +864,7 @@ export function apply(ctx, config) {
         sendJson(res, 400, { ok: false, error: "请求体不是合法 JSON：" + String((e && e.message) || e) });
         return;
       }
-      const sid = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+      const sid = typeof body?.sessionId === "string" ? body.sessionId.trim() : "";
       if (sid === "") {
         sendJson(res, 400, { ok: false, error: "缺少 sessionId" });
         return;
@@ -826,6 +878,7 @@ export function apply(ctx, config) {
 
       const sidKey = normalizeSessionId(sid);
       if (!sidKey) return sendJson(res, 400, { ok: false, error: "sessionId 无效" });
+      if (staleSession(body)) return sendJson(res, 409, { ok: false, error: "本对话设置已改变，请重新读取后再保存" });
 
       const next = JSON.parse(JSON.stringify(cache.doc));
 
@@ -841,6 +894,7 @@ export function apply(ctx, config) {
             ? incoming.allowedSubagents
             : prev.allowedSubagents ?? null,
           taskRoutes: Array.isArray(incoming.taskRoutes) ? incoming.taskRoutes : prev.taskRoutes ?? [],
+          mainModelNote: typeof incoming.mainModelNote==='string'?incoming.mainModelNote.trim().slice(0,500):prev.mainModelNote??'',
 
           allowSelfSubagent: Object.prototype.hasOwnProperty.call(incoming, "allowSelfSubagent")
             ? incoming.allowSelfSubagent !== false
@@ -854,7 +908,7 @@ export function apply(ctx, config) {
         sendJson(res, 500, { ok: false, error: w.error });
         return;
       }
-      refresh();
+      if (refresh().error) return sendJson(res, 500, { ok: false, error: cache.error });
 
 
 
@@ -872,6 +926,7 @@ export function apply(ctx, config) {
     reg("/templates.json", async (req, res) => {
       refresh();
       if (req.method === "GET") {
+        if (cache.error) return sendJson(res, 500, { ok: false, error: cache.error });
         sendJson(res, 200, {
           ok: true,
           templates: listTemplates(cache.doc),
@@ -889,13 +944,14 @@ export function apply(ctx, config) {
       }
       if (lifetime.signal.aborted) return sendJson(res, 409, { ok: false, error: "路由已停用" });
       if (refresh().error) return sendJson(res, 409, { ok: false, error: cache.error });
-      const action = typeof body.action === "string" ? body.action : "";
+      const action = typeof body?.action === "string" ? body.action : "";
       let r;
       if (action === "save") {
         r = upsertTemplate(cache.doc, body.template ?? {});
       } else if (action === "delete") {
         r = removeTemplate(cache.doc, body.id);
       } else if (action === "apply") {
+        if (staleSession(body)) return sendJson(res, 409, { ok: false, error: "本对话设置已改变，请重新读取后再套用" });
         r = applyTemplateToSession(cache.doc, body.sessionId, body.id);
       } else if (action === "setDefault") {
         r = setDefaultTemplate(cache.doc, body.id ?? null);
@@ -912,7 +968,7 @@ export function apply(ctx, config) {
         sendJson(res, 500, { ok: false, error: w.error });
         return;
       }
-      refresh();
+      if (refresh().error) return sendJson(res, 500, { ok: false, error: cache.error });
       sendJson(res, 200, {
         ok: true,
         templates: listTemplates(cache.doc),
@@ -924,7 +980,7 @@ export function apply(ctx, config) {
     });
 
 
-    reg("/match.json", (req, res) => {
+    reg("/match.json", async (req, res) => {
       refresh();
       const url = new URL(req.url ?? "/", "http://localhost");
       const sid = url.searchParams.get("sessionId") ?? "";
@@ -935,28 +991,13 @@ export function apply(ctx, config) {
       }
       const live = lookupAgent(sid);
       const s = effectiveFor(live ?? { id: sid }).session;
-      const hit = pickRoute(s.taskRoutes, hint);
-      const chosen = hit === null ? null : { provider: hit.route.provider, model: hit.route.model, reasoningEffort: hit.route.reasoningEffort };
-      const allowed = s.allowedSubagents;
-      let permitted = true;
-      let why = "没有显式路由 ⇒ 子代理继承本会话自己的模型，白名单不参与判断";
-      if (chosen !== null) {
-        if (Array.isArray(allowed)) {
-          permitted = allowed.some((m) => sameModel(m, chosen));
-          why = permitted
-            ? "命中路由，且在本会话白名单内"
-            : "命中路由，但**不在**本会话白名单内 ⇒ 真跑会被拒绝";
-        } else {
-          why = "命中路由；本会话没有设置白名单（未设置 ≠ 禁止）⇒ 放行";
-        }
+      const decision=decide(s,ownRouteOf(live),hint);
+      if (!toolInstalled.ok || cache.error) { decision.permitted=false; decision.why=cache.error || toolInstalled.error; }
+      if(decision.permitted && decision.chosen?.reasoningEffort){
+        try {await validateEffort(ctx,decision.chosen,decision.chosen.reasoningEffort)}
+        catch(e){decision.permitted=false;decision.why=e.message}
       }
-      if (permitted && chosen && s.allowSelfSubagent === false) {
-        const own = ownRouteOf(live);
-        if (!own) why += "；当前主模型未知，运行时再校验自我指定";
-        else if (sameModel(own, chosen)) { permitted = false; why = "本对话已禁止自我指定"; }
-      }
-      if (!toolInstalled.ok || cache.error) { permitted = false; why = cache.error || toolInstalled.error; }
-      sendJson(res, 200, { ok: true, hint, matched: hit === null ? null : { keyword: hit.matched, reason: hit.reason }, chosen, permitted, why });
+      sendJson(res,200,{ok:true,hint,...decision});
     });
 
 

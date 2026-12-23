@@ -1,3 +1,67 @@
+/* Asset settings: source and scope are separate, every resource owns one row. */
+.wsa-root { container:settings / inline-size; --wa-border:var(--dsw-alias-border-l2,#818ba438); --wa-muted:color-mix(in srgb,var(--dsw-alias-label-secondary,#a3acc1) 80%,var(--dsw-alias-label-primary,#fff)); --wa-hover:var(--dsw-alias-interactive-bg-hover,#64748b14); --wa-blue:var(--dsw-alias-interactive-bg-active,rgba(37,99,235,.08)); font-size:15px; line-height:1.55 }
+.wsa-root .dshws-settings-nav { position:sticky; top:20px; max-height:calc(100vh - 64px); overflow-y:auto; padding:2px }
+.wsa-root .dshws-nav-item { padding:8px 12px; min-height:38px; font-size:14px; line-height:1.4; position:relative }
+.wsa-root .dshws-nav-item[data-active=true]::before { content:''; position:absolute; inset:9px auto 9px 0; width:3px; border-radius:3px; background:#3570ec }
+.wsa-root [data-section=plugins],.wsa-root [data-section=dirs] { margin-top:12px }
+.wsa-root :is(.wsa-page,.wsa-block,.wsa-choices,.wsa-form) { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; align-content:start; overflow-wrap:anywhere }
+.wsa-root .wsa-page { gap:20px }
+body:has(.wsa-root) .dshws-banner { display:none }
+.wsa-root .wsa-reload { padding:10px 16px; background:var(--wa-blue); border-radius:8px; font-size:14px; margin-bottom:16px }
+.wsa-root .wsa-block .dshws-input-row .dshws-input { flex:1 1 0; width:auto }
+.wsa-root .wsa-block .dshws-input-row .dshws-btn { flex:none; white-space:nowrap }
+@media (prefers-reduced-motion:reduce){ .wsa-root .wsa-page * { transition:none!important } }
+.wsa-root .wsa-block { padding:20px 24px; border-radius:10px; border:1px solid var(--wa-border); background:var(--dsw-alias-bg-layer-1,#161922) }
+.wsa-root details.wsa-block { display:block }
+.wsa-root details.wsa-block[open] summary { margin-bottom:16px }
+.wsa-root summary { cursor:pointer; font-weight:600 }
+.wsa-root :is(.wsa-row,.wsa-head,.wsa-pagehead,.wsa-access) { display:flex; align-items:center; gap:12px; flex-wrap:wrap; min-width:0 }
+.wsa-root .wsa-access { flex-wrap:nowrap; cursor:pointer; font-size:14px }
+.wsa-root .wsa-pagehead { justify-content:space-between; margin:2px 0 18px }
+.wsa-root .wsa-head { justify-content:space-between; align-items:center }
+.wsa-root .wsa-body { flex:1 1 220px; min-width:0; text-align:start }
+.wsa-root .wsa-head > div:first-child { flex:1 1 260px }
+.wsa-root .wsa-pagehead h2 { font-size:22px; line-height:1.35; margin:0; font-weight:600 }
+.wsa-root .wsa-block h3 { margin:0; font-size:17px; font-weight:600 }
+.wsa-root .wsa-block strong,.wsa-root .dshws-plugin-title { font-size:15px; font-weight:600 }
+.wsa-root .wsa-block p,.wsa-root .wsa-desc,.wsa-root .dshws-plugin-desc { display:block; font-size:14px; color:var(--wa-muted); line-height:1.55; margin:3px 0 0 }
+.wsa-root .wsa-desc,.wsa-root .dshws-plugin-desc { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.wsa-root .wsa-block :is(.wsa-warn,[role=alert]) { border-inline-start:3px solid #c97712; color:inherit; padding:8px 12px; background:#f59e0b12 }
+.wsa-root .wsa-tag,.wsa-root .wsa-count,.wsa-root .wsa-id { font-size:13px; color:var(--wa-muted); overflow-wrap:anywhere }
+.wsa-root .wsa-id { margin-inline-start:12px; font-family:var(--hall-mono,Consolas,monospace) }
+.wsa-root .wsa-count { min-width:5.5em; text-align:end; font-variant-numeric:tabular-nums }
+.wsa-root :is(.wsa-list,.dshws-plugin-list) { display:block; max-height:clamp(240px,39vh,520px); overflow:auto; overscroll-behavior:contain; border-block:1px solid var(--wa-border); scrollbar-gutter:stable }
+.wsa-root .wsa-list .wsa-row,.wsa-root .dshws-plugin-list .dshws-plugin-row,.wsa-root [data-private-name] { background:none; border:none; border-radius:0; border-bottom:1px solid var(--wa-border); padding:12px; transition:background-color 120ms ease; align-items:center }
+.wsa-root .wsa-list .wsa-row[data-selected=true],.wsa-root .dshws-plugin-row[data-checked=true] { background:rgba(37,99,235,.055) }
+.wsa-root .wsa-list .wsa-row:hover,.wsa-root .dshws-plugin-list .dshws-plugin-row:hover,.wsa-root [data-private-name]:hover,.wsa-root summary:hover { background:var(--wa-hover) }
+.wsa-root .wsa-row>input[type=search] { width:auto; flex:1 1 200px; max-width:440px }
+.wsa-root .wsa-block :is(input[type=checkbox],input[type=radio]) { width:17px; height:17px; margin:0; flex:none; accent-color:#2563eb }
+.wsa-root .wsa-block :is(label:has(input[type=checkbox]),button:enabled) { cursor:pointer }
+.wsa-root .wsa-block :is(.dshws-input,.dshws-textarea,.dshws-select,.dshws-btn) { font-size:14px!important; min-height:34px; min-width:0; max-width:100%; white-space:normal }
+.wsa-root .wsa-block textarea.dshws-textarea { white-space:pre-wrap; font:14px/1.6 Consolas,monospace; min-height:112px; resize:vertical }
+.wsa-root .wsa-form label { display:grid; gap:6px; font-weight:500 }
+.wsa-root .wsa-form input,.wsa-root .wsa-form select { font-weight:400 }
+.wsa-root .wsa-block .dshws-btn[aria-pressed=true] { background:var(--wa-blue); border-color:#3570ec }
+.wsa-root .wsa-block .dshws-btn:hover:enabled { filter:brightness(1.05) }
+.wsa-root .wsa-block :is(input,button,select,textarea,summary):focus-visible { outline:2px solid #3570ec; outline-offset:1px }
+.wsa-root .wsa-list>div:not(.wsa-row)>div:first-child { margin-block:8px }
+.wsa-root .wsa-page [style*="font-size: 12px"],.wsa-root .wsa-page [style*="font-size: 12.5px"] { font-size:14px!important }
+@container settings (max-width:850px){
+ .wsa-root .dshws-settings-grid { grid-template-columns:minmax(0,1fr); gap:16px; padding:16px }
+ .wsa-root .dshws-settings-nav { position:static; flex-flow:row wrap; max-height:none; overflow:visible }
+ .wsa-root .dshws-settings-nav>div { flex-basis:100% }
+ .wsa-root .dshws-nav-item { width:auto; margin-top:0; min-height:34px; padding:6px 10px }
+ .wsa-root .wsa-block { padding:16px }
+ .wsa-root .wsa-row { gap:8px }
+ .wsa-root .wsa-block div[style*="display: flex"] { flex-wrap:wrap }
+}
+@container settings (max-width:520px){
+ .wsa-root .wsa-row>.wsa-body { flex-basis:100% }
+ .wsa-root .wsa-list label.wsa-row { flex-wrap:nowrap }
+ .wsa-root .wsa-list label.wsa-row>.wsa-tag { display:none }
+ .wsa-root .wsa-page .wsa-block div[style*="display: grid"] { grid-template-columns:minmax(0,1fr)!important }
+ .wsa-root .wsa-id { display:block; margin:0 }
+}
 /* Shared by the standalone hall and the embedded panels. Nothing on :root or body.
    The host supplies the same semantic palette as the original seven cards. */
 :is(.dshws-next,.dshws-next-studio,.dshws-launch) {
@@ -32,6 +96,22 @@
 }
 :is(.dshws-next,.dshws-next-studio) { container:hall / inline-size }
 .dshws-next.dshws-hall { max-width:1060px }
+.dshws-next .wsc { font-size:14px; gap:16px }
+.dshws-next .wsc h3 { font-size:16px }
+.dshws-next .wsc h2 { font-size:20px }
+.wsc select { max-width:100% }
+.wsc summary,.wsc label:has(input) { cursor:pointer }
+.wsc summary { font-weight:600; padding-block:4px }
+.wsc details:not([open]).dshws-next-section { display:block }
+.wsc-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr)); gap:12px; background:var(--hall-selection); padding:12px 16px; border-radius:var(--hall-radius) }
+.wsc-counts strong { display:block; font-size:22px; line-height:1.3 }
+.wsc-counts span { color:var(--hall-muted) }
+.wsc-cols { display:grid; grid-template-columns:2fr 1fr 1fr minmax(5em,.7fr); gap:12px; align-items:center; padding:8px 4px; border-bottom:1px solid var(--hall-line) }
+.wsc-cols:first-child { font-weight:600; color:var(--hall-muted) }
+.wsc-cols label { display:flex; align-items:center; gap:8px }
+.wsc-cols:has(input:checked) { background:var(--hall-selection) }
+.wsc-scroll { overflow:auto; max-height:32rem }
+@container hall (max-width:520px) { .wsc-cols { font-size:13px; gap:8px; grid-template-columns:1.4fr 1fr 1fr .8fr } .wsc-counts {grid-template-columns:1fr 1fr} }
 :is(.dshws-next,.dshws-next-studio,.dshws-launch) * { box-sizing:border-box; min-width:0 }
 :is(.dshws-next,.dshws-next-studio) :is(h2,h3,h4,p) { margin:0 }
 :is(.dshws-next,.dshws-next-studio) :is(h2,h3,h4,legend) { font-size:13.5px; font-weight:600; line-height:1.4 }

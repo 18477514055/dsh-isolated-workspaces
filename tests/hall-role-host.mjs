@@ -35,8 +35,10 @@ test('real web Host: native default, explicit preset and fork with pinned snapsh
     fs.writeFileSync(path.join(dir,'index.js'),[
       "import fs from 'node:fs'",
       `import {LlmAdapter} from '${pathToFileURL(path.join(path.dirname(install.installAnchor),'node_modules/@deepseek-ai/dsh-llm/lib/index.js')).href}'`,
-      "export const inject=['sessionController','llm','agents','skills']",
+      `import {STANDARD_LOCAL_TOOL_OUTPUT as output} from '${new URL('../lib/local-tools-loader.js',import.meta.url).href}'`,
+      "export const inject=['sessionController','llm','agents','skills','tools']",
       'export function apply(ctx) {',
+      "  ctx.tools.register({name:'fixture_extension',description:'Visibility check',parameters:{type:'object',properties:{}},output,execute:async()=>({ok:true,text:'fixture-ok'})})",
       "  ctx.llm.registerAdapter(['role-test'],new class extends LlmAdapter {",
       "    async *stream(o){ if(!o.purpose) {const s=JSON.stringify(o.messages),saved=JSON.stringify(ctx.agents.get(o.sessionId)?.session.snapshotEvents()); fs.appendFileSync('requests.ndjson',JSON.stringify({role:s.includes('TEMP-ROLE-384'),preference:s.includes('TEMP-RULE-149'),prior:s.includes('PRIOR-117'),historyLeak:!saved||/TEMP-ROLE-384|TEMP-RULE-149/.test(saved)})+'\\n')} ",
       "      yield {type:'text-delta',index:0,text:'ok'};yield {type:'finish',reason:{kind:'stop'}} } }())",
@@ -47,6 +49,10 @@ test('real web Host: native default, explicit preset and fork with pinned snapsh
       '      const a=await ctrl.create({cwd:process.cwd()})',
       "      const b=await ctrl.create({cwd:process.cwd(),agentPreset:'standard'})",
       "      const lookup={scope:ctx.agents.get(b.sessionId),cwd:process.cwd()}",
+      "      const probe=ctx.tools.registered('fixture_extension',lookup.scope)",
+      "      if(!lookup.scope || (await probe?.execute({}))?.text!=='fixture-ok' || !ctx.tools.registered('ledger_status',lookup.scope)) throw Error('extension or ledger unavailable in agent scope')",
+      "      const ledger=await ctx.tools.registered('ledger_status',lookup.scope).execute({},{agent:lookup.scope,cwd:lookup.cwd,sessionId:b.sessionId})",
+      "      if(!ledger?.ok || ledger.projectRoot!==lookup.cwd) throw Error('ledger status returned wrong project')",
       "      const catalog=await ctx.skills.list(lookup), entry=await ctx.skills.get('my-novel',lookup)",
       "      if(!catalog.some(s=>s.name==='my-novel') || entry?.name!=='my-novel') throw Error('native skill unavailable '+JSON.stringify(catalog.map(s=>[s.name,s.source,s.provider])))",
       "      const title=await ctrl.rename({sessionId:a.sessionId,title:'Role fixture'})",
@@ -66,7 +72,7 @@ test('real web Host: native default, explicit preset and fork with pinned snapsh
     const model='role-test/mock'
     const bundle=path.join(mainHome,'skills','chinese-longnovel-skill')
     fs.mkdirSync(bundle,{recursive:true});fs.writeFileSync(path.join(bundle,'SKILL.md'),'---\nname: my-novel\ndescription: Test alias fixture\n---\nTest only.')
-    registry.create({id:spaceId,primaryDir,name:'Role Host',experienceMode:'studio',plugins:[plugin],allowedSkills:['chinese-longnovel-skill'],allowedGroups:['builtin:core','builtin:skills','builtin:filesystem','plugin:dsh-isolated-workspaces'],ledger:{autoInit:false},models:{allowed:[model],defaultModel:model,subagentAllowedModels:[model]}})
+    registry.create({id:spaceId,primaryDir,name:'Role Host',experienceMode:'studio',plugins:[plugin],allowedSkills:['chinese-longnovel-skill'],allowedGroups:['plugin:*','builtin:skills','builtin:filesystem','plugin:dsh-isolated-workspaces'],ledger:{autoInit:false},models:{allowed:[model],defaultModel:model,subagentAllowedModels:[model]}})
     const roles=createRoles({mainHome,registry})
     const created=await roles.dispatch({action:'create',role:{name:'One',presetId:'minimal'},defaultSpaceIds:[spaceId]})
     const started=await manager.start(spaceId)

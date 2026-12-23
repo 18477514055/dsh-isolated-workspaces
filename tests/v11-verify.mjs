@@ -2,7 +2,7 @@
  * V1.1 专项端到端验证套件（覆盖 Q67–Q84 全部新增能力）：
  * 1. dsh-opencode-pool 零侵入兼容（Q84）与工作空间从属模式端到端桥接转发（Q79/Q80）
  * 2. 常驻身份简报 + 永久必载技能 dsh-workspace-guide（不被白名单屏蔽，支持自定义补充段，Q70/Q71）
- * 3. 6 个「工作空间管理」常驻工具 + 三层自扩展闭环（Skill 零重启 / 轻量 JS 工具零重启与语法报错回滚 / 完整插件注册主界面 dependencies+bundles，Q72–Q78）
+ * 3. 工作空间管理常驻工具 + scope:main 旧版共享扩展（Skill / 轻量 JS 工具与语法报错回滚 / 插件注册主界面 dependencies+bundles）
  * 4. 通用 plugin-data 共享 Junction（含桥接插件免挂载保护与取消勾选不删主目录源文件，Q81）
  * 5. Tool Gate catalog.json 独立分组「工作空间管理」验证（Q74）
  */
@@ -29,7 +29,7 @@ import { installWorkspaceManagementTools } from '../lib/workspace-tools.js'
 const OPENCODE_POOL_ENTRY = process.env.DSH_OPENCODE_POOL_ENTRY || ''
 
 async function main() {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-v11-'))
+  const tmpRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'dshws-v11-'))
   const mainHome = path.join(tmpRoot, 'main-home')
   const projectDir = path.join(tmpRoot, 'proj-a')
   const extraDir = path.join(tmpRoot, 'proj-b')
@@ -50,6 +50,7 @@ async function main() {
     const registry = new WorkspaceRegistry({ mainHome })
     const space = registry.create({
       name: 'V11测试空间',
+      plugins:['dsh-opencode-pool'],
       primaryDir: projectDir,
       allowedSkills: [], // 故意置空，测试 dsh-workspace-guide 仍永久放行
       guideSkillExtra: '本空间特别约定：优先使用中文回复。',
@@ -102,8 +103,8 @@ async function main() {
     ctxEngine.dispose()
     console.log('  PASS  必载技能永久放行 + 自定义补充段 + 常驻身份简报')
 
-    // ── 2. 6 个工作空间管理工具 + 三层自扩展闭环 ─────────────────────────
-    console.log('=== [2/5] 6 个工作空间管理工具与三层自扩展（Skill / 轻量工具 / 完整插件） ===')
+    // ── 2. 常驻管理工具 + 主端共享扩展兼容性 ─────────────────────────
+    console.log(`=== [2/5] ${WORKSPACE_MANAGEMENT_TOOLS.length} 个工作空间管理工具与主端共享扩展（Skill / 轻量工具 / 完整插件） ===`)
     const registeredTools = new Map()
     const approvalRequests = []
     let approvalDecision = 'allowed-once'
@@ -157,6 +158,7 @@ async function main() {
     const wsTools = installWorkspaceManagementTools({
       ctx: toolCtx,
       policy,
+      onlineAssets: async ({kind,action}) => ({ok:true,kind,action,items:[]}),
       config: {},
       mcpClient: { getCatalog: () => ({ servers: [], tools: [] }), getRegisteredToolNames: () => [], syncCatalog: async () => {} },
       toolGate: { refreshAllAgents: () => {} },
@@ -175,6 +177,8 @@ async function main() {
       requestSpaceReload: async () => { reloadCount++; return { ok: true, reloading: true } },
     })
 
+    assert.equal(WORKSPACE_MANAGEMENT_TOOLS.length, 8)
+    assert.ok(registeredTools.has('workspace_online_extensions'))
     for (const tn of WORKSPACE_MANAGEMENT_TOOLS) {
       assert.ok(registeredTools.has(tn), `应注册常驻工具 ${tn}`)
     }
@@ -189,7 +193,7 @@ async function main() {
     // 2b. Layer ① Skill 零重启热安装
     // ★ 新增安全约束：写入主界面配置前必须取得用户明确批准；被拒绝则绝不落盘
     approvalDecision = 'rejected'
-    const skillDenied = await registeredTools.get('workspace_extensions').execute({
+    const skillDenied = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'skill',
       action: 'install',
       name: 'denied-skill',
@@ -205,7 +209,7 @@ async function main() {
     assert.ok(approvalRequests[0].displayReason?.zh && approvalRequests[0].displayReason?.en, '审批应带中英文说明')
 
     approvalDecision = 'allowed-once'
-    const skRes = await registeredTools.get('workspace_extensions').execute({
+    const skRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'skill',
       action: 'install',
       name: 'demo-helper',
@@ -228,7 +232,7 @@ async function main() {
     }`
     // ★ 审批通道缺失（fail-closed）与不可用时，轻量工具绝不能写入主界面工具库
     approvalAvailable = false
-    const ltNoApprovalChannel = await registeredTools.get('workspace_extensions').execute({
+    const ltNoApprovalChannel = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'local_tool',
       action: 'install',
       name: 'no_channel_tool',
@@ -238,7 +242,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(mainHome, 'plugin-data', 'dsh-isolated-workspaces', 'tools', 'no_channel_tool.mjs')), false)
     approvalAvailable = true
     approvalDecision = 'unavailable'
-    const ltUnavailable = await registeredTools.get('workspace_extensions').execute({
+    const ltUnavailable = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'local_tool',
       action: 'install',
       name: 'unavailable_tool',
@@ -247,7 +251,7 @@ async function main() {
     assert.equal(ltUnavailable.ok, false, '审批 unavailable 时必须 fail-closed')
     assert.equal(fs.existsSync(path.join(mainHome, 'plugin-data', 'dsh-isolated-workspaces', 'tools', 'unavailable_tool.mjs')), false)
     approvalDecision = 'allowed-once'
-    const ltRes = await registeredTools.get('workspace_extensions').execute({
+    const ltRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'local_tool',
       action: 'install',
       name: 'demo_checksum',
@@ -269,7 +273,7 @@ async function main() {
     // 2d. Layer ③ 完整 DSH 插件注册到主界面 dependencies + dsh.profile.bundles 并自动加入本空间白名单
     const beforeOutside = approvalRequests.length
     const outsideDir = path.join(tmpRoot, 'outside-plugin')
-    const outsideRes = await registeredTools.get('workspace_extensions').execute({
+    const outsideRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'plugin',
       action: 'install',
       name: 'dsh-outside',
@@ -282,7 +286,7 @@ async function main() {
     assert.equal(fs.existsSync(outsideDir), false, '被拒绝时不得在授权目录之外创建文件')
     assert.equal(approvalRequests.length, beforeOutside, '目录不合法时应在请求审批前拒绝')
 
-    const traversalFilesRes = await registeredTools.get('workspace_extensions').execute({
+    const traversalFilesRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'plugin',
       action: 'install',
       name: 'dsh-path-escape',
@@ -303,7 +307,7 @@ async function main() {
     const linkPluginDir = path.join(linkBase, 'dsh-link-escape')
     try {
       fs.symlinkSync(linkTarget, linkPluginDir, process.platform === 'win32' ? 'junction' : 'dir')
-      const linkEscapeRes = await registeredTools.get('workspace_extensions').execute({
+      const linkEscapeRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
         kind: 'plugin',
         action: 'install',
         name: 'dsh-link-escape',
@@ -320,7 +324,7 @@ async function main() {
     }
 
     approvalDecision = 'rejected'
-    const pluginDeniedRes = await registeredTools.get('workspace_extensions').execute({
+    const pluginDeniedRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'plugin',
       action: 'install',
       name: 'dsh-denied-plugin',
@@ -336,7 +340,7 @@ async function main() {
     assert.equal(registry.get(space.id).plugins.includes('dsh-denied-plugin'), false)
     approvalDecision = 'allowed-once'
 
-    const plRes = await registeredTools.get('workspace_extensions').execute({
+    const plRes = await registeredTools.get('workspace_extensions').execute({ scope: 'main',
       kind: 'plugin',
       action: 'install',
       name: 'dsh-demo-mini',
@@ -360,7 +364,7 @@ async function main() {
 
     wsTools.dispose()
     localLoader.dispose()
-    console.log('  PASS  6 工具与三层自扩展（Skill/轻量工具/完整插件）全部闭环')
+    console.log('  PASS  常驻工具与 scope:main 扩展（Skill/轻量工具/完整插件）全部闭环')
 
     // ── 3. Tool Gate catalog.json 防误分组校验（非 MCP 插件工具必须留在 ungrouped） ──
     console.log('=== [3/5] Tool Gate catalog.json 非 MCP 工具不分组校验 ===')
