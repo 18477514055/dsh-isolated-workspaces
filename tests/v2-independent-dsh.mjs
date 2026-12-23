@@ -32,7 +32,7 @@ import { installSkillsGuard } from '../lib/skills-guard.js'
 import { resolveDshInstall, resolveSpaceHome } from '../lib/paths.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
 
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-v2-'))
+const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-v2-')))
 const mainHome = path.join(tmpRoot, 'main-home')
 const dirA = path.join(tmpRoot, 'proj-a')
 const dirB = path.join(tmpRoot, 'proj-b')

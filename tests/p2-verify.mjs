@@ -21,7 +21,7 @@ import { WorkspaceRegistry } from '../lib/registry.js'
 import { installSkillsGuard } from '../lib/skills-guard.js'
 import { installToolGateBridge } from '../lib/tool-gate-bridge.js'
 
-const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-p2-verify-'))
+const rootTmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-p2-verify-')))
 const mainHome = path.join(rootTmp, 'main-home')
 const projDir = path.join(rootTmp, 'proj')
 fs.mkdirSync(path.join(mainHome, 'storages'), { recursive: true })
