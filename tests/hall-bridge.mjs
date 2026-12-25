@@ -117,7 +117,7 @@ test('independent React entry, launcher, twelve cards, wizard, updates, no unsol
       assert.equal(await page.locator('.dshws-card').count(),12)
       assert.equal(await page.locator('[data-hall-role]').count(),4)
       assert.equal(await page.locator('.dshws-topbar').getByText(/审批/).count(),0)
-      assert.equal(await page.locator('.dshws-card').filter({hasText:/变更审批/}).count(),1)
+      assert.equal(await page.locator('.dshws-card').filter({hasText:/监测中心/}).count(),1)
       await page.setViewportSize({width:1440,height:1150})
       await shot('independent-light');await page.emulateMedia({colorScheme:'dark'})
       await page.waitForFunction(()=>getComputedStyle(document.querySelector('.dshws-card')).backgroundColor==='rgb(25, 28, 36)')

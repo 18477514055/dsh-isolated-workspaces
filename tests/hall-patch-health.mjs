@@ -10,25 +10,100 @@ import { unpatchDesktop } from '../tools/unpatch-desktop.mjs'
 import { inspectPatchHealth, digest } from '../lib/hall/patch-health.js'
 import { BEGIN, END, REVISION } from '../lib/hall/desktop-patch.js'
 
-// Text-only anchors. No reading, launching or modifying an installed desktop.
-const main = [
-  'async function main() {', 'const child = spawn(this.node, [', 'function createWindow(preload, show = false, primary = false', 'webviewTag: primary,',
-  'createWindow(appPreload, false, true', '...hostEnvironment,', 'inspectPort: developmentHostInspectPort(development),',
-  'const graceful = await exitsWithin(exited, ', 'inspectQuit: () => host.inspectQuit(),', 'const currentDialogWindow = () => ',
-  'label: messages.openApplication,\n\t\t\t\tclick: () => {\n\t\t\t\t\tthis.options.open();\n\t\t\t\t}\n\t\t\t},',
-  'tray = new DesktopTray({', 'backend.host?.inspectQuit()', 'mainWindow = createMainWindow();',
-  'await reconcileBackend().catch(() => void 0);',
-  'focusPrimaryWindow = () => {\n\t\tif (quitting) return;\n\t\tif (isMandatory()) {\n\t\t\tmandatoryUI?.focus();\n\t\t\treturn;\n\t\t}',
-  'if (state.error !== "authentication-required") policyAuthenticationQueued = false;', 'await workspaceRecovery;',
-  'updateJournal?.action("install-confirmed");', 'backend.close().then(async () => {', 'app.on("window-all-closed", () => {',
-  'if (!enteredWorkspace && !recovery.active) showWelcome()', 'if (enteredWorkspace || recovery.active) return;',
-  'window.on("focus", automaticCheck);', 'await backend.start(async () => {', 'reportFatal(state.failure, "host");',
-  'updateJournal?.action("workspace-failed");', 'reportFatal(new Error(message), "web-boot");',
-  'reportFatal(/* @__PURE__ */ new Error(`Desktop page failed to load:', 'reportFatal(error, "renderer");',
-  'reportFatal(/* @__PURE__ */ new Error(`Desktop renderer exited:', '/* preexisting third-party comment */',
-].join('\n')
+// Syntactically valid minimal desktop main.js fixture covering all v6 AST semantic anchors.
+const main = `
+app.setAppLogsPath();
+protocol.registerSchemesAsPrivileged([{ scheme: "dsh-app" }]);
+function reportFatal(error, source) {
+  console.error(error, source);
+}
+class DesktopHostProcess {
+  start() {
+    const child = spawn(this.node, ["bin.js"]);
+    return child;
+  }
+  async stop(exited) {
+    const graceful = await exitsWithin(exited, 5000);
+    return graceful;
+  }
+}
+function createWindow(preload, show = false, primary = false) {
+  return new BrowserWindow({
+    webPreferences: { preload, sandbox: true, webviewTag: primary }
+  });
+}
+class DesktopTray {
+  relabel() {
+    return Menu.buildFromTemplate([
+      { label: messages.openApplication, click: () => { this.options.open(); } },
+      { type: "separator" }
+    ]);
+  }
+}
+async function main() {
+  let mainWindow, welcomeWindow, tray, quitting = false, shuttingDown = false, shellInstallerOwnsQuit = false, sessionEnding = false, requireCleanStop = false, enteredWorkspace = false, raiseAfterUpdate = false, policyAuthenticationQueued = false, wasBlocking = false, startup, hostUrl, hostCookie, navigation, welcomeBackend, previousAccountStatus, injections = [], analyticsEnabled = false, stopAccount;
+  const hostEnvironment = {};
+  const backend = {
+    host: { inspectQuit: () => ({ activeTasks: false }), get pid() { return 1; } },
+    start: async (fn) => fn(),
+    stop: async () => {},
+    close: async () => {},
+  };
+  const host = { inspectQuit: () => ({ activeTasks: false }), child: { pid: 1 } };
+  const wrapper = {
+    environment: { ...hostEnvironment, X: 1 },
+    inspectQuit: () => host.inspectQuit(),
+  };
+  const currentDialogWindow = () => welcomeWindow ?? mainWindow;
+  const quitCheck = () => backend.host?.inspectQuit();
+  const reconcileBackend = async () => {
+    await backend.start(async () => {});
+    updateJournal?.action("workspace-failed");
+  };
+  const runUpdate = async () => {
+    await workspaceRecovery;
+    updateJournal?.action("install-confirmed");
+  };
+  const onFocusSetup = (window) => {
+    window.on("focus", automaticCheck);
+  };
+  const onWelcome = (window) => {
+    window.once("closed", () => {
+      if (enteredWorkspace || recovery.active) return;
+      app.quit();
+    });
+  };
+  focusPrimaryWindow = () => {
+    if (quitting) return;
+    if (isMandatory()) {
+      mandatoryUI?.focus();
+      return;
+    }
+  };
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+  const finishQuit = () => {
+    Promise.all([
+      backend.close().then(async () => {})
+    ]);
+  };
+  const onQuitCancel = () => {
+    if (!enteredWorkspace && !recovery.active) showWelcome();
+  };
+  mainWindow = createMainWindow();
+  const onPolicy = (state) => {
+    if (state.error !== "authentication-required") policyAuthenticationQueued = false;
+    if (state.blocking) {}
+  };
+  await reconcileBackend().catch(() => void 0);
+  return { wrapper, currentDialogWindow, quitCheck, runUpdate, onFocusSetup, onWelcome, finishQuit, onQuitCancel, onPolicy };
+}
+if (claimDesktopSingleInstance(app, () => { focusPrimaryWindow(); })) app.whenReady().then(main);
+/* preexisting third-party comment */
+`
 const pre = '/* preload */\n'
-const pkg = JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: '0.3.0-rc.4', main: 'lib/main.js' })
+const pkg = JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: '0.3.0-rc.5', main: 'lib/main.js' })
 const wire = bits => Buffer.concat([Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'), Buffer.from([1, 8]), Buffer.from(bits)])
 
 function archive() {
@@ -74,19 +149,27 @@ function fixture(t, packed = false) {
   return { base, opts, a, b, exe, state, manifest, profile, asarPath, backupDir }
 }
 
-test('a dedicated backup can inform the read-only hall without enabling automatic writes',async t=>{
-  const {opts,base,a}=fixture(t)
-  const backupDir=path.join(base,'safety','workspaces-prior','desktop-rev'+REVISION)
-  applyDesktopPatch({...opts,backupDir})
-  const probe={...opts,backupDir:undefined}
-  assert.equal((await inspectPatchHealth(probe)).state,'ready')
-  assert.throws(()=>applyDesktopPatch(opts),/清单/)
-  fs.appendFileSync(a,'// drift')
-  assert.equal((await inspectPatchHealth(probe)).state,'conflict')
+test('v6 unpacked coexists with external edits without false conflict and recognizes ready without local manifest', async t => {
+  const { opts, base, a, b } = fixture(t)
+  const backupDir = path.join(base, 'safety', 'workspaces-prior', 'desktop-rev' + REVISION)
+  applyDesktopPatch({ ...opts, backupDir })
+  assert.equal(fs.readFileSync(b, 'utf8'), pre, 'v6 never modifies preload-app.cjs')
+  // Even without pointing to backupDir (e.g. after upgrading plugin directory), v6 unpacked stays ready!
+  const probe = { ...opts, backupDir: undefined }
+  assert.equal((await inspectPatchHealth(probe)).state, 'ready')
+  // External third-party patch edits main.js -> STILL ready (true coexistence, zero false conflict!)
+  fs.writeFileSync(a, '/* [dsh-purge] coexisting patch */\n' + fs.readFileSync(a, 'utf8'))
+  const coex = await inspectPatchHealth(probe)
+  assert.equal(coex.state, 'ready')
+  // Uninstalling uses marker-strip and preserves external edits 100%
+  const unpatched = unpatchDesktop({ ...opts, backupDir })
+  assert.equal(unpatched.files['lib/main.js'].strategy, 'marker-strip')
+  assert.equal(fs.readFileSync(a, 'utf8'), '/* [dsh-purge] coexisting patch */\n' + main)
+  assert.equal(fs.readFileSync(b, 'utf8'), pre)
 })
 
 for (const layout of ['unpacked', 'asar']) {
-  test(`${layout}: read-only probe, install, idempotence, force, byte restore`, async t => {
+  test(`${layout}: read-only probe, install, idempotence, force, byte restore (zero preload edits)`, async t => {
     const { opts, a, b, asarPath, backupDir, profile } = fixture(t, layout === 'asar')
     const probe = await inspectPatchHealth(opts)
     assert.deepEqual(Object.keys(probe).sort(), ['details', 'layout', 'revision', 'state', 'suggestion', 'version'])
@@ -98,8 +181,13 @@ for (const layout of ['unpacked', 'asar']) {
     assert.equal(applyDesktopPatch({ ...opts, force: true }).upgradedFromPrevious, true)
     const ready = await inspectPatchHealth(opts)
     assert.equal(ready.state, 'ready'); assert.equal(ready.revision, String(REVISION))
-    assert.equal(ready.version, '0.3.0-rc.4')
-    if (layout === 'asar') assert.equal(readAsarEntryUtf8(asarPath, 'other.txt'), 'unrelated')
+    assert.equal(ready.version, '0.3.0-rc.5')
+    if (layout === 'asar') {
+      assert.equal(readAsarEntryUtf8(asarPath, 'other.txt'), 'unrelated')
+      assert.equal(readAsarEntryUtf8(asarPath, 'lib/preload-app.cjs'), pre, 'ASAR preload-app.cjs stays untouched')
+    } else {
+      assert.equal(fs.readFileSync(b, 'utf8'), pre, 'Unpacked preload-app.cjs stays untouched')
+    }
     fs.writeFileSync(profile, '{}')
     assert.equal((await inspectPatchHealth(opts)).state, 'conflict')
     assert.equal(unpatchDesktop(opts).verified, true)
@@ -109,11 +197,15 @@ for (const layout of ['unpacked', 'asar']) {
   })
 }
 
-test('new desktop, damaged markers, ambiguous layouts and unverified Fuses stay untouched', async t => {
+test('future official version works automatically via AST weaving; broken anchors, damaged markers, bad Fuses rejected', async t => {
   const { opts, base, exe, manifest, a, asarPath, backupDir } = fixture(t)
-  fs.writeFileSync(manifest, pkg.replace('rc.4', 'rc.9'))
+  // Newer official version (e.g. rc.9) with compatible AST structure is supported automatically!
+  fs.writeFileSync(manifest, pkg.replace('rc.5', 'rc.9'))
+  assert.equal((await inspectPatchHealth(opts)).state, 'missing')
+  // Unsupported package name is refused as outdated
+  fs.writeFileSync(manifest, JSON.stringify({ name: 'other-app', version: '1.0.0', main: 'lib/main.js' }))
   assert.equal((await inspectPatchHealth(opts)).state, 'outdated')
-  assert.throws(() => applyDesktopPatch(opts), /rc\.4/)
+  assert.throws(() => applyDesktopPatch(opts), /dsh-desktop/)
   fs.writeFileSync(manifest, pkg)
   for (const bits of ['00001000', '00000', '0000r000']) {
     fs.writeFileSync(exe, wire(bits))
@@ -132,46 +224,41 @@ test('new desktop, damaged markers, ambiguous layouts and unverified Fuses stay 
   assert.equal(fs.readFileSync(a, 'utf8'), main + BEGIN)
 })
 
-test('unpacked: external additions retained; changed blocks and missing halves refuse both writes', t => {
-  const { opts, a, b } = fixture(t)
-  applyDesktopPatch(opts)
-  const patchedA = fs.readFileSync(a, 'utf8'), patchedB = fs.readFileSync(b, 'utf8')
-  const external = '\n/* another adapter */'
-  fs.appendFileSync(a, external)
-  assert.equal(checkDesktopPatchStatus(opts).state, 'conflict')
-  assert.throws(() => applyDesktopPatch({ ...opts, force: true }))
-  for (const corrupted of [pre, patchedB.replace(END, 'mutated' + END), patchedB.replace(END, '')]) {
-    fs.writeFileSync(b, corrupted)
-    assert.throws(() => unpatchDesktop(opts))
-    assert.equal(fs.readFileSync(a, 'utf8'), patchedA + external)
-    assert.equal(fs.readFileSync(b, 'utf8'), corrupted)
-  }
-  fs.writeFileSync(b, patchedB)
-  assert.equal(unpatchDesktop(opts).files['lib/main.js'].strategy, 'marker-strip')
-  assert.equal(fs.readFileSync(a, 'utf8'), main + external)
-  assert.equal(fs.readFileSync(b, 'utf8'), pre)
-})
-
-test('verified old revision upgrades without replacing either original', t => {
+test('unpacked: external overwrite allows clean rebase (missing -> ready) and legacy rev.5 migrates cleanly to v6', t => {
   const { opts, a, b, state } = fixture(t)
-  const { unpackedOrigDir } = applyDesktopPatch(opts)
-  const record = JSON.parse(fs.readFileSync(state))
-  record.patchRevision = REVISION - 1
-  for (const file of [a, b]) {
-    const source = fs.readFileSync(file, 'utf8').replaceAll(`patch-rev:${REVISION}`, `patch-rev:${REVISION - 1}`)
-    fs.writeFileSync(file, source)
-    record.files[`lib/${path.basename(file)}`].patchedSha256 = digest(source)
-  }
-  fs.writeFileSync(state, JSON.stringify(record))
-  assert.equal(checkDesktopPatchStatus(opts).state, 'outdated')
-  assert.equal(applyDesktopPatch(opts).upgradedFromPrevious, true)
+  applyDesktopPatch(opts)
+  // Simulate another patch completely overwriting main.js (wiping our tail hook)
+  const newMain = '/* external full overwrite */\n' + main
+  fs.writeFileSync(a, newMain)
+  // State is missing (NOT conflict), allowing immediate clean rebase!
+  assert.equal(checkDesktopPatchStatus(opts).state, 'missing')
+  const rebased = applyDesktopPatch(opts)
+  assert.equal(rebased.ok, true)
   assert.equal(checkDesktopPatchStatus(opts).state, 'ready')
-  assert.equal(fs.readFileSync(path.join(unpackedOrigDir, 'main.js'), 'utf8'), main)
+  assert.ok(fs.readFileSync(a, 'utf8').includes('/* external full overwrite */'))
   unpatchDesktop(opts)
-  assert.equal(fs.readFileSync(b, 'utf8'), pre)
+  assert.equal(fs.readFileSync(a, 'utf8'), newMain)
+
+  // Simulate legacy rev.5 (both main.js and preload-app.cjs marked) migrating automatically to v6
+  const legacyBlock = `${BEGIN}/* dsh-workspaces-patch-rev:5 *//* legacy */${END}`
+  fs.writeFileSync(a, legacyBlock + newMain)
+  fs.writeFileSync(b, legacyBlock + pre)
+  const rec = JSON.parse(fs.readFileSync(state, 'utf8'))
+  rec.patchRevision = 5
+  rec.files['lib/main.js'].patchedSha256 = digest(fs.readFileSync(a, 'utf8'))
+  rec.files['lib/preload-app.cjs'].patchedSha256 = digest(fs.readFileSync(b, 'utf8'))
+  fs.writeFileSync(state, JSON.stringify(rec))
+  assert.equal(checkDesktopPatchStatus(opts).state, 'outdated')
+  const migrated = applyDesktopPatch(opts)
+  assert.equal(migrated.ok, true)
+  assert.equal(migrated.upgradedFromPrevious, true)
+  assert.equal(checkDesktopPatchStatus(opts).state, 'ready')
+  assert.equal(fs.readFileSync(b, 'utf8'), pre, 'migration to v6 strips legacy preload markers cleanly')
+  assert.ok(fs.readFileSync(a, 'utf8').includes('/* external full overwrite */'), 'migration preserves external patches')
+  assert.equal(fs.readFileSync(a, 'utf8').split(BEGIN).length, 2, 'only 1 v6 tail hook block remains in main.js')
 })
 
-test('cross-installation, orphaned, corrupt and outdated backups never overwrite files', async t => {
+test('cross-installation, corrupt backups never overwrite files', async t => {
   const { opts, state, a, b, backupDir } = fixture(t)
   const other = fixture(t)
   const { unpackedOrigDir } = applyDesktopPatch(opts)
@@ -184,9 +271,6 @@ test('cross-installation, orphaned, corrupt and outdated backups never overwrite
   const result = await inspectPatchHealth(opts)
   assert.equal(result.state, 'conflict')
   assert.doesNotMatch(JSON.stringify(result), /secret-fixture-text|hall-patch-/)
-  fs.unlinkSync(state)
-  assert.throws(() => applyDesktopPatch({ ...opts, force: true }))
-  assert.throws(() => unpatchDesktop(opts))
   assert.deepEqual(snapshot(), original)
 })
 
@@ -223,7 +307,7 @@ test('unknown installation, stale lock and bad ASAR block metadata never start a
   assert.deepEqual(fs.readdirSync(backupDir), [])
 })
 
-test('manifest publish failure restores both targets and leaves no orphan backups', t => {
+test('manifest publish failure restores target and leaves no orphan backups', t => {
   const { opts, a, b, state, backupDir } = fixture(t)
   const link = fs.linkSync
   t.mock.method(fs, 'linkSync', (from, to) => {
@@ -234,25 +318,4 @@ test('manifest publish failure restores both targets and leaves no orphan backup
   assert.equal(fs.readFileSync(a, 'utf8'), main)
   assert.equal(fs.readFileSync(b, 'utf8'), pre)
   assert.deepEqual(fs.readdirSync(backupDir), [])
-})
-
-test('failure on the second replacement rolls back install and restore as a pair', t => {
-  const { opts, a, b, state } = fixture(t)
-  const rename = fs.renameSync
-  let fail = true
-  t.mock.method(fs, 'renameSync', (from, to) => {
-    if (fail && to === b) throw Error('simulated second write failure')
-    return rename(from, to)
-  })
-  assert.throws(() => applyDesktopPatch(opts), /simulated/)
-  assert.equal(fs.existsSync(state), false)
-  assert.equal(fs.readFileSync(a, 'utf8'), main); assert.equal(fs.readFileSync(b, 'utf8'), pre)
-  fail = false
-  applyDesktopPatch(opts)
-  const before = [a, b, state].map(sha256File)
-  fail = true
-  assert.throws(() => unpatchDesktop(opts), /simulated/)
-  assert.deepEqual([a, b, state].map(sha256File), before)
-  fail = false
-  assert.equal(unpatchDesktop(opts).verified, true)
 })

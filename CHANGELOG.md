@@ -2,6 +2,37 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [1.8.0] - 2026-12-25
+
+### 中文
+
+- **桌面补丁 v6 架构（单行尾钩 + 纯内存 AST 织入 + 零改 `preload-app.cjs` + 多补丁共存）**：
+  - 磁盘改动从旧版 2 个文件 31 处压缩为仅在 `lib/main.js` 末尾 `claimDesktopSingleInstance` 前写入唯一 1 处自举尾钩；`package.json`（保留 `"main": "lib/main.js"`）与 `lib/preload-app.cjs` 实现 **0 字节改动**（主窗口通过 Electron 44 `session.defaultSession.registerPreloadScript` 加载插件内置沙箱预加载桥 `lib/hall/preload-bridge.cjs`）。
+  - 全量注入逻辑迁至插件侧 `lib/hall/v6-weaver.js`（`acorn` AST 语义织入 + 源哈希缓存）与 `lib/hall/v6-boot.js`：后续升级插件无需重打桌面补丁；取消官方版本号硬锁，按实时 AST 节点匹配自动适配新版本；尾钩内置自包含 Node 24 `registerHooks` 纯内存保底。
+  - 解包态废除整文件 `patchedSha256` 排他校验，与其他深度改造官方的第三方补丁 100% 和平共存不报假冲突；支持从旧版 rev.1–rev.5 自动无损迁移、外部覆写后一键 Rebase，以及未解包 `app.asar` 一键还原原厂备份。
+- **公共资源池直装与完全独立托管**：
+  - 支持将插件、MCP、技能、轻量 JS 工具、预设、提示词全部 6 类资源直接装入公共资源池，0 绑定独立存在、始终公开共享（与主界面同构），完全脱离任意工作空间目录。
+  - 支持四途径装入：在线安装（DSH 社区 / npm / MCP Registry / GitHub）、本地导入（物理拷贝 + 可选 `--ignore-scripts` 补齐依赖 / 只读 `devLink` 开发联接 / 粘贴导入）、表单直填（stdio / 远程 HTTP / 提示词）与专用 AI 工具 `workspaces_pool_install`（面向 `collab`+ 普通与隔离空间开放，写操作强制一次性原生人工确认）。
+  - 引入规范血统指纹（`lineage`）：同源走版本升级与闲时切换，同名异物返回 `LINEAGE_CONFLICT` 硬拒绝覆盖；大厅资源中心新增「安装到公共资源池」4 页签面板与行级「凭据 / OAuth」抽屉。
+- **池级 0600 隔离凭据、交互式 OAuth 2.1 与严格生命周期**：
+  - 池自有 MCP 的 `env`/`headers` 独立存于 `0600` 权限 `resource-pool/mcp-secrets.json`（AI 严禁明文须走盲输 `secretHandle` 并自动粉碎），远程交互式 OAuth 2.1 凭据独立存于 `0600` `resource-pool/mcp-oauth.json`（本地环回回调 + PKCE/DCR/自定义参数 + 静默刷新 + 删除吊销）；`independent` 副本严格零复制凭据与 Token；池 stdio MCP 默认工作目录隔离至 `resource-pool/runtime/<safeName>`。
+  - 普通空间 `shared` 池插件通过 `dshPoolPlugins` 只读联接（代码共享、配置与 `plugin-data` 独立），`independent`/隔离空间走独立物理副本；池版本损坏或 `devLink` 缺失时目标空间 fail-closed（`POOL_PLUGIN_CORRUPT`）；删除/归档空间自动清理池绑定，模板与复制保留并重放 `poolBindings`；体检医生新增池巡检，支持脱敏池清单 JSON 导出。
+- **统一无补丁桌面界面与 `0.3.0-rc.5` 兼容**：有补丁与无补丁桌面视图统一共享大厅快捷栏与侧栏切换器，移除旧右上角悬浮胶囊；无原生桥时由主窗口托管导航并保留任务守护；桌面诊断全面兼容 `0.3.0-rc.5` 与 Electron ASAR 物理视图。
+
+### English
+
+- **Desktop Adapter v6 (Single-line Tail Hook + In-Memory AST Weaving + Zero-Touch Preload + Multi-Patch Coexistence):**
+  - Reduced disk edits from 31 fragments across 2 files to a single self-contained bootstrap hook at the end of `lib/main.js`. Both `package.json` and `lib/preload-app.cjs` stay completely untouched (`lib/hall/preload-bridge.cjs` loads via Electron 44 `session.registerPreloadScript` under `sandbox: true`).
+  - Moved weaving logic into `lib/hall/v6-weaver.js` (`acorn` AST semantic matching + source-hash cache) and `lib/hall/v6-boot.js` so plugin upgrades never require repatching DSH, compatible newer releases work without version locks, and the tail hook embeds a self-contained Node 24 in-memory fallback.
+  - Replaced whole-file SHA-256 exclusivity in unpacked mode with live coexistence verification alongside other heavy desktop patches, lossless automatic migration from rev.1–rev.5, clean rebase after external overwrites, and one-click stock `app.asar` restoration.
+- **Direct Public Resource Pool Install & Standalone Hosting:**
+  - Install all 6 resource kinds (plugins, MCP servers, skills, JS tools, presets, prompts) directly into the public resource pool with zero bindings and standalone storage outside any workspace.
+  - Added 4 install paths (online, local copy with opt-in `--ignore-scripts` deps / read-only `devLink` / paste, manual form, and dedicated AI tool `workspaces_pool_install` for `collab`+ normal/isolated spaces with mandatory one-time approval) plus canonical lineage fingerprints refusing same-name collisions (`LINEAGE_CONFLICT`).
+- **Isolated Pool Secrets, Interactive OAuth 2.1 & Strict Lifecycle:**
+  - Store pool MCP secrets in `0600` `mcp-secrets.json` (blind `secretHandle` only for AI) and interactive OAuth 2.1 grants in `0600` `mcp-oauth.json` with loopback callback, background refresh, revoke on delete, and zero-secret independent copies; isolate pool stdio default `cwd` to `resource-pool/runtime/<safeName>`.
+  - Shared pool plugins link via `dshPoolPlugins` with fail-closed tamper checks (`POOL_PLUGIN_CORRUPT`), isolated/independent spaces receive physical copies, space deletion/archive purges pool bindings, templates/copies replay `poolBindings`, Doctor audits pool health, and pool manifests export redacted JSON.
+- **Unified Unpatched UI & `0.3.0-rc.5` Diagnostics:** Both desktop modes share the unified hall launcher and sidebar chooser without the legacy floating pill; desktop diagnostics support `0.3.0-rc.5` and physical ASAR views.
+
 ## [1.7.0] - 2026-12-23
 
 ### 中文

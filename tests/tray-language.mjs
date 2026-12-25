@@ -146,7 +146,7 @@ for (const locale of ['en-GB', 'zh-CN']) {
     assert.throws(() => vault.shredSecret('../invalid'), en ? /Only temporary secret files/ : /仅允许粉碎/)
   })
 
-  test(`${locale}: CLI messages in an empty fixture, without changing rev.5 payloads`, t => {
+  test(`${locale}: CLI messages in an empty fixture, without changing rev.6 zero-touch preload`, t => {
     mockSystem(t, locale)
     assert.throws(() => parseTargetOptions(['--unknown']), en ? /Desktop unchanged/ : /未修改桌面/)
     const dir = temporaryFolder(t)
@@ -169,8 +169,8 @@ for (const locale of ['en-GB', 'zh-CN']) {
       }
     }
     assert.deepEqual(fs.readdirSync(dir), [])
-    const patched = patchPreloadSource('fixture').source
-    assert.match(patched, /patch-rev:5/)
-    assert.equal(patchPreloadSource(patched, { force: true }).source, patched)
+    // v6 leaves clean preload untouched and strips legacy rev.5 markers cleanly
+    assert.equal(patchPreloadSource('fixture').source, 'fixture')
+    assert.equal(patchPreloadSource('/* <<< dsh-workspaces:desktop-patch:start >>> *//* dsh-workspaces-patch-rev:5 */x/* <<< dsh-workspaces:desktop-patch:end >>> */fixture').source, 'fixture')
   })
 }

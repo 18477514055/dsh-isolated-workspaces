@@ -13,20 +13,22 @@ import { SpaceHostManager } from '../lib/host-manager.js'
 import { scanWorkspaceEvents } from '../lib/events-center.js'
 import { inspectMainRescue, restoreMainBackup, toggleMainPlugin } from '../lib/main-rescue.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
+import { safeRemoveDir } from '../lib/fs-utils.js'
 
 function mkTmp(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => safeRemoveDir(dir))
   return dir
 }
 
-test('rev.5 bypass hook skips broken dsh-isolated-workspaces via official skippedBundles without touching package.json or other plugins', async t => {
-  assert.equal(REVISION, 5)
+test('rev.6 bypass hook skips broken dsh-isolated-workspaces via official skippedBundles without touching package.json or other plugins', async t => {
+  assert.equal(REVISION, 6)
   const defaults = defaultDesktopPaths()
-  const appBoot = path.join(defaults.unpackedAppDir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-app-boot', 'lib', 'index.js')
-  const installAnchor = path.join(defaults.unpackedAppDir, 'dsh', 'package.json')
-  if (!fs.existsSync(defaults.exePath) || !fs.existsSync(appBoot) || !fs.existsSync(installAnchor)) {
-    t.skip('本地未找到未打包的 DSH 运行时，跳过真实 dsh-app-boot 钩子测试')
+  const desktop = fs.existsSync(defaults.asarPath) ? defaults.asarPath : defaults.unpackedAppDir
+  const appBoot = path.join(desktop, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-app-boot', 'lib', 'index.js')
+  const installAnchor = path.join(desktop, 'dsh', 'package.json')
+  if (!fs.existsSync(defaults.exePath) || !fs.existsSync(desktop)) {
+    t.skip('本地未找到 DSH 桌面运行时，跳过真实 dsh-app-boot 钩子测试')
     return
   }
 
@@ -39,7 +41,7 @@ test('rev.5 bypass hook skips broken dsh-isolated-workspaces via official skippe
   // 故意把 dsh-isolated-workspaces/lib/index.js 写烂为语法错误，验证钩子能彻底跳过且短路直接 import
   fs.writeFileSync(path.join(nm, 'dsh-isolated-workspaces', 'package.json'), JSON.stringify({
     name: 'dsh-isolated-workspaces',
-    version: '1.7.0',
+    version: '1.7.1-rc.1',
     type: 'module',
     main: 'lib/index.js',
     dsh: { bundle: { patch: './cordis.patch.yml' } },
@@ -63,7 +65,7 @@ test('rev.5 bypass hook skips broken dsh-isolated-workspaces via official skippe
     name: 'dsh-desktop-profile',
     private: true,
     dependencies: {
-      'dsh-isolated-workspaces': '1.7.0',
+      'dsh-isolated-workspaces': '1.7.1-rc.1',
       'mock-healthy-plugin': '1.0.0',
     },
     dsh: {

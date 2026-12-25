@@ -456,8 +456,8 @@ try {
   console.log('=== 主界面 21 专职工具与跨空间智能体团队化 E2E 测试（Q1–Q12）===')
 
   await runCase('1. 22 个单职责工具全量注册 + 常驻路由速查卡动态开关', async () => {
-    assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 22)
-    assert.equal(tools.size, 22)
+    assert.equal(MAIN_ORCHESTRATOR_TOOLS.length, 23)
+    assert.equal(tools.size, 23)
     assert(tools.has('workspaces_resources'))
     for (const n of MAIN_ORCHESTRATOR_TOOLS) assert.ok(tools.has(n), `缺少工具 ${n}`)
     assert.ok(registeredPromptSection, '应注册主界面常驻系统提示词路由速查卡')

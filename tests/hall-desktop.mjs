@@ -9,6 +9,8 @@ import vm from 'node:vm'
 import { spawn } from 'node:child_process'
 import { createDesktop } from '../lib/hall/desktop.js'
 import { patchMainJsSource, patchPreloadSource, defaultDesktopPaths, readAsarEntryUtf8 } from '../tools/patch-desktop.mjs'
+import { weaveMainJsSource } from '../lib/hall/v6-weaver.js'
+import { BYPASS_HOOK_DATA_URL } from '../lib/hall/desktop-patch.js'
 
 const fixture = () => {
   const windows = [], views = [], handlers = new Map(), changes = [], opens = [], closes = []
@@ -349,15 +351,18 @@ test('close-to-tray differs from explicit quit; guarded tray start and stop reso
   assert.equal(views[1].webContents.closed, true)
 })
 
-test('preload: no hall API in official rescue, no desktop privileges in independent views', async () => {
-  const patched = patchPreloadSource('globalThis.official = true').source
+test('preload-bridge.cjs: no hall API in official rescue, no desktop privileges in independent views, zero edits to official preload', async () => {
+  assert.equal(patchPreloadSource('globalThis.official = true').source, 'globalThis.official = true')
+  const bridgeSrc = fs.readFileSync(new URL('../lib/hall/preload-bridge.cjs', import.meta.url), 'utf8')
   for (const mode of ['', 'space', 'hall', 'main']) {
     const exposed = {}, calls = []
-    const el = { contextBridge: { exposeInMainWorld: (k, value) => { exposed[k] = value } },
-      ipcRenderer: Object.assign(new EventEmitter(), { invoke: (...args) => calls.push(args) }) }
+    const el = {
+      contextBridge: { exposeInMainWorld: (k, value) => { exposed[k] = value } },
+      ipcRenderer: Object.assign(new EventEmitter(), { invoke: (...args) => calls.push(args) }),
+      webUtils: { getPathForFile: f => String(f) },
+    }
     const ctx = { process: { isMainFrame: true, argv: mode ? ['--dsh-hall-view=' + mode] : [] }, navigator: { userActivation: { isActive: true } }, require: () => el }
-    vm.runInNewContext(`(function(){${patched}\n})()`, ctx)
-    assert.equal(Boolean(ctx.official), !mode || mode === 'main')
+    vm.runInNewContext(`(function(){${bridgeSrc}\n})()`, ctx)
     if (!mode) { assert.deepEqual(exposed, {}); continue }
     assert.equal(exposed.dshHallShell.kind, mode)
     exposed.dshWorkspaceTabs.openOrFocus({ id: 'ws-a', launchUrl: 'file:///forbidden' })
@@ -371,36 +376,40 @@ test('preload: no hall API in official rescue, no desktop privileges in independ
   }
 })
 
-// Run the actual patched rc.4 main() and DesktopBackendController under Node.
-// Only the native UI, update/network collaborators and Host executable are
-// fixtures. The two short-lived Host stand-ins are genuine owned Node PIDs.
+// Run the actual v6 in-memory woven main() and DesktopBackendController under Node.
 const paths = defaultDesktopPaths()
 const original = [paths.asarPath + '.bak', paths.asarPath, path.join(paths.backupDir, 'app.asar.orig')].find(p => {
   if (!fs.existsSync(p)) return false
-  return JSON.parse(readAsarEntryUtf8(p, 'package.json')).version === '0.3.0-rc.4' && !readAsarEntryUtf8(p, 'lib/main.js').includes('dsh-workspaces:desktop-patch:start')
+  return ['0.3.0-rc.4','0.3.0-rc.5'].includes(JSON.parse(readAsarEntryUtf8(p, 'package.json')).version) && !readAsarEntryUtf8(p, 'lib/main.js').includes('dsh-workspaces:desktop-patch:start')
 })
 
-test('rc.4 main() cold boot + real controller starts/stops two test PIDs, official quit & rescue', { skip: !original, timeout: 20000 }, async t => {
+const version = original && JSON.parse(readAsarEntryUtf8(original,'package.json')).version
+test(`${version} v6 woven main() cold boot + real controller starts/stops two test PIDs, official quit & rescue`, { skip: !original, timeout: 20000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hall-desktop-'))
-  const source = patchMainJsSource(readAsarEntryUtf8(original, 'lib/main.js')).source
+  const rawMain = readAsarEntryUtf8(original, 'lib/main.js')
+  const tailPatched = patchMainJsSource(rawMain, { version }).source
+  assert.ok(tailPatched.includes('dsh-workspaces-patch-rev:6'))
+  const source = weaveMainJsSource(rawMain, { mode: 'hall', bypassHookDataUrl: BYPASS_HOOK_DATA_URL }).source
   const main = source.slice(source.indexOf('async function main() {'), source.indexOf('if (claimDesktopSingleInstance(app,'))
   const controller = source.slice(source.indexOf('var DesktopBackendController = class'), source.indexOf('//#endregion', source.indexOf('var DesktopBackendController = class')))
   const profile = path.join(dir, 'profiles', 'desktop'), name = 'dsh-isolated-workspaces'
-  const bundle = path.join(profile, 'node_modules', name), entry = path.join(bundle, 'lib', 'hall', 'desktop.js')
-  fs.mkdirSync(path.dirname(entry), { recursive: true })
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', version: '0.3.0-rc.4' }))
+  fs.mkdirSync(profile, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', version }))
   fs.writeFileSync(path.join(profile, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: ['@deepseek-ai/dsh-desktop-host', name] } } }))
-  fs.writeFileSync(path.join(bundle, 'package.json'), JSON.stringify({ name, type: 'module' }))
-  fs.writeFileSync(entry, 'export let createDesktop; export const init = factory => {createDesktop = factory}')
-  const adapter = await import(url.pathToFileURL(entry).href)
   const children = [], hosts = [], fatals = []
   let desktop
   t.after(async () => {
+    delete globalThis.__DSH_WS_V6_INIT_HALL__
+    delete globalThis.__DSH_WS_V6_HALL__
+    delete globalThis.__DSH_WS_V6_BYPASS__
+    delete globalThis.__DSH_WS_V6_QUICK_STOP__
     await desktop?.close(true)
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill()
     fs.rmSync(dir, { recursive: true, force: true })
   })
   const run = async rescue => {
+    delete globalThis.__DSH_WS_V6_HALL__
+    globalThis.__DSH_WS_V6_BYPASS__ = rescue === true
     const f = fixture()
     if (rescue === 'broken') f.service.freshUrl = () => 'https://invalid.test/#broken'
     if (rescue === 'main-first') {
@@ -408,9 +417,13 @@ test('rc.4 main() cold boot + real controller starts/stops two test PIDs, offici
       fs.mkdirSync(data, { recursive: true })
       fs.writeFileSync(path.join(data, 'hall-settings.json'), JSON.stringify({ schema: 1, revision: 1, startup: 'main' }))
     }
-    adapter.init(opts => (desktop = createDesktop(opts, f.launch)))
+    if (rescue === true) {
+      delete globalThis.__DSH_WS_V6_INIT_HALL__
+    } else {
+      globalThis.__DSH_WS_V6_INIT_HALL__ = async opts => (desktop = createDesktop(opts, f.launch))
+    }
     const app = Object.assign(new EventEmitter(), { isPackaged: true, getPath: () => dir, getAppPath: () => dir,
-      getVersion: () => '0.3.0-rc.4', getPreferredSystemLanguages: () => [], setAboutPanelOptions() {}, setAsDefaultProtocolClient() {},
+      getVersion: () => version, getPreferredSystemLanguages: () => [], setAboutPanelOptions() {}, setAsDefaultProtocolClient() {},
       quit() { let prevented = false; app.emit('before-quit', { preventDefault() { prevented = true } }); if (!prevented) app.emit('will-quit') } })
     const noop = () => {}, empty = async () => {}, locale = () => ({ id: 'zh-CN', messages: {} })
     class Stub {
@@ -453,7 +466,7 @@ test('rc.4 main() cold boot + real controller starts/stops two test PIDs, offici
     const module = path.join(dir, `test-${rescue}.mjs`)
     fs.writeFileSync(module, `export async function run(deps){const {${Object.keys(deps).join(',')}}=deps;let shuttingDown=false,windowsLanguage,focusPrimaryWindow,backendReady,stopForRecovery,operationJournal,skipQuitConfirmation=false;\n${controller}\n${main}\nawait main(); return focusPrimaryWindow}`)
     const focus = await (await import(url.pathToFileURL(module).href)).run(deps)
-    assert.deepEqual(warnings, rescue === 'broken' ? [['desktop: hall startup failed, using official startup']] : [])
+    assert.deepEqual(warnings, rescue === 'broken' ? [['desktop: v6 hall boot failed, using official startup']] : [])
     return { ...f, app, focus }
   }
   const f = await run(false)
@@ -467,7 +480,7 @@ test('rc.4 main() cold boot + real controller starts/stops two test PIDs, offici
   assert.equal(hosts[0].options.environment.DSH_HALL_ORIGIN, f.service.origin)
   assert.equal(hosts[0].options.environment.DSH_HALL_LINK, 'fixture')
   assert.equal(hosts[0].options.environment.OTHER, undefined)
-  assert.equal(hosts[0].options.bypassWorkspaces(), false)
+  assert.equal(Boolean(globalThis.__DSH_WS_V6_BYPASS__), false)
   assert.equal(f.windows[1].visible, true)
   await control('stop')
   assert.equal(children[0].exitCode, 0)
@@ -487,7 +500,7 @@ test('rc.4 main() cold boot + real controller starts/stops two test PIDs, offici
   assert.equal(rescue.windows.length, 1)
   assert.equal(hosts.length, 3)
   assert.equal(hosts[2].options.environment.DSH_HALL_ORIGIN, undefined)
-  assert.equal(hosts[2].options.bypassWorkspaces(), true)
+  assert.equal(Boolean(globalThis.__DSH_WS_V6_BYPASS__), true)
   await quit(rescue.app)
   assert.equal(children[2].exitCode, 0)
   const broken = await run('broken')
@@ -496,13 +509,13 @@ test('rc.4 main() cold boot + real controller starts/stops two test PIDs, offici
   assert.equal(broken.windows.length, 2)
   assert.ok(broken.windows[0].closed && broken.windows[1].visible)
   assert.equal(hosts[3].options.environment.DSH_HALL_LINK, undefined)
-  assert.equal(hosts[3].options.bypassWorkspaces(), true)
+  assert.equal(Boolean(globalThis.__DSH_WS_V6_BYPASS__), true)
   await quit(broken.app)
   assert.equal(children[3].exitCode, 0)
   const preferred = await run('main-first')
   assert.equal(hosts.length, 5)
   assert.equal(hosts[4].options.environment.DSH_HALL_ORIGIN, preferred.service.origin)
-  assert.equal(hosts[4].options.bypassWorkspaces(), false)
+  assert.equal(Boolean(globalThis.__DSH_WS_V6_BYPASS__), false)
   assert.ok(!preferred.windows[0].visible && preferred.windows[1].visible)
   assert.equal(preferred.views.length, 0)
   await preferred.service.options.onMain('stop')

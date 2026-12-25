@@ -380,7 +380,7 @@ try {
     config: { installAnchor: install.installAnchor },
   })
   try {
-    assert.equal(tools.size, 22)
+    assert.equal(tools.size, 23)
     assert(tools.has('workspaces_resources'))
     assert(tools.has('workspaces_secret_input'))
     const library = await tools.get('workspaces_sessions').execute({action:'roles',roleAction:'list'}, {})

@@ -283,7 +283,7 @@ test('peerExtraPlan: narrow validation rejects approval, permission, cwd and con
   assert.throws(() => peerPlan('workspaces_delegate', {}, 'ws-a'))
   assert.throws(() => peerPlan('workspaces_resources', { action: 'list' }, 'ws-a'))
   assert.ok(!PEER_TOOLS.includes('workspaces_delegate'))
-  assert.deepEqual(PEER_EXTRA_TOOLS, ['workspaces_delegate', 'workspaces_delegate_status', 'workspaces_resources'])
+  assert.deepEqual(PEER_EXTRA_TOOLS, ['workspaces_delegate', 'workspaces_delegate_status', 'workspaces_resources', 'workspaces_pool_install'])
   assert.ok(PEER_EXTRA_SCHEMAS.workspaces_resources.required.includes('action'))
   // projected results whitelist extra-tool fields
   const projected = peerResult('workspaces_resources', { ok: true, data: JSON.stringify({ ok: true, summary: 'secret-ish', row: { id: 'r1', kind: 'mcp', name: 'demo', sourceId: 'pool', visibility: 'public', enabled: true, modes: ['shared'], bindings: [{ spaceId: 'ws-b', mode: 'shared', enabled: true, status: 'active', token: 'CANARY' }], secret: 'CANARY' } }) })

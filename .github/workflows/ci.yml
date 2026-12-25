@@ -31,17 +31,30 @@ jobs:
           node --check lib/workspace-tools.js
           node --check lib/local-tools-loader.js
           node --check lib/workspace-skill.js
+          node --check lib/pool-installer.js
+          node --check lib/pool-lineage.js
+          node --check lib/pool-secrets.js
+          node --check lib/pool-oauth.js
+          node --check lib/pool-store.js
+          node --check lib/pool-plugin.js
+          node --check lib/pool-local-import.js
+          node --check lib/hall/v6-weaver.js
+          node --check lib/hall/v6-boot.js
+          node --check lib/hall/desktop-patch.js
+          node --check lib/hall/patch-health.js
+          node --check lib/hall/preload-bridge.cjs
 
-      - name: Install dependencies (yaml runtime + React 18 test deps)
+      - name: Install dependencies (yaml + acorn runtime + React 18 test deps)
         run: |
           npm install --ignore-scripts --legacy-peer-deps --no-package-lock
 
       - name: Run offline test suites
         run: npm test
 
-      - name: Run React panel regression tests
+      - name: Run React panel and v6/pool regression tests
         run: |
           npm run test:panels
+          node --test --test-concurrency=1 tests/hall-pool-direct-install.mjs tests/hall-patch-health.mjs
 
       - name: Check npm pack tarball contents
         run: npm pack --dry-run

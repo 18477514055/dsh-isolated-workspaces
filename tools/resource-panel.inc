@@ -191,6 +191,40 @@ function ResourceCenterPanel(props) {
     var addingState = React.useState(false), adding = addingState[0], setAdding = addingState[1]
     var addDraftState = React.useState(initialDraft), addDraft = addDraftState[0], setAddDraft = addDraftState[1]
     var addErrorState = React.useState(''), addError = addErrorState[0], setAddError = addErrorState[1]
+    var poolOpenState = React.useState(false), poolOpen = poolOpenState[0], setPoolOpen = poolOpenState[1]
+    var poolTabState = React.useState('online'), poolTab = poolTabState[0], setPoolTab = poolTabState[1]
+    var poolKindState = React.useState('mcp'), poolKind = poolKindState[0], setPoolKind = poolKindState[1]
+    var poolSourceState = React.useState(''), poolSource = poolSourceState[0], setPoolSource = poolSourceState[1]
+    var poolQueryState = React.useState(''), poolQuery = poolQueryState[0], setPoolQuery = poolQueryState[1]
+    var poolPathState = React.useState(''), poolPath = poolPathState[0], setPoolPath = poolPathState[1]
+    var poolNameState = React.useState(''), poolName = poolNameState[0], setPoolName = poolNameState[1]
+    var poolVersionState = React.useState(''), poolVersion = poolVersionState[0], setPoolVersion = poolVersionState[1]
+    var poolDescState = React.useState(''), poolDesc = poolDescState[0], setPoolDesc = poolDescState[1]
+    var poolBinState = React.useState(''), poolBin = poolBinState[0], setPoolBin = poolBinState[1]
+    var poolArgsState = React.useState(''), poolArgs = poolArgsState[0], setPoolArgs = poolArgsState[1]
+    var poolCwdState = React.useState(''), poolCwd = poolCwdState[0], setPoolCwd = poolCwdState[1]
+    var poolModeState = React.useState('copy'), poolMode = poolModeState[0], setPoolMode = poolModeState[1]
+    var poolLocalPathState = React.useState(''), poolLocalPath = poolLocalPathState[0], setPoolLocalPath = poolLocalPathState[1]
+    var poolPasteState = React.useState(''), poolPaste = poolPasteState[0], setPoolPaste = poolPasteState[1]
+    var poolInstallDepsState = React.useState(false), poolInstallDeps = poolInstallDepsState[0], setPoolInstallDeps = poolInstallDepsState[1]
+    var poolTransportState = React.useState('stdio'), poolTransport = poolTransportState[0], setPoolTransport = poolTransportState[1]
+    var poolCmdState = React.useState(''), poolCmd = poolCmdState[0], setPoolCmd = poolCmdState[1]
+    var poolUrlState = React.useState(''), poolUrl = poolUrlState[0], setPoolUrl = poolUrlState[1]
+    var poolScopedState = React.useState(false), poolScoped = poolScopedState[0], setPoolScoped = poolScopedState[1]
+    var poolOAuthOnState = React.useState(false), poolOAuthOn = poolOAuthOnState[0], setPoolOAuthOn = poolOAuthOnState[1]
+    var poolOAuthClientIdState = React.useState(''), poolOAuthClientId = poolOAuthClientIdState[0], setPoolOAuthClientId = poolOAuthClientIdState[1]
+    var poolOAuthScopeState = React.useState(''), poolOAuthScope = poolOAuthScopeState[0], setPoolOAuthScope = poolOAuthScopeState[1]
+    var poolOAuthPortState = React.useState(''), poolOAuthPort = poolOAuthPortState[0], setPoolOAuthPort = poolOAuthPortState[1]
+    var poolSearchRowsState = React.useState([]), poolSearchRows = poolSearchRowsState[0], setPoolSearchRows = poolSearchRowsState[1]
+    var poolPreviewState = React.useState(null), poolPreview = poolPreviewState[0], setPoolPreview = poolPreviewState[1]
+    var poolMsgState = React.useState(null), poolMsg = poolMsgState[0], setPoolMsg = poolMsgState[1]
+    var poolConflictState = React.useState(null), poolConflict = poolConflictState[0], setPoolConflict = poolConflictState[1]
+    var poolBusyState = React.useState(''), poolBusy = poolBusyState[0], setPoolBusy = poolBusyState[1]
+    var secretRowState = React.useState(null), secretRow = secretRowState[0], setSecretRow = secretRowState[1]
+    var secretTypeState = React.useState('env'), secretType = secretTypeState[0], setSecretType = secretTypeState[1]
+    var secretKeyState = React.useState(''), secretKey = secretKeyState[0], setSecretKey = secretKeyState[1]
+    var secretValState = React.useState(''), secretVal = secretValState[0], setSecretVal = secretValState[1]
+    var manifestJsonState = React.useState(''), manifestJson = manifestJsonState[0], setManifestJson = manifestJsonState[1]
 
     var alive = React.useRef(true)
     var sequence = React.useRef(0)
@@ -1182,6 +1216,10 @@ function ResourceCenterPanel(props) {
         h('div', { className: 'rc-meta' },
           h('span', { 'data-rc-role': 'source' }, tr('来源：', 'Source: ') + sourceLabel(src)),
           h('span', { 'data-rc-role': 'version' }, tr('版本：', 'Version: ') + (row.version === undefined || row.version === null || row.version === '' ? tr('未报告', 'Not reported') : String(row.version))),
+          row.managedBy === 'pool-install' ? pill(row.devLink ? tr('开发联接（非自包含）', 'Dev link (external)') : tr('池独立托管', 'Pool-hosted'), row.devLink ? 'warn' : 'ok', 'pool-managed') : null,
+          row.lineageSummary ? h('span', { 'data-rc-role': 'lineage' }, tr('血统：', 'Lineage: ') + String(row.lineageSummary)) : null,
+          row.secretSummary && row.secretSummary.count > 0 ? pill(tr('隔离凭据：', 'Secrets: ') + row.secretSummary.count, 'accent', 'secrets-count') : null,
+          row.oauthStatus && row.oauthStatus.enabled ? pill(row.oauthStatus.authorized ? tr('OAuth 已授权', 'OAuth authorized') : tr('OAuth 待登录', 'OAuth sign-in needed'), row.oauthStatus.authorized ? 'ok' : 'warn', 'oauth-status') : null,
           h('span', null, 'ID ', h('code', null, rid))),
         row.description ? h('p', { className: 'rc-desc', 'data-rc-role': 'description' }, String(row.description)) : null,
         h('div', { className: 'rc-actions rc-row-actions' },
@@ -1189,9 +1227,11 @@ function ResourceCenterPanel(props) {
           src !== 'pool' && isPublic ? rowButton('publish-to-pool', tr('发布到公共池', 'Publish to pool'), id, null, function () { return askPublish(row) }) : null,
           row.kind === 'mcp' ? rowButton('test', tr('测试', 'Test'), id, null, function () { return runAction({ action: 'test', id: row.id }, { done: tr('测试请求已提交。', 'Test request submitted.') }) }) : null,
           row.kind === 'mcp' ? rowButton('reconnect', tr('重连', 'Reconnect'), id, null, function () { return runAction({ action: 'reconnect', id: row.id }, { done: tr('重连请求已提交。', 'Reconnect requested.') }) }) : null,
-          src !== 'main' ? rowButton('visibility', isPublic ? tr('设为私有', 'Make private') : tr('开放共享', 'Share publicly'), id, null, function () { return toggleVisibility(row) }) : null,
+          isHall() && src === 'pool' && row.kind === 'mcp' ? rowButton('open-pool-secrets', secretRow === rid ? tr('收起凭据/OAuth', 'Close secrets/OAuth') : tr('凭据 / OAuth', 'Secrets / OAuth'), id, null, function () { setSecretRow(secretRow === rid ? null : rid); setSecretKey(''); setSecretVal('') }) : null,
+          src !== 'main' && row.managedBy !== 'pool-install' ? rowButton('visibility', isPublic ? tr('设为私有', 'Make private') : tr('开放共享', 'Share publicly'), id, null, function () { return toggleVisibility(row) }) : null,
           rowButton('row-enable', row.enabled === true ? tr('停用', 'Disable') : tr('启用', 'Enable'), id, null, function () { return toggleRowEnabled(row) }),
           canRemove ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-danger', 'data-rc-action': 'remove', 'data-rc-id': String(id), disabled: !!busy || removeBlocked, title: removeBlocked ? tr('请先解除全部接入', 'Unbind all attachments first') : undefined, onClick: function () { if (removeBlocked) return; return askRemove(row) } }, tr('移除', 'Remove')) : null),
+        secretRow === rid && isHall() && src === 'pool' && row.kind === 'mcp' ? renderPoolSecretsDrawer(row) : null,
         renderMigrationPreview(row, rid, list),
         renderVersionSection(row, rid),
         renderEditorSection(row, rid))
@@ -1238,6 +1278,253 @@ function ResourceCenterPanel(props) {
           sourceControl ? renderConfirmBlock('source:' + groupId) : null,
           h('div', { className: 'rc-list-inner' }, items.map(renderRow)))
       }))
+    }
+
+    async function callPoolInstall(payload) {
+      var req = requestRef.current
+      if (typeof req !== 'function') return { ok: false, error: tr('请求函数不可用', 'Request unavailable') }
+      setPoolBusy(String(payload.action || 'busy'))
+      setPoolMsg(null)
+      setPoolConflict(null)
+      try {
+        var res = await req('/pool-install', payload)
+        if (!alive.current) return res
+        if (!res || res.ok === false) {
+          if (res && res.code === 'LINEAGE_CONFLICT') setPoolConflict(res)
+          setPoolMsg({ kind: 'error', text: (res && res.error) || tr('池安装操作失败', 'Pool install failed') })
+          return res
+        }
+        return res
+      } catch (e) {
+        if (alive.current) setPoolMsg({ kind: 'error', text: (e && e.message) || tr('请求失败', 'Request failed') })
+        return { ok: false, error: (e && e.message) || 'failed' }
+      } finally {
+        if (alive.current) setPoolBusy('')
+      }
+    }
+
+    function renderPoolSecretsDrawer(row) {
+      var sum = row.secretSummary || { envKeys: [], headerKeys: [], hasOAuthClientSecret: false }
+      var oauth = row.oauthStatus || null
+      return h('div', { className: 'rc-editor', 'data-rc-pool-secrets': row.id },
+        h('h4', null, tr('池自有 MCP 隔离凭据与 OAuth（0600 独立存储 · 永不回显明文）', 'Pool MCP Isolated Secrets & OAuth (0600 store · write-only)')),
+        h('div', { className: 'rc-meta' },
+          h('span', null, tr('已存环境变量键：', 'Env keys: ') + ((sum.envKeys && sum.envKeys.length) ? sum.envKeys.join(', ') : tr('无', 'None'))),
+          h('span', null, tr('已存请求头键：', 'Header keys: ') + ((sum.headerKeys && sum.headerKeys.length) ? sum.headerKeys.join(', ') : tr('无', 'None')))),
+        h('div', { className: 'rc-form-grid' },
+          h('label', { className: 'rc-field' }, h('span', null, tr('凭据类型', 'Secret type')),
+            h('select', { className: 'dshws-select', 'data-rc-secret-type': row.id, value: secretType, onChange: function (e) { setSecretType(e.target.value) } },
+              h('option', { value: 'env' }, tr('环境变量 (env)', 'Environment variable (env)')),
+              h('option', { value: 'header' }, tr('HTTP 请求头 (headers)', 'HTTP header (headers)')),
+              h('option', { value: 'oauthClientSecret' }, tr('OAuth clientSecret', 'OAuth clientSecret')))),
+          secretType !== 'oauthClientSecret' ? h('label', { className: 'rc-field' }, h('span', null, tr('键名', 'Key')),
+            h('input', { type: 'text', className: 'dshws-input', 'data-rc-secret-key': row.id, value: secretKey, placeholder: secretType === 'env' ? 'MY_ENV_VAR' : 'Authorization', onChange: function (e) { setSecretKey(e.target.value) } })) : null,
+          h('label', { className: 'rc-field' }, h('span', null, tr('密钥值（掩码输入）', 'Secret value (masked)')),
+            h('input', { type: 'password', className: 'dshws-input', 'data-rc-secret-val': row.id, value: secretVal, autoComplete: 'new-password', onChange: function (e) { setSecretVal(e.target.value) } }))),
+        h('div', { className: 'rc-actions' },
+          h('button', {
+            type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'save-pool-secret', disabled: !!poolBusy,
+            onClick: async function () {
+              var body = { action: 'set_mcp_secrets', id: row.id }
+              if (secretType === 'env') body.env = Object.fromEntries([[secretKey.trim(), secretVal]])
+              else if (secretType === 'header') body.headers = Object.fromEntries([[secretKey.trim(), secretVal]])
+              else body.oauthClientSecret = secretVal
+              var res = await callPoolInstall(body)
+              if (res && res.ok) {
+                setSecretKey(''); setSecretVal('')
+                setFeedback({ kind: 'ok', text: tr('池 MCP 凭据已安全保存（独立副本不会复制凭据）。', 'Pool MCP secret saved safely.') })
+                await load({ quiet: true })
+              }
+            },
+          }, tr('保存凭据', 'Save secret')),
+          h('button', {
+            type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'clear-pool-secrets', disabled: !!poolBusy,
+            onClick: async function () {
+              var res = await callPoolInstall({ action: 'clear_mcp_secrets', id: row.id, all: true })
+              if (res && res.ok) {
+                setFeedback({ kind: 'ok', text: tr('已清空该池 MCP 全部隔离凭据。', 'Cleared all pool MCP secrets.') })
+                await load({ quiet: true })
+              }
+            },
+          }, tr('清空全部凭据', 'Clear all secrets')),
+          oauth && oauth.enabled ? h('button', {
+            type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-oauth-login', disabled: !!poolBusy,
+            onClick: async function () {
+              var res = await callPoolInstall({ action: 'oauth_login', id: row.id })
+              if (res && res.ok) {
+                setFeedback({ kind: 'ok', text: tr('OAuth 授权已完成并独立保存至资源池。', 'OAuth authorization saved to pool.') })
+                await load({ quiet: true })
+              }
+            },
+          }, oauth.authorized ? tr('重新 OAuth 授权', 'Re-authorize OAuth') : tr('打开浏览器 OAuth 登录', 'Sign in with OAuth')) : null,
+          oauth && oauth.authorized ? h('button', {
+            type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-danger', 'data-rc-action': 'pool-oauth-revoke', disabled: !!poolBusy,
+            onClick: async function () {
+              var res = await callPoolInstall({ action: 'oauth_revoke', id: row.id })
+              if (res && res.ok) {
+                setFeedback({ kind: 'ok', text: tr('已撤回并销毁池 OAuth 授权令牌。', 'Revoked pool OAuth token.') })
+                await load({ quiet: true })
+              }
+            },
+          }, tr('撤回 OAuth 授权', 'Revoke OAuth')) : null))
+    }
+
+    function renderPoolInstallPanel() {
+      if (!poolOpen || !isHall()) return null
+      var buildOAuth = function () {
+        if (!poolOAuthOn) return undefined
+        var out = { enabled: true }
+        if (poolOAuthClientId.trim()) out.clientId = poolOAuthClientId.trim()
+        if (poolOAuthScope.trim()) out.scope = poolOAuthScope.trim()
+        if (poolOAuthPort.trim()) out.redirectPort = Number(poolOAuthPort.trim())
+        return out
+      }
+      return h('section', { className: 'rc-form', 'data-rc-pool-install': true, 'aria-label': tr('安装到公共资源池', 'Install directly to Resource Pool') },
+        h('h3', null, tr('安装到公共资源池（完全独立托管 · 不挂靠任何空间）', 'Install directly into Public Resource Pool (standalone · zero workspace required)')),
+        h('p', { className: 'dshws-next-muted' }, tr('资源池与主界面同构：装入资源始终公开共享在池中，0 绑定待命或懒启动；同名同源走版本升级，同名异物强制拦截不覆盖。', 'Pool-installed resources stay public in the pool with zero workspace attachments; same lineage upgrades cleanly while conflicting same-name assets are refused.')),
+        h('div', { className: 'dshws-next-steps rc-tabs', role: 'group' },
+          [['online', tr('在线安装', 'Online')], ['local', tr('本地导入 / 开发联接', 'Local / Dev link')], ['manual', tr('手动定义（MCP / 提示词）', 'Manual (MCP / Prompt)')], ['manifest', tr('脱敏清单导出', 'Export manifest')]].map(function (pair) {
+            return h('button', { key: pair[0], type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-pool-tab': pair[0], 'aria-pressed': poolTab === pair[0], onClick: function () { setPoolTab(pair[0]); setPoolMsg(null); setPoolConflict(null) } }, pair[1])
+          })),
+        poolTab === 'online' ? h('div', { className: 'dshws-next-stack' },
+          h('div', { className: 'rc-form-grid' },
+            h('label', { className: 'rc-field' }, h('span', null, tr('资源类型', 'Kind')),
+              h('select', { className: 'dshws-select', 'data-rc-pool-field': 'kind', value: poolKind, onChange: function (e) { setPoolKind(e.target.value); setPoolPreview(null); setPoolSearchRows([]) } },
+                h('option', { value: 'mcp' }, tr('MCP 连接器（Registry / npm / HTTPS）', 'MCP server')),
+                h('option', { value: 'plugin' }, tr('插件（社区市场 / npm）', 'Plugin (market / npm)')),
+                h('option', { value: 'skill' }, tr('技能（GitHub）', 'Skill (GitHub)')),
+                h('option', { value: 'tool' }, tr('轻量 JS 工具（GitHub）', 'JS tool (GitHub)')))),
+            h('label', { className: 'rc-field' }, h('span', null, tr('搜索词', 'Search query')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'query', value: poolQuery, placeholder: tr('输入关键字搜索市场 / GitHub', 'Search keyword'), onChange: function (e) { setPoolQuery(e.target.value) } })),
+            h('label', { className: 'rc-field' }, h('span', null, tr('或直接填写来源（包名 / 仓库 / URL）', 'Or enter source (npm / repo / URL)')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'source', value: poolSource, placeholder: poolKind === 'skill' ? 'anthropics/skills' : 'package-name or https://...', onChange: function (e) { setPoolSource(e.target.value); setPoolPreview(null) } })),
+            h('label', { className: 'rc-field' }, h('span', null, tr('版本 / 分支（可选）', 'Version / ref (optional)')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'version', value: poolVersion, placeholder: 'latest', onChange: function (e) { setPoolVersion(e.target.value); setPoolPreview(null) } })),
+            (poolKind === 'skill' || poolKind === 'tool') ? h('label', { className: 'rc-field' }, h('span', null, tr('仓库内路径', 'Repo path')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'path', value: poolPath, placeholder: 'skills/my-skill', onChange: function (e) { setPoolPath(e.target.value); setPoolPreview(null) } })) : null,
+            poolKind === 'mcp' ? h('label', { className: 'rc-field' }, h('span', null, tr('MCP 名称（可选）', 'MCP name (optional)')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'name', value: poolName, placeholder: 'my-mcp', onChange: function (e) { setPoolName(e.target.value) } })) : null,
+            poolKind === 'mcp' ? h('label', { className: 'rc-field' }, h('span', null, tr('启动入口 bin（多入口包可选）', 'Bin (optional)')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'bin', value: poolBin, onChange: function (e) { setPoolBin(e.target.value) } })) : null),
+          h('div', { className: 'rc-actions' },
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'pool-search', disabled: !!poolBusy, onClick: async function () {
+              var res = await callPoolInstall({ action: 'search', kind: poolKind, source: poolSource || undefined, query: poolQuery, path: poolPath || undefined })
+              if (res && Array.isArray(res.items)) setPoolSearchRows(res.items)
+            } }, poolBusy === 'search' ? tr('搜索中…', 'Searching…') : tr('在线搜索', 'Search')),
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-preview', disabled: !!poolBusy || !poolSource.trim(), onClick: async function () {
+              var res = await callPoolInstall({ action: 'preview', kind: poolKind, source: poolSource.trim(), version: poolVersion.trim() || undefined, path: poolPath.trim() || undefined, name: poolName.trim() || undefined, bin: poolBin.trim() || undefined, args: poolArgs.trim() ? parseArgs(poolArgs) : undefined, oauth: buildOAuth() })
+              if (res && res.ok) setPoolPreview(res)
+            } }, poolBusy === 'preview' ? tr('预览中…', 'Previewing…') : tr('预览校验', 'Preview & verify'))),
+          poolSearchRows.length ? h('div', { className: 'rc-list' }, poolSearchRows.slice(0, 8).map(function (it, idx) {
+            return h('div', { key: idx, className: 'rc-item' },
+              h('div', { className: 'rc-meta' }, h('strong', null, it.title || it.name || it.source), h('span', null, it.version || ''), h('span', null, it.description || '')),
+              h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', onClick: function () { setPoolSource(it.source || it.name || ''); if (it.path) setPoolPath(it.path); if (it.version) setPoolVersion(it.version); if (it.name) setPoolName(it.name) } }, tr('选用此来源', 'Select')))
+          })) : null,
+          poolPreview && poolPreview.preview ? h('div', { className: 'rc-confirm', 'data-rc-pool-preview': true },
+            h('p', null, tr('预览通过：', 'Verified preview: ') + poolPreview.preview.name + ' v' + poolPreview.preview.version + ' · ' + (poolPreview.preview.lineageSummary || '')),
+            poolPreview.token ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-confirm-install', disabled: !!poolBusy, onClick: async function () {
+              var res = await callPoolInstall({ action: poolPreview.isUpdate ? 'update' : 'install', token: poolPreview.token })
+              if (res && res.ok) {
+                setPoolPreview(null)
+                setFeedback({ kind: 'ok', text: tr('已安装到公共资源池（始终公开 · 0 绑定独立托管）。', 'Installed into Public Resource Pool.') })
+                await load({ quiet: true })
+              }
+            } }, poolBusy === 'install' || poolBusy === 'update' ? tr('安装中…', 'Installing…') : (poolPreview.isUpdate ? tr('确认升级池版本', 'Confirm pool update') : tr('确认安装到公共池', 'Confirm install to pool'))) : h('p', null, tr('此包有多个 bin 入口，请填写 bin 后重新预览：', 'Multiple bins available; pick one: ') + (poolPreview.preview.bins || []).join(', '))) : null) : null,
+        poolTab === 'local' ? h('div', { className: 'dshws-next-stack' },
+          h('div', { className: 'rc-form-grid' },
+            h('label', { className: 'rc-field' }, h('span', null, tr('资源类型', 'Kind')),
+              h('select', { className: 'dshws-select', 'data-rc-pool-local': 'kind', value: poolKind, onChange: function (e) { setPoolKind(e.target.value) } },
+                h('option', { value: 'plugin' }, tr('插件（目录 / .tgz / .zip）', 'Plugin (dir / .tgz / .zip)')),
+                h('option', { value: 'mcp' }, tr('MCP（目录 / .tgz / mcpServers JSON）', 'MCP (dir / .tgz / JSON)')),
+                h('option', { value: 'skill' }, tr('技能（目录 / .zip / SKILL.md）', 'Skill')),
+                h('option', { value: 'tool' }, tr('轻量 JS 工具（.mjs / 粘贴）', 'JS tool')),
+                h('option', { value: 'preset' }, tr('预设（文件 / 目录 / .zip）', 'Preset')),
+                h('option', { value: 'prompt' }, tr('提示词（prompts.json / 正文）', 'Prompt')))),
+            h('label', { className: 'rc-field' }, h('span', null, tr('托管模式', 'Hosting mode')),
+              h('select', { className: 'dshws-select', 'data-rc-pool-local': 'mode', value: poolMode, onChange: function (e) { setPoolMode(e.target.value) } },
+                h('option', { value: 'copy' }, tr('物理拷贝进池（推荐 · 自包含脱离原目录）', 'Copy into pool (self-contained)')),
+                h('option', { value: 'devLink' }, tr('本地开发只读联接 devLink（依赖本机目录）', 'Dev link read-only (external dir)')))),
+            h('label', { className: 'rc-field' }, h('span', null, tr('本机绝对路径（目录 / .tgz / .zip / 文件）', 'Local absolute path')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-local': 'localPath', value: poolLocalPath, placeholder: 'D:\\path\\to\\asset', onChange: function (e) { setPoolLocalPath(e.target.value) } })),
+            h('label', { className: 'rc-field' }, h('span', null, tr('名称（可选覆盖）', 'Name (optional)')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-local': 'name', value: poolName, onChange: function (e) { setPoolName(e.target.value) } }))),
+          h('label', { className: 'rc-field' }, h('span', null, tr('或直接粘贴内容（SKILL.md / JS 代码 / 预设 / 提示词 / mcpServers JSON）', 'Or paste content directly')),
+            h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-local': 'paste', rows: 4, value: poolPaste, onChange: function (e) { setPoolPaste(e.target.value) } })),
+          poolMode === 'copy' && (poolKind === 'plugin' || poolKind === 'mcp') ? h('label', { className: 'rc-ack' },
+            h('input', { type: 'checkbox', checked: poolInstallDeps, onChange: function (e) { setPoolInstallDeps(Boolean(e.target.checked)) } }),
+            h('span', null, tr('若缺少 node_modules，允许池联网执行 npm install --ignore-scripts 补齐第三方依赖', 'Allow npm install --ignore-scripts if dependencies are missing'))) : null,
+          h('div', { className: 'rc-actions' },
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-import-local', disabled: !!poolBusy, onClick: async function () {
+              var res = await callPoolInstall({ action: 'import_local', kind: poolKind, mode: poolMode, localPath: poolLocalPath.trim() || undefined, paste: poolPaste.trim() || undefined, name: poolName.trim() || undefined, installDeps: poolInstallDeps })
+              if (res && res.ok) {
+                setPoolLocalPath(''); setPoolPaste('')
+                setFeedback({ kind: 'ok', text: res.secretNotice || tr('本地资源已导入公共资源池。', 'Imported local asset into Public Resource Pool.') })
+                await load({ quiet: true })
+              }
+            } }, poolBusy === 'import_local' ? tr('导入中…', 'Importing…') : tr('导入到公共池', 'Import to pool')))) : null,
+        poolTab === 'manual' ? h('div', { className: 'dshws-next-stack' },
+          h('div', { className: 'rc-form-grid' },
+            h('label', { className: 'rc-field' }, h('span', null, tr('定义类型', 'Type')),
+              h('select', { className: 'dshws-select', 'data-rc-pool-manual': 'kind', value: poolKind === 'prompt' ? 'prompt' : 'mcp', onChange: function (e) { setPoolKind(e.target.value) } },
+                h('option', { value: 'mcp' }, tr('池自有 MCP（stdio / HTTPS / OAuth）', 'Pool MCP (stdio / HTTPS / OAuth)')),
+                h('option', { value: 'prompt' }, tr('池自有提示词', 'Pool Prompt')))),
+            h('label', { className: 'rc-field' }, h('span', null, tr('名称', 'Name')),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-manual': 'name', value: poolName, onChange: function (e) { setPoolName(e.target.value) } })),
+            poolKind !== 'prompt' ? h('label', { className: 'rc-field' }, h('span', null, tr('传输方式', 'Transport')),
+              h('select', { className: 'dshws-select', value: poolTransport, onChange: function (e) { setPoolTransport(e.target.value) } },
+                h('option', { value: 'stdio' }, 'stdio (command + args)'),
+                h('option', { value: 'streamable-http' }, 'streamable-http (HTTPS / OAuth)'))) : null),
+          poolKind === 'prompt'
+            ? h('label', { className: 'rc-field' }, h('span', null, tr('提示词正文', 'Prompt text')),
+              h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-manual': 'promptText', rows: 5, value: poolPaste, onChange: function (e) { setPoolPaste(e.target.value) } }))
+            : (poolTransport === 'streamable-http'
+              ? h('div', { className: 'dshws-next-stack' },
+                h('label', { className: 'rc-field' }, h('span', null, tr('远程 HTTPS 端点', 'HTTPS endpoint')),
+                  h('input', { type: 'url', className: 'dshws-input', value: poolUrl, placeholder: 'https://example.com/mcp', onChange: function (e) { setPoolUrl(e.target.value) } })),
+                h('label', { className: 'rc-ack' },
+                  h('input', { type: 'checkbox', checked: poolOAuthOn, onChange: function (e) { setPoolOAuthOn(Boolean(e.target.checked)) } }),
+                  h('span', null, tr('启用池托管交互式 OAuth 2.1（入池后在资源行点击「打开浏览器 OAuth 登录」完成授权）', 'Enable pool-hosted interactive OAuth 2.1'))),
+                poolOAuthOn ? h('div', { className: 'rc-form-grid' },
+                  h('label', { className: 'rc-field' }, h('span', null, tr('自定义 clientId（可选）', 'Custom clientId (optional)')),
+                    h('input', { type: 'text', className: 'dshws-input', value: poolOAuthClientId, onChange: function (e) { setPoolOAuthClientId(e.target.value) } })),
+                  h('label', { className: 'rc-field' }, h('span', null, tr('scope（可选）', 'Scope (optional)')),
+                    h('input', { type: 'text', className: 'dshws-input', value: poolOAuthScope, onChange: function (e) { setPoolOAuthScope(e.target.value) } })),
+                  h('label', { className: 'rc-field' }, h('span', null, tr('固定回调端口 redirectPort（可选）', 'Fixed redirectPort (optional)')),
+                    h('input', { type: 'number', className: 'dshws-input', value: poolOAuthPort, placeholder: '1024-65535', onChange: function (e) { setPoolOAuthPort(e.target.value) } }))) : null)
+              : h('div', { className: 'dshws-next-stack' },
+                h('div', { className: 'rc-form-grid' },
+                  h('label', { className: 'rc-field' }, h('span', null, tr('启动命令（node / python / uvx 等）', 'Command')),
+                    h('input', { type: 'text', className: 'dshws-input', value: poolCmd, placeholder: 'uvx', onChange: function (e) { setPoolCmd(e.target.value) } })),
+                  h('label', { className: 'rc-field' }, h('span', null, tr('工作目录 cwd（留空则自动隔离到 resource-pool/runtime/<name>）', 'cwd (defaults to isolated pool runtime dir)')),
+                    h('input', { type: 'text', className: 'dshws-input', value: poolCwd, onChange: function (e) { setPoolCwd(e.target.value) } }))),
+                h('label', { className: 'rc-field' }, h('span', null, tr('参数（每行一个，勿含凭据；敏感值请在入池后点「凭据 / OAuth」单独录入）', 'Args (one per line, credential-free)')),
+                  h('textarea', { className: 'dshws-input rc-args', rows: 3, value: poolArgs, onChange: function (e) { setPoolArgs(e.target.value) } })))),
+          poolKind !== 'prompt' ? h('label', { className: 'rc-ack' },
+            h('input', { type: 'checkbox', checked: poolScoped, onChange: function (e) { setPoolScoped(Boolean(e.target.checked)) } }),
+            h('span', null, tr('验证并启用 scoped（同进程分实例）档', 'Verify & enable scoped tier'))) : null,
+          h('div', { className: 'rc-actions' },
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-define-submit', disabled: !!poolBusy, onClick: async function () {
+              var res = poolKind === 'prompt'
+                ? await callPoolInstall({ action: 'define_prompt', name: poolName.trim(), text: poolPaste, description: poolDesc.trim() || undefined })
+                : await callPoolInstall({ action: 'define_mcp', name: poolName.trim(), version: poolVersion.trim() || '1.0.0', description: poolDesc.trim() || undefined, transport: poolTransport, command: poolCmd.trim() || undefined, args: parseArgs(poolArgs), url: poolUrl.trim() || undefined, cwd: poolCwd.trim() || undefined, scopedProtocol: poolScoped, oauth: buildOAuth() })
+              if (res && res.ok) {
+                setFeedback({ kind: 'ok', text: res.oauthRequired ? tr('已加入公共池；请点击该行的「凭据 / OAuth」完成浏览器登录授权。', 'Added to pool; open Secrets/OAuth on the row to sign in.') : tr('已保存到公共资源池。', 'Saved to Public Resource Pool.') })
+                await load({ quiet: true })
+              }
+            } }, tr('保存到公共池', 'Save to pool')))) : null,
+        poolTab === 'manifest' ? h('div', { className: 'dshws-next-stack' },
+          h('p', { className: 'dshws-next-muted' }, tr('导出脱敏资源池清单 JSON（绝不含 mcp-secrets.json、mcp-oauth.json 或 devLink 本机路径），便于跨机重建在线资源。', 'Export a redacted pool manifest JSON (no secrets, OAuth tokens, or devLink host paths).')),
+          h('div', { className: 'rc-actions' },
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-export-manifest', disabled: !!poolBusy, onClick: async function () {
+              var res = await callPoolInstall({ action: 'export_manifest' })
+              if (res && res.ok && res.manifest) setManifestJson(JSON.stringify(res.manifest, null, 2))
+            } }, tr('生成脱敏清单', 'Generate redacted manifest'))),
+          manifestJson ? h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-manifest': true, rows: 8, readOnly: true, value: manifestJson }) : null) : null,
+        poolConflict ? h('div', { role: 'alert', className: 'dshws-next-error', 'data-rc-lineage-conflict': true },
+          h('strong', null, tr('同名异物冲突（已拒绝覆盖）', 'Lineage conflict (overwrite refused)')),
+          h('p', null, tr('现有条目血统：', 'Existing: ') + (poolConflict.existing && poolConflict.existing.summary || '—') + ' ｜ ' + tr('新装资源血统：', 'Incoming: ') + (poolConflict.incoming && poolConflict.incoming.summary || '—')),
+          h('p', null, tr('请更换新名称另存，或先解除旧条目全部绑定并移除后再安装。', 'Rename the new entry, or unbind and remove the existing entry first.'))) : null,
+        poolMsg && !poolConflict ? h('p', { role: poolMsg.kind === 'error' ? 'alert' : 'status', className: poolMsg.kind === 'error' ? 'dshws-next-error' : 'dshws-next-notice' }, poolMsg.text) : null)
     }
 
     function renderAddForm() {
@@ -1296,7 +1583,8 @@ function ResourceCenterPanel(props) {
             h('span', { className: 'dshws-badge' }, tr('给主端分配资源：公共池 → 接入“主界面”', 'Assign to Main: Public pool → attach to "Main"')))),
         h('div', { className: 'dshws-next-actions' },
           h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'refresh', disabled: !!busy || (loading && !loaded), onClick: manualRefresh }, busy === 'refresh' ? tr('刷新中…', 'Refreshing…') : tr('刷新', 'Refresh')),
-          isHall() ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'open-add', 'aria-expanded': adding, disabled: !!busy, onClick: toggleAdd }, adding ? tr('收起发布表单', 'Close publish form') : tr('发布 MCP 连接器', 'Publish MCP server')) : null)),
+          isHall() ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'open-pool-install', 'aria-expanded': poolOpen, disabled: !!busy, onClick: function () { setPoolOpen(!poolOpen); if (!poolOpen) setAdding(false) } }, poolOpen ? tr('收起池安装面板', 'Close pool installer') : tr('安装到公共资源池', 'Install to pool')) : null,
+          isHall() ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'open-add', 'aria-expanded': adding, disabled: !!busy, onClick: function () { if (!adding) setPoolOpen(false); toggleAdd() } }, adding ? tr('收起发布表单', 'Close publish form') : tr('发布 MCP 连接器', 'Publish MCP server')) : null)),
       feedback ? h('div', { role: feedback.kind === 'error' ? 'alert' : 'status', className: (feedback.kind === 'error' ? 'dshws-next-error ' : 'dshws-next-notice ') + 'rc-feedback', 'data-rc-feedback': feedback.kind, 'data-rc-needs-reload': feedback.needsReload ? 'true' : undefined },
         h('span', null, feedback.text),
         feedback.degraded ? h('span', { className: 'rc-warn', 'data-rc-role': 'degraded-warning' }, tr('实际为兼容引入：目标实例白名单由该实例自己的进程加载，不是同进程共享或配置隔离。', 'Actual mechanism: compatibility import through the target instance allowlist, loaded by that instance in its own runtime; not same-runtime sharing or isolated configuration.')) : null,
@@ -1309,6 +1597,7 @@ function ResourceCenterPanel(props) {
           var key = entry[0], label = entry[1]
           return h('button', { key: key, type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-view': key, 'aria-pressed': view === key, disabled: !!busy || !loaded, onClick: function () { switchView(key) } }, label + ' (' + viewCounts[key] + ')')
         })),
+      renderPoolInstallPanel(),
       renderAddForm(),
       h('div', { className: 'rc-filters' },
         h('label', { className: 'rc-field rc-search' }, h('span', null, tr('搜索', 'Search')),

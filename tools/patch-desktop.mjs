@@ -93,13 +93,13 @@ function verify(file, expected) {
 // Stage all writes before changing either entry. Keep a byte copy of the
 // previous generation until the manifest and both targets have been verified.
 function commitPatch(plan, restore) {
-  const { files, target, stateText, stateFile, backupDir, packageSha256, origDir, backupAsar, clean, generated } = plan
+  const { files, target, stateText, stateFile, backupDir, packageSha256, origDir, backupAsar, clean, generated, revPre, rebasedFromExternal } = plan
   const { mode, targetPath } = target
   const unpacked = mode === 'unpacked'
   const suffix = `.dshws-${crypto.randomUUID()}`
   const lock = path.join(backupDir, '.desktop-patch.lock')
   const pending = [], committed = [], trash = new Set()
-  const state = { version: 2, mode, patchRevision: REVISION, patchedAt: new Date().toISOString(), packageSha256 }
+  const state = { version: 3, mode, patchRevision: REVISION, patchedAt: new Date().toISOString(), packageSha256 }
   if (unpacked) Object.assign(state, { appDir: targetPath, unpackedOrigDir: origDir, files: {} })
   else Object.assign(state, { asarPath: targetPath, backupAsar })
   function stage(dest, before, write, expected) {
@@ -128,18 +128,30 @@ function commitPatch(plan, restore) {
     if (newBackup) {
       if (unpacked) { fs.mkdirSync(origDir); createdOriginals = true }
       for (const file of files) stage(file.backup, null, copy(file.dest), file.current)
-    } else {
-      for (const file of files) verify(file.backup, file.originalSha256)
+    } else if (stateText && !rebasedFromExternal) {
+      for (const file of files) {
+        if (checkPath(file.backup)) verify(file.backup, file.originalSha256)
+      }
     }
     for (const [i, file] of files.entries()) {
-      const { dest, current, originalSha256, backup, strip, rel } = file
+      const { dest, current, originalSha256, backup, strip, rel, untouchedPreload } = file
       if (restore) {
-        file.restored = stage(dest, current, strip ? write(clean[i]) : copy(backup), strip ? digest(clean[i]) : originalSha256)
+        if (unpacked && untouchedPreload) {
+          file.restored = current
+          continue
+        }
+        const useStrip = strip || !checkPath(backup)
+        file.restored = stage(dest, current, useStrip ? write(clean[i]) : copy(backup), useStrip ? digest(clean[i]) : originalSha256)
       } else if (unpacked) {
+        if (untouchedPreload && current === digest(generated[i])) {
+          state.files[rel] = { originalSha256, patchedSha256: current }
+          continue
+        }
         const patchedSha256 = stage(dest, current, write(generated[i]), digest(generated[i]))
         state.files[rel] = { originalSha256, patchedSha256 }
       } else {
-        const replacements = new Map([['lib/main.js', Buffer.from(generated[0])], ['lib/preload-app.cjs', Buffer.from(generated[1])]])
+        const replacements = new Map([['lib/main.js', Buffer.from(generated[0])]])
+        if (revPre > 0) replacements.set('lib/preload-app.cjs', Buffer.from(generated[1]))
         const patchedSha256 = stage(dest, current, tmp => {
           rewriteAsarWithReplacements(dest, tmp, replacements)
           const archive = readAsarHeader(tmp)
