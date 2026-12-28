@@ -49,7 +49,7 @@ function writeText(p, text) {
   fs.writeFileSync(p, text, 'utf8')
 }
 
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-isolated-mode-'))
+const tmpRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'dshws-isolated-mode-'))
 let passed = 0
 let failed = 0
 

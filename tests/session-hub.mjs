@@ -34,7 +34,7 @@ class Context {
   }
 }
 function fixture(t,Host=Context,label='space') {
-  const main=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'axis-host-'))),spaceHome=path.join(main,'workspaces',label)
+  const main=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'axis-host-')),spaceHome=path.join(main,'workspaces',label)
   const profile=path.join(spaceHome,'profiles/web'),root=path.join(spaceHome,'plugin-data',AXIS)
   const ctx=new Host(),routes=new Map(),tools=new Map(),sections=new Map(),rows=[]
   const setBundles=(bundles=[])=>put(path.join(profile,'package.json'),{dependencies:{[AXIS]:'2.4.0'},dsh:{profile:{bundles}}})

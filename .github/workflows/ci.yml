@@ -30,6 +30,11 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
+      - name: Use the physical runner temp directory for file and link tests
+        run: >-
+          node -e "const fs=require('node:fs'); const dir=fs.realpathSync.native(process.env.RUNNER_TEMP);
+          for (const key of ['TEMP','TMP','TMPDIR']) fs.appendFileSync(process.env.GITHUB_ENV,key+'='+dir+'\n')"
+
       - name: Check core entry points and Labs
         run: |
           node --check lib/lab.js

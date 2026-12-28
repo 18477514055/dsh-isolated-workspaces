@@ -25,7 +25,7 @@ const setProfile = (home,ids,kind='web',deps={},bundles=ids)=>put(path.join(prof
   dependencies:{...Object.fromEntries(ids.map(id=>[id,'*'])),...deps},dsh:{profile:{bundles}},
 })
 function fixture(t) {
-  const main=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ws200-axis-'))), home=path.join(main,'workspaces','ss')
+  const main=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ws200-axis-')), home=path.join(main,'workspaces','ss')
   dir(home)
   t.after(()=>fs.rmSync(main,{recursive:true,force:true}))
   const rows=[]

@@ -25,7 +25,7 @@ import {
 import { WorkspaceRegistry } from '../lib/registry.js'
 import {installFixture,LEDGER} from './companion-fixture.mjs'
 
-const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-p3-verify-'))
+const rootTmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'dsh-ws-p3-verify-'))
 const mainHome = path.join(rootTmp, 'main-home')
 const dirPrimary = path.join(rootTmp, 'repo-main')
 const dirExtra = path.join(rootTmp, 'repo-extra')
