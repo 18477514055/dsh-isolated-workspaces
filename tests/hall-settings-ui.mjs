@@ -13,6 +13,27 @@ import Settings from '../lib/hall/settings.client.js'
 const h = React.createElement, require = createRequire(import.meta.url)
 const patch = { state: 'ready', layout: 'asar', version: '0.3.0', revision: '5', details: ['Checked'], suggestion: '' }
 const data = { ok: true, revision: 0, startup: 'hall', patch }
+test('Settings patch review preserves draft, cancel is read-only, stale confirmation requires a fresh review',async t=>{
+  const writes=[]
+  let view, generation=0
+  const api=async body=>{
+    if (!body) return {...data,patch:{...patch,state:'outdated',ticket:`once-${++generation}`,targetRevision:'6'}}
+    writes.push(body)
+    if(writes.length===1) throw Object.assign(Error(),{data:{code:'PATCH_CHANGED'}})
+    return {ok:true,patch:{...patch,restartRequired:true}}
+  }
+  await act(async()=>{view=create(h(Settings,{React,h,api,lang:'en'}))})
+  t.after(()=>act(async()=>view.unmount()))
+  const click=async text=>act(async()=>view.root.findAllByType('button').find(b=>b.children.includes(text)).props.onClick())
+  await act(async()=>view.root.findByProps({value:'main'}).props.onChange())
+  await click('Update patch');await click('Cancel');assert.equal(writes.length,0)
+  await click('Update patch');await click('Confirm and apply')
+  assert.equal(view.root.findAllByProps({'data-patch-review':true}).length,0)
+  await click('Refresh diagnostics');await click('Update patch');await click('Confirm and apply')
+  assert.deepEqual(writes,[1,2].map(i=>({action:'applyDesktopPatch',confirmed:true,ticket:`once-${i}`})))
+  assert.equal(view.root.findByProps({value:'main'}).props.checked,true)
+  assert.equal(view.root.findAllByProps({'data-patch-restart':true}).length,1)
+})
 test('read-only on entry, keep draft after conflict, refresh revision, save only two fields', async t => {
   let view, fail = true, revision = 0
   const calls = []
@@ -55,14 +76,14 @@ test('unavailable settings never offer a fabricated default; diagnostic states a
   }
 })
 
-test('only actionable conflicts allow requests; no success with a missing approval ID', async t => {
-  const role = {name:'Demo', version:1}, session = {role, conflicts:['Missing tool'], additions:[]}
+test('obsolete role conflicts never request access; failed role selection shows no success', async t => {
+  const role = {id:'demo',name:'Demo',version:1,prompt:'Review'}, session = {roleId:role.id,role,conflicts:['Missing tool'],additions:[]}
   let view, picker
-  const body = {ok:true,enabled:true,spaceId:'ws-test',spaces:[],roles:[],session}
+  const body = {ok:true,revision:1,enabled:true,spaceId:'ws-test',spaces:[],roles:[role],session}, calls=[]
   const source = readFileSync(new URL('../lib/client.js',import.meta.url),'utf8')
-  runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/, 'return { SessionRolePicker,'), {
-    window:{__ModuleLoader__:{load:m=>{picker=m.factory(require).SessionRolePicker}}},
-    fetch:async (_,init)=>Response.json(JSON.parse(init.body).action==='list'?body:{ok:true}),
+  runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/, 'return { store, SessionRolePicker,'), {
+    window:{__ModuleLoader__:{load:m=>{const api=m.factory(require);api.store.set({activeSessionId:'s1',lang:'zh'});picker=api.SessionRolePicker}}},
+    fetch:async (_,init)=>{const request=JSON.parse(init.body);calls.push(request);return Response.json(request.action==='list'?body:{ok:false,error:'Selection rejected'})},
   })
   await act(async()=>{view=create(h(picker,{sessionId:'s1',page:true}))})
   t.after(()=>act(async()=>view.unmount()))
@@ -71,9 +92,13 @@ test('only actionable conflicts allow requests; no success with a missing approv
   assert.equal(button('提交审批申请'),undefined)
   session.additions=['mcp:test']
   await act(async()=>button('刷新').props.onClick())
-  await act(async()=>button('提交审批申请').props.onClick())
-  assert.match(JSON.stringify(view.toJSON()),/未收到监测中心编号/)
-  assert.doesNotMatch(JSON.stringify(view.toJSON()),/申请已提交到大厅/)
+  assert.equal(button('提交审批申请'),undefined)
+  await act(async()=>button('不使用角色').props.onClick())
+  await act(async()=>button('确认不使用角色').props.onClick())
+  assert.deepEqual(calls.map(c=>c.action),['list','list','select'])
+  assert.deepEqual(calls.at(-1),{action:'select',sessionId:'s1',roleId:'',revision:1})
+  assert.match(JSON.stringify(view.toJSON()),/Selection rejected/)
+  assert.doesNotMatch(JSON.stringify(view.toJSON()),/申请已提交到大厅|已取消本对话角色/)
 })
 
 test('embedded and standalone hall: eighth card, scoped GET/POST, narrow layout, IPC handling', {skip:!process.env.DSH_TEST_BROWSER}, async t => {
@@ -108,7 +133,7 @@ test('embedded and standalone hall: eighth card, scoped GET/POST, narrow layout,
     })
     await page.goto('http://hall.test/#fixture')
     const card=page.locator('[data-hall-settings]')
-    await card.waitFor(); assert.equal(await page.locator('.dshws-cards').first().locator('button').count(),8)
+    await card.waitFor(); assert.equal(await page.locator('.dshws-cards').first().locator('button').count(),10)
     assert.equal(await page.locator('.dshws-card').nth(7).getAttribute('data-hall-settings'),'true')
     assert.deepEqual(calls,[])
     await card.click(); await page.locator('input[value=main]').check()

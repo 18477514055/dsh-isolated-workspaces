@@ -5,10 +5,16 @@ import path from 'node:path'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { applyDesktopPatch, checkDesktopPatchStatus, readAsarEntryUtf8, sha256File } from '../tools/patch-desktop.mjs'
+import { applyDesktopPatch, checkDesktopPatchStatus, readAsarEntryUtf8, rewriteAsarWithReplacements, sha256File } from '../tools/patch-desktop.mjs'
 import { unpatchDesktop } from '../tools/unpatch-desktop.mjs'
 import { inspectPatchHealth, digest } from '../lib/hall/patch-health.js'
-import { BEGIN, END, REVISION } from '../lib/hall/desktop-patch.js'
+import { BEGIN, END, REVISION, BYPASS_HOOK_DATA_URL } from '../lib/hall/desktop-patch.js'
+import { safeRemoveDir } from '../lib/fs-utils.js'
+import { createPatchMaintenance, maintainDesktop } from '../lib/hall/patch-maintenance.js'
+import { startHall } from '../lib/hall/standalone.js'
+import { SpaceHostManager } from '../lib/host-manager.js'
+import { resolveDshInstall } from '../lib/paths.js'
+import { createRequire } from 'node:module'
 
 // Syntactically valid minimal desktop main.js fixture covering all v6 AST semantic anchors.
 const main = `
@@ -128,8 +134,8 @@ function archive() {
 }
 
 function fixture(t, packed = false) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hall-patch-'))
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'hall-patch-')))
+  t.after(() => safeRemoveDir(base))
   const install = path.join(base, 'Programs', 'DeepSeek Harness')
   const resources = path.join(install, 'resources'), exe = path.join(install, 'DeepSeek Harness.exe')
   const dir = path.join(resources, 'app'), asarPath = path.join(resources, 'app.asar')
@@ -274,6 +280,28 @@ test('cross-installation, corrupt backups never overwrite files', async t => {
   assert.deepEqual(snapshot(), original)
 })
 
+test('ASAR: migrate the exact original rev.6 hook and restore verified archive / 整包校验', t => {
+  const { opts, asarPath, state } = fixture(t, true)
+  const before = sha256File(asarPath)
+  applyDesktopPatch(opts)
+  const fixed = readAsarEntryUtf8(asarPath, 'lib/main.js')
+  const url = JSON.stringify(BYPASS_HOOK_DATA_URL)
+  const legacy = fixed.replace(JSON.stringify(url), url)
+  assert.notEqual(digest(fixed), digest(legacy))
+  const tmp = asarPath + '.legacy'
+  rewriteAsarWithReplacements(asarPath, tmp, new Map([['lib/main.js', Buffer.from(legacy)]]))
+  fs.renameSync(tmp, asarPath)
+  const record = JSON.parse(fs.readFileSync(state, 'utf8'))
+  record.patchedSha256 = sha256File(asarPath)
+  fs.writeFileSync(state, JSON.stringify(record))
+  assert.equal(checkDesktopPatchStatus(opts).state, 'outdated')
+  assert.equal(applyDesktopPatch(opts).upgradedFromPrevious, true)
+  assert.equal(digest(readAsarEntryUtf8(asarPath, 'lib/main.js')), digest(fixed))
+  assert.equal(checkDesktopPatchStatus(opts).state, 'ready')
+  unpatchDesktop(opts)
+  assert.equal(sha256File(asarPath), before)
+})
+
 test('ASAR: reject drift, retain old backup and refuse an invalid archive header', t => {
   const { opts, asarPath, state } = fixture(t, true)
   const { backupAsar } = applyDesktopPatch(opts)
@@ -318,4 +346,126 @@ test('manifest publish failure restores target and leaves no orphan backups', t 
   assert.equal(fs.readFileSync(a, 'utf8'), main)
   assert.equal(fs.readFileSync(b, 'utf8'), pre)
   assert.deepEqual(fs.readdirSync(backupDir), [])
+})
+
+function attached(t, packed=false) {
+  const f=fixture(t,packed)
+  const modules=path.join(path.dirname(f.profile),'node_modules')
+  fs.mkdirSync(modules)
+  const root=fileURLToPath(new URL('../',import.meta.url))
+  fs.symlinkSync(root,path.join(modules,'dsh-isolated-workspaces'),process.platform==='win32'?'junction':'dir')
+  const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version
+  const options={mainHome:f.base,asarPath:f.opts.asarPath}
+  const open=()=>createPatchMaintenance(f.base,(_,proof)=>maintainDesktop(options,version,proof))
+  return {...f,version,options,open}
+}
+const confirm=ticket=>({action:'applyDesktopPatch',ticket,confirmed:true})
+
+for(const packed of [true,false]) test(`Settings maintenance: missing, stale, verified install and undo (${packed?'asar':'unpacked'})`,async t=>{
+  const {open,a,asarPath,base,options,profile}=attached(t,packed),service=open()
+  const target=packed?asarPath:a, original=sha256File(target)
+  const p=await service.inspect('one')
+  assert.equal(p.state,'missing');assert.ok(p.ticket)
+  assert.equal(fs.existsSync(path.join(base,'workspace-install-backups')),false)
+  assert.equal((await service.apply({...confirm(p.ticket),force:true},'one')).ok,false)
+  assert.equal((await service.apply(confirm(p.ticket),'other')).ok,false)
+  fs.appendFileSync(profile,'\n')
+  assert.equal((await service.apply(confirm(p.ticket),'one')).code,'PATCH_CHANGED')
+  assert.equal(sha256File(target),original)
+  const review=await service.inspect('one')
+  const applied=await service.apply(confirm(review.ticket),'one')
+  assert.equal(applied.ok,true,applied.code)
+  assert.equal(applied.patch.restartRequired,true)
+  assert.equal((await service.apply(confirm(review.ticket),'one')).ok,false)
+  assert.equal((await service.inspect('one')).restartRequired,true)
+  const after=await open().inspect('one')
+  assert.equal(after.state,'ready');assert.equal(after.ticket,undefined);assert.equal(after.restartRequired,undefined)
+  assert.equal(unpatchDesktop(options).verified,true)
+  assert.equal(sha256File(target),original)
+})
+
+test('Settings maintenance: known plugin revision vs conflict vs compatible desktop update',async t=>{
+  const {open,a,manifest,options}=attached(t), service=open()
+  const url=JSON.stringify(BYPASS_HOOK_DATA_URL)
+  const {patchMainJsSource}=await import('../lib/hall/desktop-patch.js')
+  const legacy=patchMainJsSource(main).source.replace(JSON.stringify(url),url)
+  fs.writeFileSync(a,legacy)
+  const first=await service.inspect('x')
+  assert.equal(first.state,'outdated');assert.ok(first.ticket)
+  fs.appendFileSync(a,'\n// third party edit')
+  assert.equal((await service.apply(confirm(first.ticket),'x')).code,'PATCH_CHANGED')
+  const second=await service.inspect('x')
+  assert.equal((await service.apply(confirm(second.ticket),'x')).ok,true)
+  assert.ok(fs.readFileSync(a,'utf8').endsWith('// third party edit'))
+  fs.writeFileSync(a,legacy.replace('let _handled=false','let _handled=true'))
+  const conflict=await service.inspect('x')
+  assert.equal(conflict.state,'conflict');assert.equal(conflict.ticket,undefined)
+  fs.writeFileSync(manifest,pkg.replace('rc.5','rc.42'))
+  fs.writeFileSync(a,main+'\n// desktop update')
+  const update=await service.inspect('x')
+  assert.equal(update.state,'missing');assert.ok(update.ticket)
+  assert.equal((await service.apply(confirm(update.ticket),'x')).ok,true)
+  assert.equal(unpatchDesktop(options).verified,true)
+  assert.equal(fs.readFileSync(a,'utf8'),main+'\n// desktop update')
+})
+
+test('Settings maintenance: a replaced archive creates a new backup without overwriting the previous release',async t=>{
+  const {base,asarPath,options,open}=attached(t,true), service=open()
+  const initial=await service.inspect('x')
+  assert.equal((await service.apply(confirm(initial.ticket),'x')).ok,true)
+  const parent=path.join(base,'workspace-install-backups')
+  const old=path.join(parent,fs.readdirSync(parent)[0],'app.asar.orig'),oldHash=sha256File(old)
+  const fresh=asarPath+'.clean'
+  fs.writeFileSync(fresh,archive())
+  fs.unlinkSync(asarPath)
+  rewriteAsarWithReplacements(fresh,asarPath,new Map([['package.json',Buffer.from(pkg.replace('rc.5','rc.888'))]]))
+  const next=sha256File(asarPath)
+  assert.notEqual(oldHash,next)
+  const review=await service.inspect('x')
+  assert.equal(review.state,'missing')
+  assert.equal((await service.apply(confirm(review.ticket),'x')).ok,true)
+  assert.equal(fs.readdirSync(parent).length,2)
+  assert.equal(sha256File(old),oldHash)
+  unpatchDesktop(options)
+  assert.equal(sha256File(asarPath),next)
+})
+
+test('Settings maintenance: post-write verification failure undoes both entry and metadata',t=>{
+  const {opts,a,backupDir}=fixture(t), hash=sha256File(a)
+  assert.throws(()=>applyDesktopPatch({...opts,verifyCommit(){throw Error('verification failed')}}),/verification failed/)
+  assert.equal(sha256File(a),hash);assert.deepEqual(fs.readdirSync(backupDir),[])
+})
+
+test('Settings in real Hall: browser confirmation writes only the isolated desktop and never restarts', {skip:!process.env.DSH_TEST_BROWSER,timeout:90000},async t=>{
+  const {base,a,manifest,options}=attached(t)
+  const {chromium}=createRequire(import.meta.url)(process.env.DSH_TEST_BROWSER)
+  const install=resolveDshInstall(),browser=await chromium.launch({executablePath:process.env.DSH_TEST_CHROME})
+  const prior=process.env.LOCALAPPDATA, commands=[]
+  let hall
+  try {
+    process.env.LOCALAPPDATA=base
+    fs.writeFileSync(manifest,pkg.replace('rc.5','rc.7751'))
+    const before=sha256File(a)
+    hall=await startHall({mainHome:base,...install,onMain:async action=>{commands.push(action);return {ok:true,state:'stopped'}}},async ({registry})=>({hostManager:new SpaceHostManager({registry}),close:async()=>{},setMainProxyUrl(){}}))
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:1260,height:900}})
+    page.setDefaultTimeout(15000)
+    await page.route('**/*',route=>new URL(route.request().url()).origin===hall.origin?route.continue():route.abort())
+    await page.goto(hall.url)
+    await page.locator('[data-hall-settings]').click()
+    await page.locator('[data-patch-review]').click()
+    assert.ok((await page.locator('body').innerText()).includes('0.3.0-rc.7751'))
+    assert.equal(sha256File(a),before)
+    const out=fileURLToPath(new URL('../test-results/patch-review/',import.meta.url))
+    fs.mkdirSync(out,{recursive:true})
+    await page.screenshot({path:path.join(out,'patch-review.png')})
+    await page.locator('[data-patch-confirm]').click()
+    await page.locator('[data-patch-restart]').waitFor()
+    assert.notEqual(sha256File(a),before)
+    assert.equal(checkDesktopPatchStatus(options).state,'ready')
+    assert.ok(commands.every(action=>action==='status'))
+    await page.screenshot({path:path.join(out,'patch-ready.png')})
+  } finally {
+    if(prior===undefined)delete process.env.LOCALAPPDATA;else process.env.LOCALAPPDATA=prior
+    await browser.close();await hall?.close({all:true})
+  }
 })

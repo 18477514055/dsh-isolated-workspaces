@@ -148,6 +148,9 @@ test('1. Direct pool install of all 6 resource kinds with 0 bindings, always-pub
       previewDiffOnly: true,
     })
     assert.equal(promptDiff.changed, true)
+    assert.ok(promptDiff.diffToken)
+    const replace = {name:'pool-review-prompt',text:'Review the diff carefully for security and edge cases.', confirmed:true, diffToken:promptDiff.diffToken}
+    assert.equal(env.installer.definePrompt(replace).ok,true)
 
     // 1d. Redacted manifest export never leaks secrets
     const manifestRes = env.installer.exportManifest()
@@ -466,7 +469,8 @@ test('6. Template poolBindings capture & replay (skips deleted pool entries grac
 })
 
 test('7. Hall ResourceCenterPanel pool direct-install UI (4 tabs, lineage conflict banner, secrets/OAuth drawer, EN no-Han)', async () => {
-  const fragSrc = fs.readFileSync(new URL('../tools/resource-panel.inc', import.meta.url), 'utf8')
+  const client=fs.readFileSync(new URL('../lib/client.js',import.meta.url),'utf8')
+  const fragSrc=client.slice(client.indexOf('function ResourceCenterPanel(props)'),client.indexOf('/* Legacy explicit shared-plugin migration panel'))
   const h = React.createElement
   const HAN = /\p{Script=Han}/u
   let lang = 'zh'
@@ -477,6 +481,7 @@ test('7. Hall ResourceCenterPanel pool direct-install UI (4 tabs, lineage confli
     id: 'pool:mcp:oauth-demo', kind: 'mcp', name: 'oauth-demo', version: '1.0.0',
     sourceId: 'pool', visibility: 'public', enabled: true, status: 'available',
     modes: ['shared', 'independent'], bindings: [], managedBy: 'pool-install',
+    mcpControl:{canStop:true,canDelete:true,sourceId:'pool',originId:'pool:mcp:oauth-demo',revision:'r1'},
     lineage: { kind: 'http', label: 'HTTP:https://mcp.example.test/sse' },
     secretSummary: { envKeys: ['TOKEN'], headerKeys: [], hasOAuthClientSecret: false },
     oauthStatus: { enabled: true, status: 'missing', authorized: false },
@@ -505,6 +510,8 @@ test('7. Hall ResourceCenterPanel pool direct-install UI (4 tabs, lineage confli
   await act(async () => { view = create(h(Panel, { request, spaceId: '', spaces: [{ id: 'ws-1', name: 'Work' }] })) })
   // Pool-managed row hides "Make private" button and shows Secrets/OAuth toggle
   const allBtns = () => view.root.findAllByType('button')
+  assert.equal(view.root.findByProps({'data-rc-root':true}).props['data-view'],'pool')
+  assert.match(view.root.findByProps({'data-rc-action':'remove-all'}).children.join(''),/卸载池内安装/)
   assert.equal(allBtns().some(b => b.props['data-rc-action'] === 'visibility'), false, 'pool-install row must not show Make private button')
 
   // Open direct-install panel
@@ -512,6 +519,7 @@ test('7. Hall ResourceCenterPanel pool direct-install UI (4 tabs, lineage confli
   assert.ok(openBtn)
   await act(async () => { openBtn.props.onClick() })
   assert.ok(view.root.findByProps({ 'data-rc-pool-install': true }))
+  assert.deepEqual(allBtns().map(b=>b.props['data-rc-pool-tab']).filter(Boolean),['online','local','manual','manifest'])
 
   // Switch to manual tab, trigger LINEAGE_CONFLICT comparison card
   const manualTab = allBtns().find(b => b.props['data-rc-pool-tab'] === 'manual')
@@ -546,7 +554,10 @@ test('7. Hall ResourceCenterPanel pool direct-install UI (4 tabs, lineage confli
   const openBtnEn = view.root.findAllByType('button').find(b => b.props['data-rc-action'] === 'open-pool-install')
   await act(async () => { openBtnEn.props.onClick() })
   assert.ok(view.root.findByProps({ 'data-rc-pool-install': true }))
-  const treeText = JSON.stringify(view.toJSON())
-  assert.equal(HAN.test(treeText), false, 'English ResourceCenterPanel with pool-install open must contain zero Han characters')
+  const visibleText=n=>typeof n==='string'?n:n.children.map(visibleText).join(' ')
+  assert.equal(HAN.test(visibleText(view.root.findByProps({'data-rc-pool-install':true}))),false,'English installer must contain zero Han characters')
+  const remove=view.root.findByProps({'data-rc-action':'remove-all'})
+  assert.match(visibleText(remove),/uninstall pool copy, configuration and local authorization/)
+  assert.equal(remove.props.disabled,false)
   await act(async () => { view.unmount() })
 })

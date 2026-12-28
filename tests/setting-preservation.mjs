@@ -144,9 +144,9 @@ if (!isMainThread) {
     const row = name => `    - id: mcp-server-${name}\n      name: "@deepseek-ai/dsh-mcp-manager/server"\n      config: { serverName: ${name}, command: mock, args: [!!js "1 + 1"] }\n`
     put(mainPatch, mainYaml + '- insert:\n' + row('playwright') + row('another'))
     put(patch, original + '- insert:\n' + sibling + row('playwright') + row('local'))
-    const syncMcp = (allowedGroups, prevManaged, modeTransition) => syncWhitelistedMcpRowsToSpace({ mainHome,
+    const syncMcp = (allowedGroups, prevManaged, modeTransition, moveState) => syncWhitelistedMcpRowsToSpace({ mainHome,
       space: { ...space, allowedGroups, isolationMode: modeTransition === 'to-normal' ? 'normal' : 'isolated' },
-      prevManaged, modeTransition })
+      prevManaged, modeTransition, moveState })
     const check = () => {
       const text = read(patch)
       assert.ok(text.startsWith(original + '- insert:\n' + sibling))
@@ -155,7 +155,7 @@ if (!isMainThread) {
       return readSpaceDirectMcpServers({ ...opts, includeDisabled: true })
     }
     const allow = ['mcp:another', 'mcp:playwright']
-    const normal = syncMcp(allow, [], 'to-normal')
+    const normal = syncMcp(allow, ['playwright'], 'to-normal',{restoreMcp:['playwright']})
     assert.deepEqual(normal.added, ['another'])
     assert.equal(check().playwright.disabled, true)
     assert.ok(read(patch).includes(row('local')))

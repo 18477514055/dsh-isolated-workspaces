@@ -10,7 +10,8 @@ import React from 'react'
 import { act, create } from 'react-test-renderer'
 
 const h = React.createElement
-const SOURCE = readFileSync(new URL('../tools/resource-panel.inc', import.meta.url), 'utf8')
+const client = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+const SOURCE = client.slice(client.indexOf('function ResourceCenterPanel(props)'),client.indexOf('/* Legacy explicit shared-plugin migration panel'))
 const HAN = /\p{Script=Han}/u
 const ROUTE = '/resource-center'
 const SPACES = [{ id: 'work', name: 'Work' }, { id: 'lab', name: 'Lab' }]
@@ -32,7 +33,7 @@ function syncRowStatus(row) {
   for (const binding of row.bindings || []) {
     const on = binding.enabled === true
     binding.enabled = on
-    binding.status = on ? (row.enabled ? 'active' : 'offline') : (row.enabled ? 'paused' : 'offline')
+    binding.status = binding.mode === 'independent' ? (on ? 'active' : 'paused') : on ? (row.enabled ? 'active' : 'offline') : (row.enabled ? 'paused' : 'offline')
   }
 }
 
@@ -98,7 +99,7 @@ function makeServer(initialRows, spaces, connectors) {
         if (b) b.enabled = body.enabled === true
       } else {
         target.enabled = body.enabled === true
-        if (!target.enabled) for (const b of target.bindings || []) b.enabled = false
+        if (!target.enabled) for (const b of target.bindings || []) if (b.mode !== 'independent') b.enabled = false
       }
       syncRowStatus(target)
       return {
@@ -207,7 +208,7 @@ async function mount(t, options = {}) {
     return node.findAll(n => n.props && n.props['data-rc-role'] === role).length
   }
   const bindingText = (id, target) => {
-    const node = host('div', 'data-rc-binding', String(target))
+    const node = article(id)?.findAllByProps({'data-rc-binding':String(target)})[0]
     assert.ok(node, 'Missing binding ' + target + ' in row ' + id)
     return nodeText(node)
   }
@@ -228,7 +229,8 @@ async function mount(t, options = {}) {
     rowText: id => { const row = article(id); assert.ok(row, 'Missing row ' + id); return nodeText(row) },
     rowRole, rowRoleNode, rowRoleCount, bindingText, confirmNode, feedback, editorNode,
     setLang, setProps,
-    text: () => JSON.stringify(view.toJSON()),
+    chooseAll:()=>act(async()=>host('button','data-rc-view','all').props.onClick()),
+    text: () => nodeText(view.root),
   }
 }
 
@@ -501,6 +503,9 @@ test('migration preview lists current attachments; plugin allowlists are compati
     bindings: [], versions: [], pending: null,
   }
   const app = await mount(t, { rows: [GAMMA, DELTA, LINKED, EMPTY_POOL], spaces: SPACES })
+  assert.equal(app.host('button','data-rc-view','pool').props['aria-pressed'],true)
+  assert.equal(app.article(DELTA.id),undefined,'public pool shows one category at a time')
+  await app.chooseAll()
 
   const migration = app.host('div', 'data-rc-migration', GAMMA.id)
   assert.ok(migration)
@@ -703,7 +708,8 @@ test('verified pool MCP scoped bindings expose optional flat scope JSON; invalid
   assert.equal(app.host('textarea', 'data-rc-scope-config', COMPAT), undefined)
   await app.click('submit-bind', { id: COMPAT })
   assert.ok(app.confirmNode(COMPAT))
-  assert.match(nodeText(app.confirmNode(COMPAT)), /Fully share "compat-mcp" with "Main"/)
+  assert.match(nodeText(app.confirmNode(COMPAT)), /Attach "compat-mcp" to "Main"/)
+  assert.match(nodeText(app.confirmNode(COMPAT)), /Only explicitly shared settings propagate/)
   await app.click('confirm', { id: COMPAT })
   const sharedPost = app.server.posts().at(-1)
   assert.equal(sharedPost.mode, 'shared')
@@ -738,6 +744,7 @@ test('only verified pool-owned MCP shows scoped; other sources and kinds do not,
     visibility: 'public', enabled: true, modes: ['shared', 'scoped', 'independent'], status: 'available', bindings: [],
   }
   const app = await mount(t, { rows: [COMPAT, FOREIGN, UNMARKED, PLUGIN, SKILL], spaces: SPACES })
+  await app.chooseAll()
 
   assert.ok(app.button('test', { id: COMPAT.id }))
   assert.ok(app.button('reconnect', { id: COMPAT.id }))
@@ -755,7 +762,10 @@ test('only verified pool-owned MCP shows scoped; other sources and kinds do not,
   assert.match(pluginShared, /Not same-runtime/)
   assert.doesNotMatch(pluginShared, /Full sharing/)
 
+  // Add a new normal target: both existing bindings already have a tier.
+  await app.setProps({spaces:[...SPACES,{id:'fresh',name:'Fresh'}]})
   await app.click('open-bind', { id: PLUGIN.id })
+  await app.inputValue('select','data-rc-editor-target',PLUGIN.id,'fresh')
   assert.equal(app.host('input', 'data-rc-mode-input', 'scoped').props.disabled, true)
   assert.equal(app.host('label', 'data-rc-mode-option', 'shared').findAllByType('strong')[0].props.children, 'Compatibility import (target allowlist)')
   assert.equal(app.host('label', 'data-rc-mode-option', 'scoped').findAllByType('strong')[0].props.children, 'Compatibility import (target allowlist)')
@@ -810,9 +820,12 @@ test('workspace publishing comes from existing source rows; hall exposes only re
     },
   ]
   const app = await mount(t, { rows, spaces: SPACES, spaceId: 'work' })
+  await app.chooseAll()
   assert.equal(app.button('open-add'), undefined, 'workspace views cannot create standalone pool entries')
   assert.equal(app.host('section', 'data-rc-add-form', true), undefined)
   assert.ok(app.button('publish-to-pool', { id: 'work:plugin:own' }))
+  assert.ok(app.article('work:skill:notes'))
+  assert.equal(app.button('publish-to-pool',{id:'main:plugin:alpha'}),undefined,'workspace cannot publish a different source')
   assert.equal(app.button('publish-to-pool', { id: 'work:skill:notes' }), undefined, 'private source rows must be shared first')
 
   await app.click('publish-to-pool', { id: 'work:plugin:own' })

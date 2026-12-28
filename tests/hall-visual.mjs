@@ -33,7 +33,7 @@ function fixtures(lang) {
     subscriptions:{spaces,items:[{key:'locale.preference',local:'zh',main:'en',status:'different'},{key:'ui-theme.preference',local:'system',main:'dark',status:'different'},{key:'ui-theme.mode',local:'light',main:'light',status:'same'}],history:[],omitted:0},
     portable:{spaces,state:'running',resident:'none',records:[],roots:[{index:0,dir:'Project',valid:true}]},
     updates:{local:'1.5.0-rc.1',kind:'protected'},
-    roles:{roles:[],spaces,templates:[{id:'review',name:en?'Reviewer':'评审员'}]},
+    roles:{ok:true,roles:[],spaces,revision:1,templates:[{id:'reviewer',name:'评审员',role:{name:'评审员',method:'检查原文'}}]},
     doctor:{spaces,reportId:'sample-01',checkedAt:'2026-12-20T01:00:00+08:00',scopeLabel:spaces[0].name,reports:[{
       reportId:'sample-01',spaceId:'ws-a',spaceName:spaces[0].name,checkedAt:'2026-12-20T01:00:00+08:00',runtimeState:'running',
       findings:[{faultId:'F-01',severity:'error',title:en?'Plugin not loaded':'插件未加载',detail:en?'Module not found.':'未找到指定模块。',code:'MODULE_NOT_FOUND',file:'workspace/plugins/references/index.js'}],
@@ -137,7 +137,11 @@ function audit() {
   const measure=(kind,background)=>{
     const sample=document.createElement('div')
     sample.style.color=`var(--hall-${kind})`; sample.style.backgroundColor=`var(--hall-${background})`
-    document.querySelector('.dshws-next-head').append(sample)
+    // The role detail has a real header, not the old wizard toolbar. Sample
+    // inside the displayed panel so it inherits the same semantic tokens.
+    const scope=document.querySelector('[data-role-detail] > header') || document.querySelector('.dshws-next-head')
+    if(!scope)throw Error('No visible panel header to sample')
+    scope.append(sample)
     const computed=getComputedStyle(sample)
     const contrast=ratio(luminance(computed.color),luminance(computed.backgroundColor))
     sample.remove();return contrast
@@ -158,30 +162,57 @@ test('isolated Chromium: bilingual, light/dark, keyboard and container reflow',{
   await page.setContent(`<!doctype html><style>${shell}\nhtml,body{height:auto;overflow:visible}\n${css}\n${theme}</style><main class="dshws-root"><div class="dshws-hall"><section class="wsx wsx-stack dshws-next dshws-next-studio"></section></div></main>`)
   for(const name of ['react','react-dom']) await page.addScriptTag({path:join(dirname(require.resolve(name)),'umd',`${name}.development.js`)})
   await page.evaluate(()=>{window.root=ReactDOM.createRoot(document.querySelector('section'))})
-  const pickerSource=read('lib/client.js').match(/function RoleResources\([\s\S]*?(?=function RoleEditor\()/)?.[0]
-  assert.ok(pickerSource)
+  // The current editor is part of the shipped classic factory. Expose its
+  // real entry, not a duplicate form or the retired resource-picker shim.
+  await page.evaluate(()=>{
+    window.__ModuleLoader__={load:m=>{window.roleUI=m.factory(name=>({react:React,'react-dom':ReactDOM})[name])}}
+    window.roleRequests=[]
+    window.fetch=async(url,opts)=>{
+      const body=JSON.parse(opts.body);window.roleRequests.push([url,body.action])
+      if(url!=='/dsh-isolated-workspaces/roles'||body.action!=='list')throw Error('Unexpected transport: '+url)
+      return Response.json(window.roleCatalog)
+    }
+  })
+  await page.addScriptTag({content:read('lib/client.js').replace(/return \{\s+name: PLUGIN_ID,/,'return {store,RoleLibrary,')})
+  assert.equal(await page.evaluate(()=>typeof window.roleUI.RoleLibrary),'function')
   let count=0
   for(const key of panels) for(const lang of ['zh','en']) {
-    const source='data:text/javascript;base64,'+Buffer.from(read(pathFor(key))).toString('base64')
-    // Exercise the actual shared picker without booting a Host or reading any personal profile.
-    const picker=key==='roles' ? 'data:text/javascript;base64,'+Buffer.from(
-      `const h=React.createElement, roleText=(zh,en)=>${JSON.stringify(lang)}==='en'?en:zh; export default `+
-      pickerSource).toString('base64') : ''
-    await page.evaluate(async({key,lang,source,data,hall,picker})=>{
-      const {default:Panel}=await import(source)
-      const props=picker?{RoleResources:(await import(picker)).default,resourceCatalog:{source:'live',defaults:{modelPreference:'sample/writer',presetId:'standard',reasoningEffort:'high'}}}:{}
-      document.querySelector('section').className=hall?'dshws-next dshws-next-stack'+(picker?' dshws-role-page':''):'wsx wsx-stack dshws-next dshws-next-studio'
-      ReactDOM.flushSync(()=>window.root.render(React.createElement(Panel,{key:key+lang,lang,React,h:React.createElement,page:'create',spaceId:'ws-a',api:async()=>data,...props})))
-    },{key,lang,source,data:fixtures(lang)[key],hall:hallKeys.has(key),picker})
-    await page.locator('.dshws-next-head').waitFor({timeout:3000})
+    const source=key==='roles'?'':'data:text/javascript;base64,'+Buffer.from(read(pathFor(key))).toString('base64')
+    await page.evaluate(async({key,lang,source,data,hall})=>{
+      document.documentElement.lang=lang
+      const parent=document.querySelector('main > .dshws-hall > section')
+      parent.className=hall?'dshws-next dshws-next-stack':'wsx wsx-stack dshws-next dshws-next-studio'
+      if(key==='roles'){
+        window.roleCatalog=data
+        window.roleUI.store.set({mode:'main',lang})
+        ReactDOM.flushSync(()=>window.root.render(React.createElement(window.roleUI.RoleLibrary,{key:key+lang})))
+      }else{
+        const {default:Panel}=await import(source)
+        ReactDOM.flushSync(()=>window.root.render(React.createElement(Panel,{key:key+lang,lang,React,h:React.createElement,spaceId:'ws-a',api:async()=>data})))
+      }
+    },{key,lang,source,data:fixtures(lang)[key],hall:hallKeys.has(key)})
+    if(key==='roles'){
+      const en=lang==='en'
+      await page.getByRole('button',{name:en?'New role':'新建角色',exact:true}).click({timeout:4000})
+      const editor=page.locator('[data-role-detail]')
+      await editor.getByRole('heading',{name:en?'New role':'新建角色',exact:true}).waitFor({timeout:3000})
+      await editor.locator('[name=name]').fill(en?'Research reviewer':'调研评审员')
+      await editor.locator('[name=prompt]').fill(en?'Compare independent sources and report discrepancies.':'比较独立来源并列出不一致之处。')
+      await editor.getByText(en?'Experience, references and suggestions':'经验、参考索引与建议',{exact:true}).click()
+      await editor.locator('[name=skills]').fill('review, optional-skill')
+      await editor.locator('[name=flows]').fill('source-check')
+      assert.equal(await editor.locator('[data-use-main],[name=modelPreference],[name=presetId],[name=requiredGroups],[name=routes]').count(),0)
+      assert.ok(await editor.getByRole('button',{name:en?'Create role':'创建角色',exact:true}).isEnabled())
+      assert.equal(await editor.locator('input:required,textarea:required').count(),2)
+    }else await page.locator('.dshws-next-head').first().waitFor({timeout:3000})
     if(key==='flows') await page.locator('.wsx-choice').click()
     if(key==='teams') await page.locator('select').nth(1).selectOption('ws-a')
     if(key==='subscriptions') await page.locator('.wsx-sub-row').first().click()
     if(key==='doctor') await page.locator('.dshws-next-row input[type=checkbox]').first().check({timeout:3000})
-    if(key==='roles') await page.locator('[data-use-main]').waitFor({timeout:3000})
     await page.evaluate(()=>document.activeElement.blur())
     await page.keyboard.press('Tab')
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineWidth),'2px',key)
+    const focus=await page.evaluate(()=>({inPanel:!!document.activeElement.closest('main'),outline:getComputedStyle(document.activeElement).outlineWidth}))
+    assert.equal(focus.inPanel,true,key);assert.equal(focus.outline,'2px',key)
     await page.evaluate(()=>document.activeElement.blur())
     await page.mouse.move(0,0)
     for(const scheme of ['light','dark']) for(const width of [1280,768,375]) {
@@ -198,5 +229,7 @@ test('isolated Chromium: bilingual, light/dark, keyboard and container reflow',{
     }
   }
   t.diagnostic(`Checked ${count} panel variants`)
+  assert.equal(count,panels.length*2*2*3)
+  assert.deepEqual(await page.evaluate(()=>window.roleRequests),Array.from({length:2},()=>['/dsh-isolated-workspaces/roles','list']))
   assert.deepEqual(errors,[])
 })

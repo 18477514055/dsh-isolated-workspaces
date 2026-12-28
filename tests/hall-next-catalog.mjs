@@ -392,7 +392,7 @@ const isoSkillId = resourceId('ws-isolated-1', 'skill', 'isolated-skill')
 const normalDupId = resourceId('ws-normal-1', 'plugin', 'dup-plugin')
 const mainDupId = resourceId('main', 'plugin', 'dup-plugin')
 
-section('bindings validate target, mode availability and confirmation', () => {
+section('bindings validate target and isolation even with confirmation', () => {
   let res = center.apply({ action: 'bind', id: mainSkillId, targetId: 'ws-missing', mode: 'shared' })
   assert(!res.ok && res.code === 'not-found', 'missing target rejected')
 
@@ -400,13 +400,16 @@ section('bindings validate target, mode availability and confirmation', () => {
   assert(!res.ok && res.code === 'conflict', 'cannot bind a source resource to its own workspace')
 
   res = center.apply({ action: 'bind', id: mainSkillId, targetId: 'ws-isolated-1', mode: 'shared' })
-  assert(!res.ok && res.code === 'confirmation-required' && res.needsConfirmation === true, 'isolated shared needs confirmation')
+  assert(!res.ok && res.code === 'unsupported-mode', 'isolated shared is not an available tier')
   equal(center.get(mainSkillId).bindings.some(b => b.spaceId === 'ws-isolated-1'), false, 'unconfirmed bind did not mutate state')
 
   res = center.apply({ action: 'bind', id: mainSkillId, targetId: 'ws-isolated-1', mode: 'shared', confirmed: true })
-  assert(res.ok, 'confirmed binding accepted')
+  assert(!res.ok && res.code==='unsupported-mode', 'confirmation does not override isolation')
+  equal(center.get(mainSkillId).bindings.some(b=>b.spaceId==='ws-isolated-1'),false,'confirmed refusal did not mutate state')
+  res = center.apply({action:'bind',id:mainSkillId,targetId:'ws-isolated-1',mode:'independent'})
+  assert(res.ok,'isolated independent copy accepted')
   let binding = res.row.bindings.find(b => b.spaceId === 'ws-isolated-1')
-  assert(binding && binding.mode === 'shared' && binding.enabled === true && binding.status === 'active', 'binding projected active')
+  assert(binding && binding.mode === 'independent' && binding.enabled === true && binding.status === 'active', 'binding projected active')
 
   res = center.apply({ action: 'bind', id: mainSkillId, targetId: 'ws-isolated-1', mode: 'scoped' })
   assert(!res.ok && res.code === 'unsupported-mode', 'skill scoped not supported')
@@ -418,9 +421,10 @@ section('bindings validate target, mode availability and confirmation', () => {
   assert(!res.ok && res.code === 'unsupported-mode', 'MCP scoped explicitly unsupported')
 
   res = center.apply({ action: 'bind', id: mainPluginId, targetId: 'ws-isolated-1', mode: 'scoped' })
-  assert(!res.ok && res.code === 'confirmation-required', 'isolated scoped needs confirmation')
+  assert(!res.ok && res.code === 'unsupported-mode', 'isolated scoped is unavailable')
   res = center.apply({ action: 'bind', id: mainPluginId, targetId: 'ws-isolated-1', mode: 'scoped', confirmed: true })
-  assert(res.ok && res.row.bindings.some(b => b.spaceId === 'ws-isolated-1' && b.mode === 'scoped'), 'confirmed scoped plugin binding')
+  assert(!res.ok && res.code==='unsupported-mode', 'confirmed scoped plugin rejected')
+  assert(!center.get(mainPluginId).bindings.some(b=>b.spaceId==='ws-isolated-1'), 'no plugin grant after rejection')
 
   res = center.apply({ action: 'bind', id: mainSkillId, targetId: 'ws-normal-1', mode: 'bogus' })
   assert(!res.ok && res.code === 'invalid-argument', 'unknown mode rejected')
@@ -613,17 +617,17 @@ section('pool entries survive source uninstall; pool disable pauses and needs ma
   assert(poolRow && poolRow.sourceId === 'pool' && poolRow.version === '1.0.0' && poolRow.name === 'dup-plugin', 'pool-owned copy retained after source uninstall')
   assert(center.internal.getPoolEntry(poolId).originSourceId === 'main', 'internal origin retained after uninstall')
 
-  // Bind the pool copy, disable it at pool level, observe cascade + manual resume.
+  // An independent copy must keep its own switch even while the source is off.
   res = center.apply({ action: 'bind', id: poolId, targetId: 'ws-normal-1', mode: 'independent' })
   assert(res.ok, 'bind retained pool entry')
   res = center.apply({ action: 'enable', id: poolId, enabled: false })
   assert(res.ok && res.row.enabled === false && res.row.status === 'offline', 'pool disable takes effect')
   let binding = res.row.bindings.find(b => b.spaceId === 'ws-normal-1')
-  assert(binding.enabled === false && binding.status === 'offline', 'pool disable cascades binding offline')
+  assert(binding.enabled === true && binding.status === 'active', 'pool disable leaves the independent copy running')
   res = center.apply({ action: 'enable', id: poolId, enabled: true })
   assert(res.ok && res.row.enabled === true && res.row.status === 'available', 'pool re-enable works')
   binding = res.row.bindings.find(b => b.spaceId === 'ws-normal-1')
-  assert(binding.enabled === false && binding.status === 'paused', 'binding stays paused after pool restore')
+  assert(binding.enabled === true && binding.status === 'active', 'independent binding unchanged after restore')
   res = center.apply({ action: 'enable', id: poolId, targetId: 'ws-normal-1', enabled: true })
   assert(res.ok, 'manual binding resume')
   binding = res.row.bindings.find(b => b.spaceId === 'ws-normal-1')
@@ -635,34 +639,39 @@ section('pool entries survive source uninstall; pool disable pauses and needs ma
 // ---------------------------------------------------------------------------
 // 5. Source switch cascade and manual reconnect.
 
-section('source switch takes bindings offline; restoring source does not auto-resume', () => {
-  let res = center.apply({ action: 'source', id: mainSkillId, enabled: false })
+section('source switch pauses shared bindings only; restoring source does not auto-resume', () => {
+  let res = center.apply({action:'bind',id:mainSkillId,targetId:'ws-normal-1',mode:'shared'})
+  assert(res.ok, 'normal attachment changed to shared')
+  res = center.apply({ action: 'source', id: mainSkillId, enabled: false })
   assert(res.ok && res.row.enabled === false && res.row.status === 'offline', 'source-off row reflects offline')
-  const paused = res.row.bindings.filter(b => b.spaceId === 'ws-normal-1' || b.spaceId === 'ws-isolated-1')
-  assert(paused.length >= 2 && paused.every(b => b.enabled === false && b.status === 'offline'), 'all bindings cascaded offline including derived')
+  const selected = id=>res.row.bindings.find(b=>b.spaceId===id)
+  assert(!selected('ws-normal-1').enabled && selected('ws-normal-1').status==='offline','shared binding offline')
+  assert(selected('ws-isolated-1').enabled && selected('ws-isolated-1').status==='active','independent copy remains active')
   res = center.apply({ action: 'source', id: mainSkillId, enabled: true })
   assert(res.ok && res.row.enabled === true, 'source restored')
-  const after = res.row.bindings.filter(b => b.spaceId === 'ws-normal-1' || b.spaceId === 'ws-isolated-1')
-  assert(after.length >= 2 && after.every(b => b.enabled === false && b.status === 'paused'), 'bindings paused awaiting manual resume')
-  res = center.apply({ action: 'enable', id: mainSkillId, targetId: 'ws-isolated-1', enabled: true })
-  assert(res.ok && res.row.bindings.find(b => b.spaceId === 'ws-isolated-1').status === 'active', 'manual reconnect works')
-  equal(res.row.bindings.find(b => b.spaceId === 'ws-normal-1').enabled, false, 'other binding remains paused')
+  assert(!selected('ws-normal-1').enabled && selected('ws-normal-1').status==='paused','shared binding waits for explicit resume')
+  assert(selected('ws-isolated-1').enabled && selected('ws-isolated-1').status==='active','independent copy still active')
+  res = center.apply({action:'enable',id:mainSkillId,targetId:'ws-isolated-1',enabled:false})
+  assert(res.ok && !selected('ws-isolated-1').enabled,'independent switch works locally')
+  res = center.apply({ action: 'enable', id: mainSkillId, targetId: 'ws-normal-1', enabled: true })
+  assert(res.ok && selected('ws-normal-1').status === 'active', 'manual reconnect works')
+  equal(selected('ws-isolated-1').enabled, false, 'other binding remains paused')
 })
 
-section('whole-source switch pauses every dependent binding and requires manual resume', () => {
+section('whole-source switch does not disable independent plugin copies', () => {
   const normalDup = resourceId('ws-normal-1', 'plugin', 'dup-plugin')
   let res = center.apply({ action: 'source', sourceId: 'ws-normal-1', enabled: false })
   assert(res.ok && res.sourceId === 'ws-normal-1' && res.enabled === false, 'source-level disable accepted')
   let row = center.get(normalDup, { human: true })
   assert(row && row.enabled === false && row.status === 'offline', 'rows of switched-off source show offline')
   let binding = row.bindings.find(b => b.spaceId === 'ws-isolated-1')
-  assert(binding && binding.enabled === false && binding.status === 'offline', 'dependent binding paused/offline by whole-source switch')
+  assert(binding && binding.mode==='independent' && binding.enabled && binding.status==='active', 'independent plugin remains active while source is off')
   res = center.apply({ action: 'source', sourceId: 'ws-normal-1', enabled: true })
   assert(res.ok, 'source-level re-enable accepted')
   row = center.get(normalDup, { human: true })
   assert(row.enabled === true && row.status === 'available', 'source rows available again')
   binding = row.bindings.find(b => b.spaceId === 'ws-isolated-1')
-  assert(binding && binding.enabled === false && binding.status === 'paused', 'whole-source restore does not auto-resume bindings')
+  assert(binding && binding.enabled && binding.status==='active', 'independent plugin retains its own setting')
   res = center.apply({ action: 'enable', id: normalDup, targetId: 'ws-isolated-1', enabled: true })
   assert(res.ok && res.row.bindings.find(b => b.spaceId === 'ws-isolated-1').status === 'active', 'manual resume after whole-source switch')
 })

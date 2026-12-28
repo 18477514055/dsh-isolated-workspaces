@@ -32,10 +32,10 @@ async function fixture(t, extra = {}) {
     switchSessionPreset(id,preset){calls.push([id,preset]);return {ok:true}}}
   const toolGate = installToolGateBridge({ctx,mainHome,...policy})
   const space = createRoles({mainHome,ctx,policy,toolGate,presets})
-  const guard = installModelGuard({ctx,...policy,getRolePolicy:space.getRolePolicy})
+  const guard = installModelGuard({ctx,...policy})
   t.after(()=>{guard.dispose();space.dispose();toolGate.dispose();fs.rmSync(mainHome,{recursive:true,force:true})})
   const created = await main.dispatch({action:'create',role:{name:'编辑',prompt:'保留口吻',presetId:'minimal',modelPreference:'p/editor',
-    routes:[{from:'p/retired',to:'p/editor'}],requiredGroups:rec.allowedGroups,spaceIds:[rec.id],...extra}})
+    routes:[{from:'p/retired',to:'p/editor'}],requiredGroups:rec.allowedGroups,allSpaces:false,spaceIds:[rec.id],...extra}})
   const select = (roleId=created.roleId) => space.dispatch({action:'select',roleId,sessionId:'old',fresh:true})
   const current = async () => (await space.dispatch({sessionId:'old'})).session
   return {mainHome,cwd,main,space,agents,rec,calls,roleId:created.roleId,select,current,bus,tools,workingDirectory,policy,toolGate}
@@ -46,17 +46,17 @@ test('existing bindings are prompt-only, including reselect, pause, resume and r
   const agent = agents.get('old'), config = structuredClone(rec)
   const run = () => bus.emit('agent/status',{agent,status:'running'})
   await select(); run()
-  assert.equal((await current()).effectiveModel,'')
+  assert.equal((await current()).role.modelPreference,undefined);assert.equal(agent.model.value,undefined)
   assert.match(space.prompt('old'),/保留口吻/)
   assert.equal(space.prompt('blank'),'')
   agent.model.value = {provider:'p',model:'retired'}
   await select();run()
-  assert.equal((await current()).effectiveModel,'p/retired')
-  assert.throws(()=>bus.emit('llm/stream',{sessionId:'old',...agent.model.value},()=>assert.fail('should block')), /手动选择/)
+  assert.equal(agent.model.value.model,'retired');assert.equal((await current()).role.routes,undefined)
+  assert.throws(()=>bus.emit('llm/stream',Object.freeze({sessionId:'old',...agent.model.value}),()=>assert.fail('should block')), /空间模型策略/)
   agent.model.value = {provider:'p',model:'current'}
-  await space.dispatch({action:'enable',enabled:false,revision:1});run()
+  rec.instancePolicy={features:{roles:false}};run()
   assert.equal(space.prompt('old'),'')
-  await space.dispatch({action:'enable',enabled:true,revision:2});run()
+  delete rec.instancePolicy;run()
   assert.match(space.prompt('old'),/保留口吻/)
   await select('');run()
   assert.equal(space.prompt('old'),'')
@@ -65,49 +65,48 @@ test('existing bindings are prompt-only, including reselect, pause, resume and r
   await space.select('explicit',roleId,{fresh:true,agentPreset:'manual',model:'p/current'})
   assert.deepEqual(calls,[])
   await space.select('fresh',roleId,{fresh:true})
-  assert.deepEqual(calls,[['fresh','minimal'],['fresh',{provider:'p',model:'editor'}]])
+  assert.deepEqual(calls,[]);assert.match(space.prompt('fresh'),/保留口吻/)
 })
 
 test('empty builtin registration is not a disconnection; explicit L2/L3 remain authoritative, no empty approvals',async t=>{
   const {mainHome,space,select,current,rec,tools,toolGate,policy,agents} = await fixture(t)
   const request = () => space.dispatch({action:'request',sessionId:'old'})
   await select()
-  assert.deepEqual((await current()).conflicts,[])
+  assert.equal((await current()).role.requiredGroups,undefined)
   assert.doesNotMatch(space.prompt('old'),/role_request/)
   toolGate.setL3ForSession('old',{hiddenGroups:['builtin:skills']})
-  assert.match((await current()).conflicts.join(),/skills.*本对话/)
-  await assert.rejects(request(),/没有可申请/)
+  assert.deepEqual(toolGate.buildTriStateView('old',agents.get('old')).l3.hiddenGroups,['builtin:skills'])
+  assert.match(space.prompt('old'),/保留口吻/);await assert.rejects(request(),/不再要求资源/)
   toolGate.setL3ForSession('old',{reset:true});rec.allowedGroups=['builtin:skills']
-  assert.match((await current()).conflicts.join(),/filesystem.*空间关闭/)
-  await assert.rejects(request(),/没有可申请/)
+  assert.match(space.prompt('old'),/保留口吻/)
+  await assert.rejects(request(),/不再要求资源/)
   assert.equal(fs.existsSync(path.join(policy.spaceHome,'role-bindings','requests.json')),false)
   tools.visible=()=>{throw Error('no root')}
   tools.names=agent=>({known:new Set(agent===agents.get('old')?['Read']:[])})
   tools.getAll=()=>[{name:'Skill'},{name:'run_code'}]
   const tri = toolGate.buildTriStateView('old',agents.get('old'))
   assert.deepEqual(tri.groups.map(g=>g.groupId),['builtin:filesystem','builtin:skills'])
-  assert.deepEqual((await current()).additions,['builtin:filesystem'])
-  const {eventId}=await request()
-  assert.equal(roleEvents(mainHome,rec)[0].id,eventId)
+  assert.equal(tri.groups.find(g=>g.groupId==='builtin:filesystem').l2Allowed,false)
+  assert.equal((await current()).additions,undefined)
+  await assert.rejects(request(),/不再要求资源/)
   const file=path.join(policy.spaceHome,'role-bindings','requests.json')
-  const book=JSON.parse(fs.readFileSync(file,'utf8'))
-  book.items.unshift({...book.items[0],sessionId:'../bad'}, {...book.items[0],additions:[]})
+  const book={schema:1,items:[{id:'role:ws-a:legacy',sessionId:'old',additions:['builtin:filesystem']},{sessionId:'../bad'},{additions:[]}]}
   fs.writeFileSync(file,JSON.stringify(book))
-  assert.deepEqual(roleEvents(mainHome,rec).map(e=>e.id),[eventId])
+  assert.deepEqual(roleEvents(mainHome,rec),[]);assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),book)
   assert.deepEqual(rec.allowedGroups,['builtin:skills'])
   rec.allowedGroups=['builtin:*']
   assert.deepEqual(roleEvents(mainHome,rec),[])
   toolGate.setL3ForSession('old',{hiddenTools:['READ']})
-  assert.match((await current()).conflicts.join(),/filesystem.*本对话/)
-  await assert.rejects(request(),/没有可申请/)
+  assert.ok(toolGate.buildTriStateView('old',agents.get('old')).l3.hiddenTools.some(n=>n.toLowerCase()==='read'))
+  await assert.rejects(request(),/不再要求资源/)
 })
 
-test('missing MCP, individual tool and skill still produce diagnostics but not an approval',async t=>{
+test('missing MCP and tool do not affect selection; only named skill suggestions are exposed',async t=>{
   const {space,select,current} = await fixture(t,{requiredGroups:['mcp:missing'],skills:['unavailable'],tools:['unknown']})
   await select()
-  assert.equal((await current()).conflicts.length,3)
-  assert.doesNotMatch(space.prompt('old'),/role_request/)
-  await assert.rejects(space.dispatch({sessionId:'old',action:'request'}),/没有可申请/)
+  assert.deepEqual((await current()).role.skills,['unavailable'])
+  assert.match(space.prompt('old'),/可选技能建议：unavailable/);assert.doesNotMatch(space.prompt('old'),/role_request|mcp:missing|unknown/)
+  await assert.rejects(space.dispatch({sessionId:'old',action:'request'}),/不再要求资源/)
 })
 
 test('the main library and the space agree on a mounted skill declaration without changing the allowlist',async t=>{
@@ -123,25 +122,27 @@ test('the main library and the space agree on a mounted skill declaration withou
   assert.deepEqual((await space.dispatch(preview)).conflicts,[])
   assert.deepEqual(rec.allowedSkills,['chinese-longnovel-skill'])
   rec.allowedSkills=[]
-  assert.match((await main.dispatch(preview)).conflicts.join(),/my-novel/)
+  assert.deepEqual((await main.dispatch(preview)).role.skills,['my-novel'])
+  assert.deepEqual((await space.dispatch(preview)).conflicts,[]);assert.deepEqual(rec.allowedSkills,[])
 })
 
 test('preferences follow live cwd and current terms only; cannot cross a binding, space, workspace or withdrawal',async t=>{
   const {main,space,roleId,select,cwd,mainHome,workingDirectory} = await fixture(t)
   const root = preferencePlan => main.dispatch({action:'preferences',roleId,preferencePlan})
   const local = (preferencePlan,extra={}) => space.dispatch({action:'preferences',sessionId:'old',preferencePlan,...extra})
-  const entry={kind:'preference',text:'短句优先',workspace:cwd,triggers:['润色']}
-  await assert.rejects(local({op:'list'}),/绑定/)
-  await assert.rejects(root({op:'preview',spaceId:'ws-b'}),/未分配/)
-  await assert.rejects(root({op:'save',revision:0,entry:{...entry,spaceId:'ws-b'}}),/未分配/)
+  const entry={kind:'preference',text:'短句优先',spaceId:'ws-a',workspace:cwd,triggers:['润色']}
+  await assert.rejects(local({op:'list'}),/当前会话角色/)
+  await assert.rejects(root({op:'preview',spaceId:'ws-b'}),/不可用/)
+  await assert.rejects(root({op:'save',revision:0,entry:{...entry,spaceId:'ws-b'}}),/不可用/)
   await select()
-  await assert.rejects(local({op:'list'},{roleId:'other'}),/绑定/)
+  await assert.rejects(local({op:'list'},{roleId:'other'}),/当前会话角色/)
   await assert.rejects(local({op:'save',revision:0,entry:{...entry,status:'confirmed'}}),/候选/)
   await assert.rejects(local({op:'preview',workspace:mainHome}),/工作区/)
   const proposed=await local({op:'save',revision:0,entry})
-  assert.equal(proposed.entries[0].spaceId,'ws-a')
+  assert.deepEqual(proposed.entries,[])
+  const candidate=(await root({op:'list'})).entries[0];assert.equal(candidate.spaceId,'ws-a')
   assert.doesNotMatch(space.prompt('old','润色'),/短句优先/)
-  await root({op:'save',revision:1,entry:{...proposed.entries[0],status:'confirmed'}})
+  await root({op:'save',revision:1,entry:{...candidate,status:'confirmed'}})
   assert.match(space.prompt('old','润色'),/短句优先/)
   assert.doesNotMatch(space.prompt('old'),/短句优先/)
   workingDirectory.get=()=>mainHome
@@ -149,7 +150,7 @@ test('preferences follow live cwd and current terms only; cannot cross a binding
   assert.equal((await local({op:'list'})).entries.length,0)
   workingDirectory.get=()=>cwd
   await main.dispatch({action:'assign',revision:1,roleId,spaceIds:[]})
-  await assert.rejects(local({op:'list'}),/不可见/)
+  await assert.rejects(local({op:'list'}),/当前会话角色/)
   assert.doesNotMatch(space.prompt('old','润色'),/短句优先/)
-  assert.match(space.prompt('old'),/保留口吻/)
+  assert.equal(space.prompt('old'),'')
 })

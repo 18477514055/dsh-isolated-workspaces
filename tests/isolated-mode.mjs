@@ -3,13 +3,13 @@
  *
  * 测试项：
  * 1. 注册表双模式默认值、6 项折叠高级选项、模板完整保存/还原与克隆端口清零；
- * 2. 凭据极致断连（isolatedLocalOnly 零读取/零监听主凭据）+ 增量智能合并 / 全量覆盖快照（保留空间鉴权前缀）；
+ * 2. 凭据断连；仅一次性导入明确选择的提供商，不覆盖本地账号或 Web 鉴权；
  * 3. 隔离默认留白（不写主界面第三方插件配置、不自动拷贝 plugin-data），仅保底防冲突端口与 baseURL 改写；
  *    隔离模式 syncAppSettingsFromMain 不夹带第三方插件配置；
  * 4. 按需勾选手动同步插件配置与 plugin-data（自动保护本空间防冲突端口不被主界面 18765 覆写）；
  * 5. 插件 + 外部依赖 + Skills + 轻量 JS 工具彻底物理复制（免疫主界面修改与卸载）+ 主动刷新物理副本；
  * 6. 智能防冲突覆写（playwright 独立 --user-data-dir、双隔离空间 opencode-pool 自动分配 18800 / 18801 无冲突）；
- * 7. 普通 ⇄ 隔离双向平滑无损迁移（sharedPluginData Junction 解绑前物理拷贝、凭据增量快照、MCP 开关切换）；
+ * 7. 普通 ⇄ 隔离双向预览和提交（可迁移设置、保留本地凭据、MCP 开关切换）；
  * 8. 零业务进程共享门禁（verifyMcpProxyToken 拒绝隔离空间）+ SpaceDoctor 隔离专项诊断。
  */
 
@@ -17,12 +17,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { WorkspaceCredentialsProvider, snapshotCredentialsFromMain } from '../lib/credentials-ro.js'
+import { WorkspaceCredentialsProvider, credentialMove } from '../lib/credentials-ro.js'
+import { createIsolationPlans } from '../lib/isolation-plan.js'
 import { safeRemoveDir } from '../lib/fs-utils.js'
 import {
   generateSpaceProfile,
   listSyncableMainPluginConfigs,
-  migrateSpaceIsolationMode,
   refreshIsolatedAssetsFromMain,
   syncAppSettingsFromMain,
   syncPluginConfigsFromMain,
@@ -196,7 +196,7 @@ try {
     assert.deepEqual(spNorm.isolationOptions, DEFAULT_ISOLATION_OPTIONS)
 
     const customOpts = {
-      credentialsPolicy: 'layered-ro',
+      credentialsPolicy: 'isolated-snapshot',
       initialCredentialsSnapshot: false,
       physicalCopyAssets: true,
       smartConflictAvoidance: true,
@@ -205,7 +205,7 @@ try {
     }
     const tpl = registry.saveTemplate('隔离模板A', {
       isolationMode: 'isolated',
-      isolationOptions: customOpts,
+      isolationOptions: {...customOpts,credentialsPolicy:'layered-ro',initialCredentialsSnapshot:true,physicalCopyAssets:false},
       plugins: ['demo-plug-a'],
     })
     assert.equal(tpl.isolationMode, 'isolated')
@@ -221,7 +221,9 @@ try {
     assert.deepEqual(spFromTpl.isolationOptions, customOpts)
     assert.equal(spFromTpl.isolatedPorts['dsh-opencode-pool'], 18805)
 
-    const cloned = registry.clone(spFromTpl.id, { name: '克隆隔离' })
+    assert.throws(()=>registry.clone(spFromTpl.id,{name:'未重选目录'}),/目录|directory/i)
+    const cloned = registry.clone(spFromTpl.id, { name: '克隆隔离',primaryDir:projB })
+    assert.equal(cloned.primaryDir,fs.realpathSync.native(projB))
     assert.equal(cloned.isolationMode, 'isolated')
     assert.deepEqual(cloned.isolationOptions, customOpts)
     assert.equal(cloned.isolatedPorts, undefined, '克隆必须清空旧 isolatedPorts 防撞端口')
@@ -232,7 +234,7 @@ try {
     registry.deleteTemplate('隔离模板A')
   })
 
-  await runCase('2. 凭据极致断连（isolatedLocalOnly）+ 增量合并 / 全量覆盖快照', async () => {
+  await runCase('2. 凭据断连 + 单个账号预览及一次性导入，禁止全量复制或覆盖本地账号', async () => {
     const localCredPath = path.join(tmpRoot, 'cred-test', '.credentials.local.yaml')
     // 先写入空间私有 Key、旧版 OAuth 记录与空间 Web 鉴权记录
     writeText(
@@ -267,30 +269,32 @@ try {
     assert.equal(isolatedProv.getSummary().isolatedLocalOnly, true)
     isolatedProv.dispose()
 
-    // 2b. 增量智能合并：补齐缺失 OPENAI_API_KEY + 更新较新 OAuth，保留空间私有 DEEPSEEK_API_KEY 与 SPACE_ONLY_KEY，跳过主界面 client-connection/
-    const mergeRes = snapshotCredentialsFromMain({ mainPath: mainCredPath, localPath: localCredPath, mode: 'merge' })
-    assert.equal(mergeRes.ok, true)
-    assert.equal(mergeRes.addedRefs, 1)
-    assert.equal(mergeRes.updatedRecords, 1)
-    assert.equal(mergeRes.preservedLocalRefs, 2)
+    // Local credentials take precedence, even when the same provider is selected.
+    const before=fs.readFileSync(localCredPath,'utf8'), mainBefore=fs.readFileSync(mainCredPath,'utf8')
+    const selected=()=>credentialMove({mainHome,spaceHome:path.dirname(localCredPath),oneTime:true,allowMain:true,
+      providers:{deepseek:{apiKeyEnv:'DEEPSEEK_API_KEY'},openai:{apiKeyEnv:'OPENAI_API_KEY'}}})
+    const review=selected()
+    assert.deepEqual(review.accounts,[{provider:'openai',id:'provider:openai',migratable:true}])
+    assert.throws(()=>review.apply(['provider:deepseek']))
+    assert.throws(()=>review.apply(['*']))
+    review.apply([])
+    assert.equal(fs.readFileSync(localCredPath,'utf8'),before)
+    review.apply(['provider:openai'])
+    assert.equal(fs.readFileSync(mainCredPath,'utf8'),mainBefore)
+    assert.deepEqual(selected().accounts,[])
 
     const afterMerge = new WorkspaceCredentialsProvider(null, { localPath: localCredPath, isolatedLocalOnly: true })
     assert.equal((await afterMerge.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-local-override', '增量合并必须保留空间修改的 Key')
     assert.equal((await afterMerge.resolve('SPACE_ONLY_KEY'))?.value, 'sk-only-in-space', '增量合并必须保留空间新增 Key')
     assert.equal((await afterMerge.resolve('OPENAI_API_KEY'))?.value, 'fixture-main-provider-B', '增量合并应补齐主界面缺失 Key')
-    assert.equal((await afterMerge.readRecord('openai-codex/oauth'))?.accessToken, 'main-fresh-token', '增量合并应更新主界面较新 OAuth')
+    assert.equal((await afterMerge.readRecord('openai-codex/oauth'))?.accessToken, 'old-space-token', '账号导入不覆盖本地 OAuth')
     assert.equal(await afterMerge.readRecord('client-connection/main-only'), undefined, '严禁复制主界面 Web 鉴权前缀')
     assert.equal((await afterMerge.readRecord('host-authentication-token/space-web'))?.token, 'keep-space-web-auth')
     afterMerge.dispose()
 
-    // 2c. 全量覆盖：覆盖非系统 Key，但必须强制保留空间 Web 鉴权记录
-    const owRes = snapshotCredentialsFromMain({ mainPath: mainCredPath, localPath: localCredPath, mode: 'overwrite' })
-    assert.equal(owRes.ok, true)
-    const afterOw = new WorkspaceCredentialsProvider(null, { localPath: localCredPath, isolatedLocalOnly: true })
-    assert.equal((await afterOw.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-main-provider-A')
-    assert.equal(await afterOw.resolve('SPACE_ONLY_KEY'), undefined)
-    assert.equal((await afterOw.readRecord('host-authentication-token/space-web'))?.token, 'keep-space-web-auth', '全量覆盖必须保留本空间 Web 鉴权记录')
-    afterOw.dispose()
+    // An earlier review no longer applies after the local account store changed.
+    assert.throws(()=>review.apply(['provider:openai']),/变化|changed/)
+    assert.doesNotMatch(fs.readFileSync(localCredPath,'utf8'),/main-fresh-token|fixture-main-provider-A|must-never-copy-to-space/)
   })
 
   let spIso1 = null
@@ -321,8 +325,8 @@ try {
     // 凭据断连配置
     assert.match(patch1, /isolatedLocalOnly:\s*true/)
     assert.match(patch1, /watch:\s*false/)
-    // 默认自动拍了初始凭据快照
-    assert.ok(fs.existsSync(path.join(spaceHome1, '.credentials.local.yaml')))
+    assert.equal(fs.existsSync(path.join(spaceHome1, '.credentials.local.yaml')),false)
+    assert.match(patch1,/mainPath:\s*''/)
     // 防冲突端口写入 18800 且 llm-pi-ai baseURL 改写为 18800
     assert.match(patch1, /id:\s*'dsh-opencode-pool'[\s\S]*?port:\s*18800/)
     assert.match(patch1, /http:\/\/127\.0\.0\.1:18800\/v1/)
@@ -448,7 +452,7 @@ try {
     spIso2 = registry.update(spIso2.id, { isolatedPorts: gen2.isolatedPorts })
   })
 
-  await runCase('7. 普通 ⇄ 隔离双向平滑无损迁移（sharedPluginData 解绑拷贝 + 凭据增量快照 + MCP 切换）', async () => {
+  await runCase('7. 普通 ⇄ 隔离双向切换计划（共享目录解绑 + 保留私有凭据 + MCP 切换）', async () => {
     let spMig = registry.create({
       name: '互切迁移测试空间',
       primaryDir: projA,
@@ -468,26 +472,31 @@ try {
     writeText(path.join(migHome, '.credentials.local.yaml'), 'version: 1\nrefs:\n  MY_PRIVATE_KEY: sk-keep-me\n')
 
     // 普通 → 隔离平滑迁移
-    spMig = registry.update(spMig.id, { isolationMode: 'isolated' })
-    const toIso = migrateSpaceIsolationMode({
-      mainHome,
-      space: spMig,
-      fromMode: 'normal',
-      toMode: 'isolated',
-      allSpaces: registry.list({ includeArchived: true }),
-    })
-    assert.equal(toIso.ok, true)
-    assert.ok(toIso.detachedSharedData.copied.includes('demo-plug-a'), '迁移到隔离模式必须先物理拷贝原共享数据再解绑 Junction')
+    const plans=createIsolationPlans({mainHome,registry,hostManager:new SpaceHostManager({registry})})
+    const change=async isolationMode=>{
+      const spaceId=spMig.id, actor={id:'main',human:true,hall:true}
+      const prev=registry.get(spaceId)
+      const review=await plans.run({action:'preview',spaceId,isolationMode},actor)
+      assert.equal(review.state,'preview',review.error);assert.ok(review.planId)
+      assert.equal(registry.get(spaceId).isolationMode,prev.isolationMode)
+      const result=await plans.run({action:'commit',spaceId,planId:review.planId,accounts:[]},actor)
+      assert.equal(result.state,'done',result.reason||result.error)
+      assert.ok(result.backup&&result.snapshot)
+      assert.equal(registry.get(spaceId).isolationMode,isolationMode)
+      assert.equal((await plans.run({action:'commit',spaceId,planId:review.planId},actor)).ok,false)
+    }
+    await change('isolated')
     assert.equal(fs.lstatSync(sharedLink).isSymbolicLink(), false, '迁移后 plugin-data 应为空间独立真实目录')
     assert.equal(JSON.parse(fs.readFileSync(path.join(sharedLink, 'settings.json'), 'utf8')).fontSize,16)
     assert.ok(!fs.existsSync(path.join(sharedLink,'state.json')))
     // 主界面原文件完好无损
     assert.equal(JSON.parse(fs.readFileSync(path.join(mainHome, 'plugin-data', 'demo-plug-a', 'state.json'), 'utf8')).count, 7)
 
-    // 凭据已做增量快照且保留私有 Key
+    // 未选择导入项。不许隐式导入，也不覆盖原私有 Key。
     const credAfterMig = new WorkspaceCredentialsProvider(null, { localPath: path.join(migHome, '.credentials.local.yaml'), isolatedLocalOnly: true })
     assert.equal((await credAfterMig.resolve('MY_PRIVATE_KEY'))?.value, 'sk-keep-me')
-    assert.equal((await credAfterMig.resolve('DEEPSEEK_API_KEY'))?.value, 'fixture-main-provider-A')
+    assert.equal(await credAfterMig.resolve('DEEPSEEK_API_KEY'),undefined)
+    assert.equal(await credAfterMig.resolve('OPENAI_API_KEY'),undefined)
     credAfterMig.dispose()
 
     // 托管 MCP 已自动切为直连并改写 playwright 目录
@@ -495,17 +504,12 @@ try {
     assert.ok(isoPatch.includes(path.join(migHome, 'mcp-profiles', 'playwright')) || isoPatch.includes(path.join(migHome, 'mcp-profiles', 'playwright').replace(/\\/g, '/')))
 
     // 隔离 → 普通平滑切回（保留私有 Key 与本地数据）
-    spMig = registry.update(spMig.id, { isolationMode: 'normal' })
-    const toNorm = migrateSpaceIsolationMode({
-      mainHome,
-      space: spMig,
-      fromMode: 'isolated',
-      toMode: 'normal',
-      allSpaces: registry.list({ includeArchived: true }),
-    })
-    assert.equal(toNorm.ok, true)
+    await change('normal')
+    plans.dispose()
     const backPatch = fs.readFileSync(path.join(migHome, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
-    assert.match(backPatch, /isolatedLocalOnly:\s*false/)
+    assert.match(backPatch, /isolatedLocalOnly:\s*true/,'没有明确借用的授权，切回普通后也不自动借用')
+    assert.match(backPatch,/mainPath:\s*''/)
+    assert.match(fs.readFileSync(path.join(migHome,'.credentials.local.yaml'),'utf8'),/MY_PRIVATE_KEY/)
     assert.equal(JSON.parse(fs.readFileSync(path.join(sharedLink, 'settings.json'), 'utf8')).fontSize,16, '切回普通模式不得破坏空间本地数据')
   })
 
@@ -553,10 +557,12 @@ try {
 
   await runCase('9. 主界面 AI 编排工具 workspaces_create / workspaces_update 直接创建并管理隔离模式空间', async () => {
     const toolsMap = new Map()
+    const callerId='session-isolation-user'
+    const exec={agent:{session:{id:callerId,header:{id:callerId,origin:'user'}}}}
     const mockCtx = {
       tools: {
         register(def) {
-          toolsMap.set(def.name, def)
+          toolsMap.set(def.name, {...def,execute:(args,ctx=exec)=>def.execute(args,ctx)})
           return () => toolsMap.delete(def.name)
         },
       },
@@ -597,14 +603,19 @@ try {
       assert.ok(parsed.space.isolatedPorts['dsh-opencode-pool'] >= 18800, 'AI 创建回执必须包含已分配的防冲突独立端口')
       assert.match(res.text, /【隔离模式】/)
 
-      // 通过 workspaces_update 手动同步指定插件配置 + 切回普通模式
+      // 旧工具参数不再允许跳过切换计划，也不能触发任何批量凭据拷贝。
+      const aiSpaceHome = resolveSpaceHome(mainHome, parsed.space.id)
+      for(const patch of [{syncCredentialsSnapshot:'merge'},{syncCredentialsSnapshot:'overwrite'},{isolationMode:'normal'}]){
+        const denied=await updateTool.execute({spaceId:parsed.space.id,...patch})
+        assert.equal(denied.ok,false,JSON.stringify(patch))
+        assert.equal(registry.get(parsed.space.id).isolationMode,'isolated')
+        assert.equal(fs.existsSync(path.join(aiSpaceHome,'.credentials.local.yaml')),false)
+      }
       const upd = await updateTool.execute({
         spaceId: parsed.space.id,
         syncPluginConfigs: { pluginIds: ['demo-plug-a'], syncCordisConfig: true, syncPluginData: true },
-        syncCredentialsSnapshot: 'merge',
       })
       assert.equal(upd.ok, true)
-      const aiSpaceHome = resolveSpaceHome(mainHome, parsed.space.id)
       assert.equal(JSON.parse(fs.readFileSync(path.join(aiSpaceHome, 'plugin-data', 'demo-plug-a', 'settings.json'))).fontSize,16)
       assert.ok(!fs.existsSync(path.join(aiSpaceHome, 'plugin-data', 'demo-plug-a', 'state.json')))
       assert.deepEqual(JSON.parse(upd.data).pluginSync.syncedDataIds,['demo-plug-a'])

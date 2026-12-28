@@ -10,18 +10,19 @@
  *    - 真实拉起 `DeepSeek Harness.exe --profile web` 加载完整 `dsh-workspaces` 插件栈；
  *    - 核验全部核心 HTTP API 端到端返回 200：
  *      - `/dsh-workspaces/health`
- *      - `/dsh-workspaces/space-info`（确认双层只读凭据、多根 windows-acl 沙箱、内置融合台账 1.8.1、工具门控全部就绪）
+ *      - `/dsh-workspaces/space-info`（确认双层只读凭据、多根 windows-acl 沙箱、外置台账、工具门控全部就绪）
  *      - `/dsh-workspaces/context/preview`（确认多目录清单 + 附加目录 AGENTS.md 自动扫描 + Token 估算）
  *      - `/dsh-workspaces/context/space` & `/dsh-workspaces/context/session`（热修改立即反映在 preview 中）
  *      - `/dsh-workspaces/tools/tristate`（三态门控视图）
- *      - `/dsh-workspaces/ledger/summary`（台账已自动初始化并可读概览）
+ *      - `/dsh-workspaces/ledger/summary`（无会话时不探测项目，不初始化）
  *      - `/dsh-workspaces/space-settings`（热改白名单不需重启，改插件白名单返回 `needsReload: true`）
  *    - 核验前端首页 HTML 与客户端启动图包含 `dsh-workspaces` 且无激活报错；
- * 3. 验证 `tools/sync-vendor.mjs --check` 通过。
+ * 3. 以完整外置发行包核验独立装配和重载停用。
  */
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { installFixture,AXIS,LEDGER } from './companion-fixture.mjs'
+import { companionInventory } from '../lib/companion.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -177,7 +178,7 @@ fs.writeFileSync(
 )
 fs.writeFileSync(
   path.join(mainHome, 'profiles', 'desktop', 'package.json'),
-  JSON.stringify({ name: 'mock-desktop', dependencies: { 'dsh-session-hub': '1.3.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app','dsh-session-hub'] } } }),
+  JSON.stringify({ name: 'mock-desktop', dependencies: { [AXIS]: '2.4.0',[LEDGER]:'1.10.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } } }),
   'utf8',
 )
 fs.writeFileSync(path.join(dirExtra, 'AGENTS.md'), '# Extra Repo Rules\nFollow strict typing.\n', 'utf8')
@@ -185,25 +186,16 @@ fs.writeFileSync(path.join(dirExtra, 'AGENTS.md'), '# Extra Repo Rules\nFollow s
 let hostManager = null
 
 try {
-  const modules = path.join(mainHome, 'profiles', 'desktop', 'node_modules')
-  fs.mkdirSync(modules, {recursive:true})
-  fs.symlinkSync(path.join(PLUGIN_ROOT,'vendor','session-hub'), path.join(modules,'dsh-session-hub'), 'junction')
+  installFixture(mainHome,'axis','desktop');installFixture(mainHome,'ledger','desktop')
   console.log('=== [1/3] 仿真激活验证 lib/client.js（主界面态 + 空间态双态零报错） ===')
   await verifyClientBundle('main')
   await verifyClientBundle('space')
   console.log('✓ [1/3] client.js 主界面态 & 空间态双态激活、槽位注册与卸载全部通过')
 
-  console.log('=== [2/3] 校验 vendor 上游同步一致性（tools/sync-vendor.mjs --check） ===')
-  const vendorChk = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'tools', 'sync-vendor.mjs'), '--check'], { encoding: 'utf8' })
-  assert.equal(vendorChk.status, 0, `vendor 同步校验失败: ${vendorChk.stdout} ${vendorChk.stderr}`)
-  console.log('✓ [2/3] 旧 vendor 检查结束；仅检查显式配置源目录的组件')
-  if (process.env.DSH_SESSION_HUB_SRC) {
-    const check = spawnSync(process.execPath,[path.join(PLUGIN_ROOT,'tools','sync-session-hub.mjs'),process.env.DSH_SESSION_HUB_SRC,'--check'],{encoding:'utf8'})
-    assert.equal(check.status,0,check.stderr)
-    console.log(check.stdout.trim())
-  }
-
-  console.log('=== [3/3] 真实空间 web Host 全栈 E2E 验收（凭据+多根沙箱+门控+两层上下文+内置台账+热设置） ===')
+  const inventory=companionInventory(mainHome)
+  assert.ok(inventory.hub.available && inventory.ledger.available)
+  console.log('✓ [2/3] 两个已安装但主端未启用的发行包通过文件校验')
+  console.log('=== [3/3] 真实空间 web Host 全栈 E2E 验收（凭据+多根沙箱+门控+两层上下文+外置台账+热设置） ===')
   const registry = new WorkspaceRegistry({ mainHome })
   registry.create({
     id: 'ws-e2e',
@@ -217,6 +209,7 @@ try {
       subagentAllowedModels:['opencode-chat/deepseek-v4.1-flash'],
     },
     ledger: { mode: 'shared-primary', protocol: 'v3', autoInit: true },
+    instancePolicy:{features:{gate:'builtin',preset:'builtin',hub:'external',ledger:'external',context:true}},
   })
 
   hostManager = new SpaceHostManager({
@@ -256,11 +249,11 @@ try {
   assert.equal((await apiGet('/activity')).busy, false)
   assert.deepEqual(health.failures, [], `真实空间 Host 不应有任何挂载或工具注册失败: ${JSON.stringify(health.failures)}`)
 
-  // 等待内置异步台账挂载完成
+  // Wait for the native loader and check a real provider route below.
   let spaceInfo = null
   for (let i = 0; i < 15; i++) {
     spaceInfo = await apiGet('/space-info')
-    if (spaceInfo.services.ledgerMode === 'builtin-vendor' && spaceInfo.services.sessionHubStatus === 'ready') break
+    if (spaceInfo.services.ledgerMode === 'external' && spaceInfo.services.sessionHubStatus === 'ready') break
     await new Promise((r) => setTimeout(r, 150))
   }
   assert.equal(spaceInfo.ok, true)
@@ -269,22 +262,20 @@ try {
   assert.equal(spaceInfo.services.credentialsWritable, true)
   assert.equal(spaceInfo.services.sandboxRunner, 'windows-acl')
   assert.equal(spaceInfo.services.toolGateMode, 'builtin-l2-l3')
-  assert.equal(spaceInfo.services.ledgerMode, 'builtin-vendor')
-  assert.equal(spaceInfo.services.sessionHubMode, 'builtin')
+  assert.equal(spaceInfo.services.ledgerMode, 'external')
+  assert.equal(spaceInfo.services.sessionHubMode, 'external')
+  assert.equal(spaceInfo.services.sessionHubStatus, 'ready')
   assert.equal(spaceInfo.services.externalPresetSwapDetected, true)
-  const hubRes = await fetch(`${started.origin}/dsh-session-hub/state`, { headers: { cookie } })
-  assert.equal(hubRes.status, 200, '内置中枢必须真的挂载')
+  const hubRes = await fetch(`${started.origin}/${AXIS}/state`, { headers: { cookie } })
+  assert.equal(hubRes.status, 200, '外置 Axis 必须真的挂载')
   const hub = await hubRes.json()
   assert.equal(hub.ok, true)
-  assert.deepEqual(Object.keys(hub.features).sort(), ['gate', 'presets', 'prompts', 'router', 'search', 'singleEntry', 'tags'])
+  assert.deepEqual(Object.keys(hub.features).sort(), ['context','gate', 'presets', 'prompts', 'router', 'search', 'singleEntry', 'tags'])
   assert.equal(hub.features.singleEntry, false)
   assert.deepEqual(hub.errors, {})
   const bundle = await fetch(`${started.origin}/dsh-isolated-workspaces/session-hub.mjs`, { headers: { cookie } })
-  assert.match(bundle.headers.get('content-type'), /javascript/)
-  const hubClient = await bundle.text()
-  for (const part of ['export default entry.factory', 'dsh-session-hub-bar', 'singleEntry', 'reasoningEffort']) assert.ok(hubClient.includes(part), part)
+  assert.equal(bundle.status,404,'no workspace-owned client bundle')
   const roleList = await apiPost('/roles', { action: 'list' })
-  assert.equal(roleList.hubMode, 'builtin')
   assert.equal(roleList.spaceId, 'ws-e2e')
   assert.equal(roleList.enabled,false)
   assert.equal(health.studio.active,false)
@@ -292,7 +283,7 @@ try {
   assert.equal((await fetch(`${started.origin}/dsh-isolated-workspaces/studio/dashboard.mjs`,{headers:{cookie}})).status,403)
   if (process.env.DSH_TEST_BROWSER) {
     const { verifyWorkspaceBrowser } = await import('./workspace-browser.mjs')
-    await verifyWorkspaceBrowser(started.origin, cookie, 'builtin')
+    await verifyWorkspaceBrowser(started.origin, cookie, 'external')
   }
 
   // 验两层上下文预览 + 热写入空间指令与单对话块
@@ -314,11 +305,12 @@ try {
   assert.equal(tri.ok, true)
   assert.ok(Array.isArray(tri.groups) && tri.groups.length > 0)
 
-  // 验台账概览 API（自动初始化成功）
+  // No project root or auto-initialization in the workspace adapter.
   const led = await apiGet('/ledger/summary')
   assert.equal(led.ok, true)
-  assert.equal(led.summary.initialized, true)
-  assert.equal(led.summary.protocolVersion, 3)
+  assert.equal(led.summary.initialized, false)
+  assert.equal(led.summary.unavailable,true)
+  for(const dir of [dirPrimary,dirExtra])for(const file of ['.ledger-memory.json','.dsh-ledger.json']) assert.ok(!fs.existsSync(path.join(dir,file)))
 
   // 验空间热更新：改 allowedGroups 不需重载；改 plugins 返回 needsReload: true
   const upd1 = await apiPost('/space-settings', { patch: { allowedGroups: ['builtin:filesystem'] } })
@@ -335,26 +327,27 @@ try {
   await hostManager.stopAll()
   // Same desktop profile and same space, now explicitly opt in and then remove the external package.
   let presetId
-  for (const expected of ['external','builtin']) {
-    registry.update('ws-e2e', {experienceMode:'studio',plugins:expected==='external'?['dsh-session-hub']:[]})
+  for (const expected of ['external','off']) {
+    registry.update('ws-e2e', {experienceMode:'studio',plugins:[],instancePolicy:{features:{roles:true,knowledge:true,flows:true,hub:expected}}})
     const rt = await hostManager.start('ws-e2e')
     const roles = await callSpaceInternalDelegate({hostManager,spaceId:'ws-e2e',subroute:'roles',body:{action:'list'}})
-    assert.equal(roles.hubMode,expected)
     const key = hostManager.instances.get('ws-e2e')._internalCookie
     const get = route => fetch(`${rt.origin}${route}`, {headers:{cookie:key}})
     let live
     for(let attempt=0;attempt<30;attempt++) {
-      live = await get('/dsh-session-hub/state')
-      if(live.ok) break
+      live = await get('/'+AXIS+'/state')
+      if(live.ok || expected==='off') break
       await new Promise(resolve => setTimeout(resolve,100))
     }
-    assert.equal(live.status,200,expected)
-    assert.deepEqual((await live.json()).errors,{})
-    assert.equal((await get('/dsh-isolated-workspaces/session-hub.mjs')).status,expected==='external'?404:200)
+    const info=await (await get('/dsh-isolated-workspaces/space-info')).json()
+    assert.equal(info.services.sessionHubMode,expected)
+    if(expected==='external') {assert.equal(live.status,200);assert.deepEqual((await live.json()).errors,{})}
+    else assert.ok(live.status===404 || !/application\/json/.test(live.headers.get('content-type')))
+    assert.equal((await get('/dsh-isolated-workspaces/session-hub.mjs')).status,404)
     assert.equal(roles.enabled,true)
     const { checkStudio } = await import('./verify-studio-host.mjs')
     presetId = await checkStudio(rt.origin,key,presetId)
-    if (expected==='external' && process.env.DSH_TEST_BROWSER) {
+    if (process.env.DSH_TEST_BROWSER) {
       const { verifyWorkspaceBrowser } = await import('./workspace-browser.mjs')
       await verifyWorkspaceBrowser(rt.origin,key,expected,true)
     }
@@ -383,13 +376,14 @@ try {
     assert.equal(tools.size, 23)
     assert(tools.has('workspaces_resources'))
     assert(tools.has('workspaces_secret_input'))
-    const library = await tools.get('workspaces_sessions').execute({action:'roles',roleAction:'list'}, {})
+    const caller={agent:{session:{id:'session-p5-user',header:{id:'session-p5-user',origin:'user'}}}}
+    const library = await tools.get('workspaces_sessions').execute({action:'roles',roleAction:'list'},caller)
     assert.equal(JSON.parse(library.data).revision, 0)
     const result = await tools.get('workspaces_create').execute({
       name: 'isolated-create', primaryDir: dirPrimary, startAfterCreate: true, safeMode: true,
       experienceMode:'studio', models:{allowed:['opencode-chat/deepseek-v4.1-flash'], defaultModel:'opencode-chat/deepseek-v4.1-flash',subagentAllowedModels:['opencode-chat/deepseek-v4.1-flash']},
       ledger: { autoInit: false }, syncAppSettingsFromMain: false,
-    }, {})
+    }, caller)
     assert.ok(result.ok, result.error)
     assert.ok(!result.text.includes('?token='))
     const spaceId = JSON.parse(result.data).space.id
@@ -400,8 +394,9 @@ try {
     const safeInfo = await info.json()
     assert.equal(safeInfo.safeMode, true)
     assert.equal(safeInfo.studio.active,false)
-    assert.equal((await callSpaceInternalDelegate({hostManager,spaceId,subroute:'roles',body:{action:'list'}})).hubMode, 'off')
-    const stopped = await tools.get('workspaces_lifecycle').execute({ spaceId, action: 'stop' }, {})
+    assert.equal(safeInfo.services.sessionHubMode,'off')
+    assert.equal((await callSpaceInternalDelegate({hostManager,spaceId,subroute:'roles',body:{action:'list'}})).enabled,false)
+    const stopped = await tools.get('workspaces_lifecycle').execute({ spaceId, action: 'stop' },caller)
     assert.equal(JSON.parse(stopped.data).runtime.state, 'stopped')
     console.log('✓ 编排创建即启动、安全模式、内部委托会话查询、空闲停止通过')
   } finally { orch.dispose() }

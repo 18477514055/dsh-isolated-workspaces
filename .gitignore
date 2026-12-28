@@ -1,6 +1,7 @@
-# 由 dsh-ledger-memory 追加
-# ── dsh-ledger-memory：记忆文件默认不进版本库（含用户原话 / 本机路径 / 私有项目名）──
-# ★ 要公开这些内容，请**显式删掉**下面这几行 —— 默认挡是因为泄露不可撤销。
+# Local project state, session data and development artifacts
+.ledger-memory.json
+/_labs/
+/.test-fixtures/
 LEDGER.md
 DECISIONS.md
 JOURNAL.md

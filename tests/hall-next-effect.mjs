@@ -288,7 +288,7 @@ await section('private resources: summary-only; rejected before snapshot or conn
   equal(res.code, 'FORBIDDEN', 'connector private error code')
 })
 
-await section('bind preconditions: unsupported tier and isolated confirmation reject before side effects', async () => {
+await section('bind preconditions: unsupported tiers and isolated sharing rejected before side effects', async () => {
   const spaceSkill = idOf('ws-a', 'skill', 'space-skill')
   fxA.spyCalls.length = 0
   let res = await fxA.spyActions.run({ action: 'bind', id: spaceSkill, targetId: 'ws-b', mode: 'scoped', confirmed: true }, hall)
@@ -298,15 +298,17 @@ await section('bind preconditions: unsupported tier and isolated confirmation re
 
   const mainSkill = idOf('main', 'skill', 'main-skill')
   res = await fxA.spyActions.run({ action: 'bind', id: mainSkill, targetId: 'ws-iso', mode: 'shared' }, hall)
-  equal(res.code, 'confirmation-required', 'isolated shared skill bind without confirmation refused')
+  equal(res.code, 'unsupported-mode', 'isolated shared skill bind without confirmation refused')
   assert(!fxA.registry.get('ws-iso').allowedSkills.includes('main-skill'), 'no isolated skill whitelist without confirmation')
   assert(!fxA.center.get(mainSkill, { human: true }).bindings.some(b => b.spaceId === 'ws-iso'), 'no isolated binding stored without confirmation')
 
   const alpha = idOf('main', 'mcp', 'alpha')
   fxA.spyCalls.length = 0
   res = await fxA.spyActions.run({ action: 'bind', id: alpha, targetId: 'ws-iso', mode: 'shared' }, hall)
-  equal(res.code, 'confirmation-required', 'isolated shared MCP bind without confirmation refused')
-  equal(fxA.spyCalls.length, 0, 'no connector side effect before isolated confirmation')
+  equal(res.code, 'unsupported-mode', 'isolated shared MCP bind without confirmation refused')
+  res = await fxA.spyActions.run({ action: 'bind', id: alpha, targetId: 'ws-iso', mode: 'shared', confirmed:true }, hall)
+  equal(res.code, 'unsupported-mode', 'confirmation cannot change isolated MCP eligibility')
+  equal(fxA.spyCalls.length, 0, 'no connector side effect for a refused isolated grant')
 
   const tool = idOf('main', 'tool', 'main_tool')
   res = await fxA.spyActions.run({ action: 'bind', id: tool, targetId: 'ws-b', mode: 'scoped', confirmed: true }, hall)
@@ -375,12 +377,17 @@ await section('tier reporting: compatibility whitelists are never claimed as ver
   equal(res.ok, true, 'cleanup preset')
 
   res = await fxA.actions.run({ action: 'bind', id: skill, targetId: 'ws-iso', mode: 'shared', confirmed: true }, hall)
-  equal(res.ok, true, 'isolated explicit shared compatibility bind accepted with confirmation')
-  equal(res.actualMode, 'isolated-own-runtime', 'isolated actual runtime reported')
-  equal(res.verified, false, 'isolated shared not marked verified tier 1/2')
-  equal(res.degraded, true, 'isolated shared degraded explicit')
+  equal(res.code, 'unsupported-mode', 'confirmation cannot silently degrade a shared attachment to a local copy')
+  assert(!fxA.registry.get('ws-iso').allowedSkills.includes('main-skill'), 'no isolated shared allowlist')
+  res = await fxA.actions.run({action:'bind',id:skill,targetId:'ws-iso',mode:'independent'}, hall)
+  equal(res.ok,true,'independent isolated skill installed')
+  equal(res.actualMode,'independent-copy-isolated','isolated copy accurately reported')
+  equal(res.verified,true,'independent install verified')
+  const copy=path.join(fxA.root,'workspaces','ws-iso','.agents','skills','main-skill','SKILL.md')
+  assert(fs.lstatSync(copy).isFile() && fs.readFileSync(copy).equals(fs.readFileSync(path.join(fxA.root,'skills','main-skill','SKILL.md'))),'physical skill copy matches source')
   res = await fxA.actions.run({ action: 'unbind', id: skill, targetId: 'ws-iso', confirmed: true }, hall)
-  equal(res.ok, true, 'cleanup isolated shared')
+  equal(res.ok, true, 'cleanup isolated copy')
+  assert(!fs.existsSync(copy),'independent copy removed on explicit detach')
 })
 
 // ---------------------------------------------------------------------------
@@ -388,7 +395,7 @@ await section('tier reporting: compatibility whitelists are never claimed as ver
 
 const fxB = makeFixture()
 
-await section('main and isolated shared MCP attachments report pending client connection instead of fake success', async () => {
+await section('main reports pending shared MCP; isolated requires real local attachment', async () => {
   const { center, env, registry, actions } = fxB
   const pool = center.apply({
     action: 'publish',
@@ -422,15 +429,20 @@ await section('main and isolated shared MCP attachments report pending client co
 
   const alphaId = idOf('main', 'mcp', 'alpha')
   const runIso = await actions.run({ action: 'bind', id: alphaId, targetId: 'ws-iso', mode: 'shared', confirmed: true }, hall)
-  equal(runIso.ok, true, 'explicit confirmed isolated shared bind ok')
-  equal(runIso.status, 'pending', 'isolated shared pending status propagated')
-  equal(runIso.connected, false, 'isolated shared connected=false')
-  equal(runIso.pending, true, 'isolated shared pending=true')
-  equal(runIso.awaitingClient, 'shared-consumer', 'isolated shared awaits shared consumer')
-  equal(runIso.needsReload, false, 'isolated pending does not request reload')
-  assert(registry.get('ws-iso').allowedGroups.includes('mcp:alpha'), 'isolated allowlist records the explicit shared choice')
+  equal(runIso.ok,false,'confirmed isolated shared bind rejected')
+  equal(runIso.code,'unsupported-mode','independent copy required')
+  assert(!runIso.connected && !runIso.pending && !runIso.awaitingClient && !runIso.needsReload,'no simulated pending client or reload')
+  assert(!registry.get('ws-iso').allowedGroups.includes('mcp:alpha'), 'no isolated shared allowlist')
+  assert(!center.get(alphaId,{human:true}).bindings.some(b=>b.spaceId==='ws-iso'),'no shared attachment recorded')
   const isoRows = readSpaceDirectMcpServers({ mainHome: fxB.root, spaceId: 'ws-iso', installAnchor: ANCHOR, includeDisabled: true })
-  assert(!Object.hasOwn(isoRows, 'alpha'), 'isolated shared pending created no fake official direct connector')
+  assert(!Object.hasOwn(isoRows, 'alpha'), 'no fake official direct connector')
+  const local=await actions.run({action:'bind',id:alphaId,targetId:'ws-iso',mode:'independent'},hall)
+  equal(local.ok,true,'isolated connector attached independently')
+  equal(local.effect,'space-independent-imported','isolated connection is a real import')
+  const installed=readSpaceDirectMcpServers({mainHome:fxB.root,spaceId:'ws-iso',installAnchor:ANCHOR,includeDisabled:true}).alpha
+  equal(installed.command,fxB.exec,'isolated local launcher written')
+  equalJson(installed.args,[fxB.fixtureScript,'--alpha'],'launch parameters retained')
+  equal((await actions.run({action:'unbind',id:alphaId,targetId:'ws-iso'},hall)).ok,true,'cleanup local connector')
 
   const runNormal = await actions.run({ action: 'bind', id: alphaId, targetId: 'ws-b', mode: 'shared', confirmed: true }, hall)
   equal(runNormal.ok, true, 'normal shared bind ok')
@@ -719,7 +731,7 @@ await section('AI collaboration tier: public operations and own imports allowed;
   }
 })
 
-await section('AI manage tier: cross-workspace public attachment allowed; protected/hidden/main targets refused', async () => {
+await section('AI manage tier: open targets allowed; protected, hidden and explicitly narrowed targets refused', async () => {
   const { actions, registry, center } = fxC
   const mainSkill = idOf('main', 'skill', 'main-skill')
   const protectedSkill = idOf('ws-prot', 'skill', 'protected-skill')
@@ -735,8 +747,13 @@ await section('AI manage tier: cross-workspace public attachment allowed; protec
   equal(res.code, 'forbidden', 'manage AI cannot attach to a protected workspace target')
   res = await actions.run({ action: 'bind', id: mainSkill, targetId: 'ws-hidden', mode: 'shared', confirmed: true }, aiManage)
   equal(res.code, 'forbidden', 'manage AI cannot attach to a hidden workspace target')
+  const previousPolicy=registry.get('ws-manage').instancePolicy
+  registry.update('ws-manage',{instancePolicy:{...previousPolicy,outboundActions:{main:false}}})
   res = await actions.run({ action: 'bind', id: mainSkill, targetId: 'main', mode: 'shared', confirmed: true }, aiManage)
-  equal(res.code, 'forbidden', 'workspace AI cannot target the main app directly')
+  equal(res.code, 'forbidden', 'main action mask is enforced even for management')
+  registry.update('ws-manage',{instancePolicy:previousPolicy})
+  res = await actions.run({action:'bind',id:mainSkill,targetId:'main',mode:'shared',confirmed:true},aiManage)
+  equal(res.code,'conflict','a grant cannot attach a source back to itself')
   res = await actions.run({ action: 'bind', id: protectedSkill, targetId: 'ws-manage', mode: 'shared', confirmed: true }, aiManage)
   equal(res.code, 'forbidden', 'manage AI cannot bind a protected source resource')
   res = await actions.run({ action: 'visibility', id: protectedSkill, visibility: 'private', confirmed: true }, aiManage)

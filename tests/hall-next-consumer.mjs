@@ -1,5 +1,5 @@
 /**
- * 1.7 主端 / 隔离显式共享受限消费端（task-70）专项验收。
+ * 2.0 主端受限消费端、普通空间代理与隔离拒绝专项验收。
  * 只在 fs.realpathSync.native(os.tmpdir()) 的 mkdtemp 目录与独立回环/命名管道上实测：
  * 不改真实安装、档案或业务 DSH。真实 SDK 用例在本机存在 DSH 安装锚点时运行，
  * 用临时 fixture 启动非空 stdio MCP 子进程验证注册、调用、共享单进程与真实回收。
@@ -10,6 +10,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
+import { createServer } from 'node:http'
+import { createMcpProxyClient } from '../lib/mcp-proxy-client.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { safeRemoveDir } from '../lib/fs-utils.js'
 import { createSharedServices } from '../lib/hall/services.js'
@@ -140,6 +142,17 @@ function makeToolsCtx() {
   return { ctx, defs, service }
 }
 
+async function proxy(t,services,registry,spaceId) {
+  const server=createServer(services.handler)
+  await new Promise((resolve,reject)=>{server.on('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  const tools=makeToolsCtx()
+  const proxyUrl=`http://127.0.0.1:${server.address().port}/dsh-isolated-workspaces/mcp-proxy`
+  const client=createMcpProxyClient({ctx:tools.ctx,spaceId,primaryDir:registry.mainHome,proxyUrl,proxyToken:`tok-${spaceId}`,
+    getSpaceRecord:()=>registry.get(spaceId),syncIntervalMs:0})
+  t.after(async()=>{client.dispose();server.closeAllConnections();await new Promise(resolve=>server.close(resolve))})
+  return {...tools,client,proxyUrl}
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 test('consumerRole 与 owner-channel 角色白名单：只接受 consumer-<main|合法空间ID>', async t => {
@@ -161,7 +174,7 @@ test('consumerRole 与 owner-channel 角色白名单：只接受 consumer-<main|
   ch.socket.destroy()
 })
 
-test('受限网关：普通空间端点拒绝；隔离与主端只认真实显式 shared 绑定、公开并且直连优先', async t => {
+test('受限网关：空间端点均拒绝；主端只认显式 shared 绑定、公开并且直连优先', async t => {
   const mainHome = mkTmp(t, 'hall-next-consumer-gw-')
   const ISO = 'ws-iso00001', NORMAL = 'ws-norm0001'
   const registry = makeRegistry(mainHome, [
@@ -173,7 +186,7 @@ test('受限网关：普通空间端点拒绝；隔离与主端只认真实显�
     rows: [
       row('demo', 'pool', [bind('main')]),
       row('legacy', 'main', []),
-      row('pausedx', 'pool', [bind(ISO, { enabled: false, status: 'paused' })]),
+      row('pausedx', 'pool', [bind('main', { enabled: false, status: 'paused' })]),
     ],
     configs: {
       'pool:mcp:demo': { transport: 'stdio', command: 'fake-demo', args: ['--token', 'fixture-secret-value'], env: { FIXTURE_SECRET: 'fixture-secret-value' } },
@@ -223,25 +236,30 @@ test('受限网关：普通空间端点拒绝；隔离与主端只认真实显�
   assert.equal(denied.ok, false)
   assert.equal(denied.code, 'DENIED')
 
-  // 隔离空间：旧 allowedGroups 的 legacy 不生效（no legacy fallback）；暂停绑定报告 blocked
+  // 隔离空间即使带旧白名单与显式遗留绑定，也不能建立实时共享。
   const iso = await openConsumer(dir, ISO)
   t.after(() => iso.close())
+  state.rows[0].bindings.push(bind(ISO))
   res = await iso.request('catalog', { direct: [] })
-  assert.equal(res.ok, true)
-  assert.deepEqual(res.tools, [])
+  assert.equal(res.ok,false);assert.equal(res.code,'DENIED');assert.equal(res.tools,undefined)
+  assert.equal((await iso.request('call',{name:'mcp__demo__echo'})).code,'DENIED')
+  assert.equal(counts.call,1,'隔离请求没有进入 SDK')
+  state.rows[0].bindings=[]
+  res=await main.request('catalog',{direct:[]})
+  assert.equal(res.ok,true);assert.deepEqual(res.tools,[])
   assert.equal(res.connectors.some(c => c.server === 'legacy'), false, '不得把旧白名单当共享绑定')
   const paused = res.connectors.find(c => c.server === 'pausedx')
   assert.equal(paused.code, 'BINDING_PAUSED')
   assert.equal(paused.state, 'manual')
 
   // 逐项加入：私有 / 来源停用 / scoped / 重名冲突 一律不提供工具
-  state.rows.push(row('priv', 'pool', [bind(ISO)], { visibility: 'private' }))
+  state.rows.push(row('priv', 'pool', [bind('main')], { visibility: 'private' }))
   state.configs['pool:mcp:priv'] = { transport: 'stdio', command: 'fake-priv' }
-  state.rows.push(row('rowoff', 'pool', [bind(ISO)], { enabled: false }))
+  state.rows.push(row('rowoff', 'pool', [bind('main')], { enabled: false }))
   state.configs['pool:mcp:rowoff'] = { transport: 'stdio', command: 'fake-rowoff' }
-  state.rows.push(row('scopedrow', 'pool', [bind(ISO, { mode: 'scoped' })]))
-  state.rows.push(row('dupx', 'pool', [bind(ISO)]), row('dupx', 'main', [bind(ISO)]))
-  res = await iso.request('catalog', { direct: [] })
+  state.rows.push(row('scopedrow', 'pool', [bind('main', { mode: 'scoped' })]))
+  state.rows.push(row('dupx', 'pool', [bind('main')]), row('dupx', NORMAL, [bind('main')]))
+  res = await main.request('catalog', { direct: [] })
   const by = name => res.connectors.find(c => c.server === name)
   assert.equal(by('priv').code, 'SOURCE_PRIVATE')
   assert.equal(by('priv').state, 'off')
@@ -253,39 +271,42 @@ test('受限网关：普通空间端点拒绝；隔离与主端只认真实显�
   assert.deepEqual(res.tools, [])
 
   // 授权生效 → 工具出现并可调用；撤销 → 工具消失、租约释放、假连接关闭
-  state.rows.push(row('okrow', 'pool', [bind(ISO)]))
+  state.rows.push(row('okrow', 'pool', [bind('main')]))
   state.configs['pool:mcp:okrow'] = { transport: 'stdio', command: 'fake-ok' }
-  res = await iso.request('catalog', { direct: [] })
+  res = await main.request('catalog', { direct: [] })
   assert.deepEqual(res.tools.map(t => t.name), ['mcp__okrow__echo'])
   assert.ok(['online', 'takeover'].includes(res.connectors.find(c => c.server === 'okrow').state))
-  const isoCall = await iso.request('call', { name: 'mcp__okrow__echo', arguments: {} })
-  assert.equal(isoCall.ok, true)
+  const granted = await main.request('call', { name: 'mcp__okrow__echo', arguments: {} })
+  assert.equal(granted.ok, true)
   const closeBefore = counts.close
   const okRow = state.rows.find(r => r.name === 'okrow')
   okRow.bindings[0].enabled = false
-  res = await iso.request('catalog', { direct: [] })
+  res = await main.request('catalog', { direct: [] })
   assert.deepEqual(res.tools, [])
   assert.equal(res.connectors.find(c => c.server === 'okrow').code, 'BINDING_PAUSED')
   await waitFor(() => counts.close > closeBefore)
   assert.ok(counts.close > closeBefore, '撤销绑定后 owner 池关闭假连接（真实回收）')
 
-  // 关闭隔离端点连接 → 主端之后也撤销 demo → 主端连接断开释放租约
+  // 主端断开释放最后一个租约。
+  state.rows[0].bindings=[bind('main')]
+  assert.equal((await main.request('catalog')).tools.length,1)
   main.close()
   await waitFor(() => counts.close >= counts.open)
   assert.ok(counts.close >= counts.open)
 })
 
-test('网关不另起连接池：同一 pool 条目被主端与隔离共享，主端同名官方直连时暂停', async t => {
+test('主端同名官方直连时暂停；普通空间可用池，隔离空间两条共享路径均拒绝', async t => {
   const mainHome = mkTmp(t, 'hall-next-consumer-share-')
-  const ISO = 'ws-iso00002'
+  const ISO = 'ws-iso00002', NORMAL='ws-norm0002'
   // 主端已启用同名官方直连 demo → 主端消费必须 DIRECT_PAUSED，且不得 spawn 任何子进程
   write(path.join(mainHome, 'profiles', 'desktop', 'cordis.patch.yml'), [
     { id: 'mcp-server-demo', name: '@deepseek-ai/dsh-mcp-manager/server', config: { serverName: 'demo', transport: 'stdio', command: 'main-direct' } },
   ])
-  const registry = makeRegistry(mainHome, [{ id: ISO, isolationMode: 'isolated', allowedGroups: ['mcp:demo'] }])
+  const registry = makeRegistry(mainHome, [{ id: ISO, isolationMode: 'isolated', allowedGroups: ['mcp:demo'] },
+    {id:NORMAL,isolationMode:'normal',allowedGroups:['mcp:demo']}])
   const hostManager = makeHost(registry)
   const state = {
-    rows: [row('demo', 'pool', [bind('main'), bind(ISO)])],
+    rows: [row('demo', 'pool', [bind('main'), bind(ISO),bind(NORMAL)])],
     configs: { 'pool:mcp:demo': { transport: 'stdio', command: 'fake-shared' } },
   }
   const center = makeCenter(state)
@@ -301,11 +322,17 @@ test('网关不另起连接池：同一 pool 条目被主端与隔离共享，�
   assert.equal(res.connectors.find(c => c.server === 'demo').code, 'DIRECT_PAUSED')
   assert.equal(counts.open, 0, '同名官方直连存在时不启动共享子进程')
 
-  // 隔离端没有直连：同一 pool 条目正常在线并启动一次假连接
+  // 旧授权不能让隔离端回落到受限通道或普通代理。
   const iso = await openConsumer(dir, ISO)
   t.after(() => iso.close())
   res = await iso.request('catalog', { direct: [] })
-  assert.deepEqual(res.tools.map(t => t.name), ['mcp__demo__echo'])
+  assert.equal(res.code,'DENIED');assert.equal(counts.open,0)
+  const normal=await proxy(t,services,registry,NORMAL)
+  const rejected=await fetch(normal.proxyUrl+'/catalog',{headers:{'x-workspace-id':ISO,'x-workspace-token':`tok-${ISO}`}})
+  assert.equal(rejected.status,401);assert.equal((await rejected.json()).code,'DENIED');assert.equal(counts.open,0)
+  await normal.client.syncCatalog()
+  assert.deepEqual(normal.client.getRegisteredToolNames(),['mcp__demo__echo'])
+  assert.equal((await normal.defs.get('mcp__demo__echo').execute({},{})).content[0].text,'fake-shared:echo:{}')
   assert.equal(counts.open, 1)
   // 主端带同名直连提示也仍暂停（file direct 已足够）
   res = await main.request('catalog', { direct: ['demo'] })
@@ -323,9 +350,9 @@ test('受限网关：来源隐身/缺失与自身来源不提供工具，也不�
   const hostManager = makeHost(registry)
   const state = {
     rows: [
-      row('hide', SRC, [bind(ISO)]),
-      row('gone', 'ws-deadbeef', [bind(ISO)]),
-      row('own', ISO, [bind(ISO)]),
+      row('hide', SRC, [bind('main')]),
+      row('gone', 'ws-deadbeef', [bind('main')]),
+      row('own', 'main', [bind('main')]),
     ],
     configs: {
       'ws-src00004:mcp:hide': { transport: 'stdio', command: 'must-not-run' },
@@ -336,9 +363,9 @@ test('受限网关：来源隐身/缺失与自身来源不提供工具，也不�
   const services = createSharedServices({ registry, hostManager, installAnchor: null, getMainProxyUrl: () => '', loadSdk: () => fakeSdk(counts), center })
   t.after(async () => { try { await services.dispose() } catch {} })
   await services._consumerGateway().startPromise
-  const iso = await openConsumer(runtimeDirectory(mainHome), ISO)
-  t.after(() => iso.close())
-  const res = await iso.request('catalog', { direct: [] })
+  const main = await openConsumer(runtimeDirectory(mainHome), 'main')
+  t.after(() => main.close())
+  const res = await main.request('catalog', { direct: [] })
   assert.equal(res.ok, true)
   assert.deepEqual(res.tools, [])
   const by = name => res.connectors.find(c => c.server === name)
@@ -349,9 +376,9 @@ test('受限网关：来源隐身/缺失与自身来源不提供工具，也不�
   assert.equal(counts.open, 0)
 })
 
-test('installSharedConsumer 只为主端或隔离空间安装；普通空间与缺失参数返回 disabled 且不建通道', async t => {
+test('installSharedConsumer 只为主端安装；普通和隔离空间及缺失参数不建通道', async t => {
   const mainHome = mkTmp(t, 'hall-next-consumer-guard-')
-  const registry = makeRegistry(mainHome, [{ id: 'ws-norm0002', isolationMode: 'normal' }])
+  const registry = makeRegistry(mainHome, [{ id: 'ws-norm0002', isolationMode: 'normal' },{id:'ws-iso00002',isolationMode:'isolated'}])
   const tools = makeToolsCtx()
   const normal = installSharedConsumer({ ctx: tools.ctx, registry, mainHome, spaceId: 'ws-norm0002', policy: { getSpaceRecord: () => registry.get('ws-norm0002') } })
   assert.equal(normal.disabled, true)
@@ -359,6 +386,9 @@ test('installSharedConsumer 只为主端或隔离空间安装；普通空间与�
   assert.equal(normal.getState().status, 'disabled')
   assert.deepEqual(normal.getRegisteredToolNames(), [])
   normal.dispose()
+  const iso=installSharedConsumer({ctx:tools.ctx,registry,mainHome,spaceId:'ws-iso00002'})
+  assert.equal(iso.disabled,true);assert.equal(iso.reason,'independent-only');assert.deepEqual(iso.getRegisteredToolNames(),[])
+  iso.dispose()
   const missing = installSharedConsumer({ ctx: tools.ctx, registry, mainHome: '', spaceId: 'main' })
   assert.equal(missing.disabled, true)
   assert.equal(missing.reason, 'no-main-home')
@@ -377,16 +407,16 @@ test('installSharedConsumer 只为主端或隔离空间安装；普通空间与�
   assert.equal(offline.getState().status, 'stopped')
 })
 
-test('真实 SDK：非空 stdio MCP 子进程经受限通道服务主端与隔离空间，同进程共享、撤销与停止真实回收', async t => {
+test('真实 SDK：主端消费通道与普通代理复用非空 stdio MCP 子进程，隔离拒绝、撤销与停止真实回收', async t => {
   let anchor = null
   try {
     const { resolveDshInstall } = await import('../lib/paths.js')
     anchor = resolveDshInstall().installAnchor
   } catch {}
-  if (!anchor) { t.skip('未找到本机 DSH 安装锚点，跳过真实 SDK 用例'); return }
+  assert.ok(anchor,'真实 SDK 用例需要本机 DSH 安装锚点')
 
   const mainHome = mkTmp(t, 'hall-next-consumer-real-')
-  const ISO = 'ws-iso00003'
+  const ISO = 'ws-iso00003', NORMAL='ws-norm0003'
   const isoHome = path.join(mainHome, 'workspaces', ISO)
   fs.mkdirSync(isoHome, { recursive: true })
   const fixturePath = path.join(mainHome, 'fixture.mjs')
@@ -406,10 +436,11 @@ test('真实 SDK：非空 stdio MCP 子进程经受限通道服务主端与隔�
     "for await (const line of createInterface({input:process.stdin})) { const out=response(JSON.parse(line)); if(out) console.log(JSON.stringify(out)) }",
   ].join('\n'))
 
-  const registry = makeRegistry(mainHome, [{ id: ISO, isolationMode: 'isolated', allowedGroups: ['mcp:demo'] }])
+  const registry = makeRegistry(mainHome, [{ id: ISO, isolationMode: 'isolated', allowedGroups: ['mcp:demo'] },
+    {id:NORMAL,isolationMode:'normal',allowedGroups:['mcp:demo']}])
   const hostManager = makeHost(registry)
   const state = {
-    rows: [row('demo', 'pool', [bind('main'), bind(ISO)])],
+    rows: [row('demo', 'pool', [bind('main'), bind(ISO),bind(NORMAL)])],
     configs: { 'pool:mcp:demo': { transport: 'stdio', command: process.execPath, args: [fixturePath], cwd: mainHome } },
   }
   const center = makeCenter(state)
@@ -447,23 +478,24 @@ test('真实 SDK：非空 stdio MCP 子进程经受限通道服务主端与隔�
   assert.equal(st.connectors.find(c => c.server === 'demo')?.state, 'online')
   assert.equal(st.connectors.find(c => c.server === 'demo')?.host, 'owner-pool')
 
-  // 隔离空间显式安装：同一 pool 条目被复用，不应出现第二个 MCP 子进程
+  // 隔离空间显式遗留绑定也不允许使用主端消费服务。
   const iso = makeToolsCtx()
   isoConsumer = installSharedConsumer({
     ctx: iso.ctx, registry, mainHome, installAnchor: anchor, hostManager, policy: { getSpaceRecord: () => registry.get(ISO), spaceId: ISO, spaceHome: isoHome },
     spaceId: ISO, spaceHome: isoHome, syncIntervalMs: 60,
   })
-  await waitFor(() => iso.defs.size === 2, 12000)
-  const isoFirst = await iso.defs.get('mcp__demo__echo').execute({}, {})
-  const pidIso = Number(isoFirst.content[0].text)
-  assert.equal(pidIso, pidMain, '主端与隔离消费者共享同一个 owner 池连接/子进程')
-
-  // 只撤销隔离绑定：隔离立即撤销工具；主端仍有工具且同一子进程存活
-  const bindingIso = state.rows[0].bindings.find(b => b.spaceId === ISO)
-  bindingIso.enabled = false
-  bindingIso.status = 'paused'
-  await waitFor(() => iso.defs.size === 0, 8000)
-  assert.equal(isoConsumer.getState().connectors.find(c => c.server === 'demo')?.code, 'BINDING_PAUSED')
+  assert.equal(isoConsumer.reason,'independent-only');assert.equal(iso.defs.size,0)
+  const normal=await proxy(t,services,registry,NORMAL)
+  await normal.client.syncCatalog()
+  assert.deepEqual([...normal.defs.keys()].sort(),names)
+  const normalFirst=await normal.defs.get('mcp__demo__echo').execute({note:'normal'},{})
+  assert.equal(Number(normalFirst.content[0].text),pidMain,'两条实际传输路径共用同一 owner 子进程')
+  const bindingNormal = state.rows[0].bindings.find(b => b.spaceId === NORMAL)
+  bindingNormal.enabled = false
+  bindingNormal.status = 'paused'
+  await normal.client.syncCatalog()
+  assert.equal(normal.defs.size,0)
+  assert.equal(normal.client.getConnectors().find(c => c.server === 'demo')?.code, 'MANUAL_RECOVERY_REQUIRED')
   const still = await main.defs.get('mcp__demo__echo').execute({}, {})
   assert.equal(Number(still.content[0].text), pidMain)
   assert.equal(exited(pidMain), false)

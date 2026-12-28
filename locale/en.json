@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Workspaces",
-    "description": "Manage isolated workspaces, personal roles, models and MCP, and coordinate tasks and workflows across workspaces."
+    "description": "Separate sessions, models and permissions by project. Share plugins and MCP tools, delegate tasks across workspaces and test changes in Labs."
   },
   "nav": {
     "workspaces": "Workspaces",

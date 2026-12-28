@@ -1,7 +1,7 @@
 /**
  * 全维度工作空间模板端到端验收测试：
  * 1. 将已有空间的全部 12 维配置（含独立 App 设置 YAML 与 .agent-presets 快照）完整存为模板；
- * 2. 套用模板后直接创建新空间（1:1 复刻全部配置 + 独立 App 设置与 Agent 预设）；
+ * 2. 新建时保留独立 App 设置与 Agent 预设；资源以身份引用，不能把包版本或本地路径当模板；
  * 3. 套用模板后对任意字段微调创建（不污染原模板与原空间，且支持取消继承 App 设置）；
  * 4. 分享导出仅保留可移植选项，本地模板继续保留完整设置。
  */
@@ -111,11 +111,15 @@ try {
   const loadedTpl = registry.getTemplate('架构师全量模板')
   assert.ok(loadedTpl)
   assert.equal(capturedApp.exclusivePlugins.length, 2)
-  assert.deepEqual(loadedTpl.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  const references=capturedApp.exclusivePlugins.map(({name,enabled})=>({name,enabled}))
+  assert.deepEqual(loadedTpl.appSettings.exclusivePlugins,references)
+  assert.equal(references.find(x=>x.name==='@demo/disabled').enabled,false)
+  assert.equal(loadedTpl.ledger.autoInit,false)
+  assert.equal(capturedApp.exclusivePlugins.find(x=>x.name==='exclusive-test').spec,'1.2.3')
   assert.deepEqual(loadedTpl.models.spaceCustomProviders, ['provider-a'])
   assert.equal(loadedTpl.keepAlive, true)
   const onlyPlugins = registry.saveTemplate('only-plugins', { appSettings: { exclusivePlugins: capturedApp.exclusivePlugins } })
-  assert.deepEqual(onlyPlugins.appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  assert.deepEqual(onlyPlugins.appSettings.exclusivePlugins,references)
   assert.equal(registry.getTemplate('constructor'), null)
   assert.throws(() => registry.importTemplate({ name: '__proto__' }), /保留键/)
   const namesOnly = registry.saveTemplate('names-only', { appSettings: {
@@ -135,9 +139,19 @@ try {
   const applied = applyTemplateAppSettings({ mainHome, spaceId: spaceB.id, appSettings: loadedTpl.appSettings })
   assert.equal(applied.appliedYaml, true)
   assert.equal(applied.presetsRestored, 1)
-  assert.equal(applied.exclusivePluginsRestored, 2)
+  assert.equal(applied.exclusivePluginsRestored,0,'模板没有已核实的本地包来源，不得凭名称恢复')
   generateSpaceProfile({ space: spaceB, mainHome, createSnapshot: false })
-  assert.deepEqual(readSpaceExclusivePlugins({ mainHome, spaceId: spaceB.id }), capturedApp.exclusivePlugins)
+  assert.deepEqual(readSpaceExclusivePlugins({ mainHome, spaceId: spaceB.id }),[])
+  const pkgB=JSON.parse(fs.readFileSync(path.join(resolveSpaceHome(mainHome,spaceB.id),'profiles','web','package.json'),'utf8'))
+  for (const {name} of references) {
+    assert.equal(Object.hasOwn(pkgB.dependencies||{},name),false)
+    assert.equal(pkgB.dsh.profile.bundles.includes(name),false)
+  }
+  // A separately captured local restore (not a portable template) retains its
+  // explicit package specs and disabled state without downloading anything.
+  const restoredLocal=applyTemplateAppSettings({mainHome,spaceId:spaceB.id,appSettings:{exclusivePlugins:capturedApp.exclusivePlugins}})
+  assert.equal(restoredLocal.exclusivePluginsRestored,2)
+  assert.deepEqual(readSpaceExclusivePlugins({mainHome,spaceId:spaceB.id}),capturedApp.exclusivePlugins)
 
   const spaceBHome = resolveSpaceHome(mainHome, spaceB.id)
   const patchBText = fs.readFileSync(path.join(spaceBHome, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
@@ -155,7 +169,7 @@ try {
   assert.deepEqual(edited.context, { ...spaceB.context, spacePrompt: 'changed' })
   registry.update(spaceB.id, { ledger: { mode: 'shared-primary' } })
   assert.equal(registry.update(spaceB.id, { ledger: { mode: 'isolated-subdir' } }).ledger.customMemoryRoot, spaceB.ledger.customMemoryRoot)
-  console.log('  PASS  套用模板直建空间 1:1 复刻全部 12 维配置与独立 App 设置')
+  console.log('  PASS  新建保留配置与独立 App 设置，模板不锁包版本、不自动安装来源不明的同名包')
 
   console.log('=== [3/5] 路径 B：套用模板后微调部分字段再创建（不污染原模板） ===')
   const spaceC = registry.create({
@@ -195,7 +209,7 @@ try {
     exclusivePlugins: [...capturedApp.exclusivePlugins, { name: 'local-demo', spec: `link:${dirA}` }],
   } })
   assert.equal(withLocal.appSettings,null)
-  assert.deepEqual(registry.getTemplate(tpl.name).appSettings.exclusivePlugins, capturedApp.exclusivePlugins)
+  assert.deepEqual(registry.getTemplate(tpl.name).appSettings.exclusivePlugins,references)
   const linkedDir = path.join(tmpRoot, 'other-data')
   ensureDir(linkedDir)
   writeFileAtomic(path.join(linkedDir, 'outside.txt'), 'unchanged')

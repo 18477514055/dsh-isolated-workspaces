@@ -3,13 +3,16 @@
  * --force only rebuilds a verified patch; it cannot override a failed check.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
+import nodeFs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nativeLanguage, nativeText as t } from '../lib/native-language.js'
 import { patchText } from '../lib/hall/settings.client.js'
 import { REVISION } from '../lib/hall/desktop-patch.js'
 import { asarIntegrity, checkDesktopPatchStatus, checkPath, digest, readAsarHeader, readAsarEntryUtf8, readPatchPlan, sha256File } from '../lib/hall/patch-health.js'
+
+const fs = process.versions.electron ? createRequire(import.meta.url)('original-fs') : nodeFs
 
 export { BEGIN as PATCH_MARKER_START, END as PATCH_MARKER_END, patchMainJsSource, patchPreloadSource, stripPatchedSource } from '../lib/hall/desktop-patch.js'
 export { defaultDesktopPaths, resolvePatchTarget, inspectElectronAsarIntegrityFuse, checkDesktopPatchStatus, readAsarHeader, readAsarEntryUtf8, sha256File } from '../lib/hall/patch-health.js'
@@ -92,7 +95,7 @@ function verify(file, expected) {
 
 // Stage all writes before changing either entry. Keep a byte copy of the
 // previous generation until the manifest and both targets have been verified.
-function commitPatch(plan, restore) {
+function commitPatch(plan, restore, beforeCommit, verifyCommit) {
   const { files, target, stateText, stateFile, backupDir, packageSha256, origDir, backupAsar, clean, generated, revPre, rebasedFromExternal } = plan
   const { mode, targetPath } = target
   const unpacked = mode === 'unpacked'
@@ -127,7 +130,11 @@ function commitPatch(plan, restore) {
     verify(stateFile, stateText ? digest(stateText) : null)
     if (newBackup) {
       if (unpacked) { fs.mkdirSync(origDir); createdOriginals = true }
-      for (const file of files) stage(file.backup, null, copy(file.dest), file.current)
+      for (const [i, file] of files.entries()) {
+        // An exact unpacked v6 tail may have outlived its original manifest.
+        // Store the clean baseline, never a second copy of the broken hook.
+        stage(file.backup, null, file.strip ? write(clean[i]) : copy(file.dest), file.originalSha256)
+      }
     } else if (stateText && !rebasedFromExternal) {
       for (const file of files) {
         if (checkPath(file.backup)) verify(file.backup, file.originalSha256)
@@ -167,6 +174,7 @@ function commitPatch(plan, restore) {
       stage(stateFile, stateText ? digest(stateText) : null, write(text), digest(text))
     }
     if (unpacked) verify(path.join(targetPath, 'package.json'), packageSha256)
+    beforeCommit?.()
     for (const item of pending) {
       verify(item.dest, item.before)
       if (item.before === null) fs.linkSync(item.temp, item.dest) // exclusive: no clobber of earlier backups
@@ -174,6 +182,7 @@ function commitPatch(plan, restore) {
       committed.push(item)
       verify(item.dest, item.after)
     }
+    verifyCommit?.(state)
     return state
   } catch (error) {
     const failures = []
@@ -209,10 +218,11 @@ export function restoreVerifiedPatch(opts) {
 export function applyDesktopPatch(opts = {}) {
   const plan = readPatchPlan(opts)
   const { target: { mode, targetPath }, revision } = plan
-  if (revision === REVISION && !opts.force) {
+  if (revision === REVISION && !plan.legacyTail && !opts.force) {
     return { ok: true, mode, targetPath, [mode === 'asar' ? 'asarPath' : 'appDir']: targetPath, alreadyPatched: true, patchRevision: REVISION }
   }
-  return { ok: true, targetPath, alreadyPatched: false, upgradedFromPrevious: !!revision, ...commitPatch(plan, false) }
+  opts.reviewPlan?.(plan)
+  return { ok: true, targetPath, alreadyPatched: false, upgradedFromPrevious: !!revision, ...commitPatch(plan, false, opts.beforeCommit, opts.verifyCommit) }
 }
 
 // Localize only presentation fields. Patch diagnostics are also used internally

@@ -7,6 +7,8 @@ import test from 'node:test'
 import DoctorPanel from '../lib/hall/doctor.client.js'
 import PrivateEditor from '../lib/hall/private-editor.client.js'
 import OnlineEditor from '../lib/hall/online-editor.client.js'
+import Capabilities from '../lib/hall/capabilities.client.js'
+import {newPolicy} from '../lib/instance-policy.js'
 
 const require = createRequire(import.meta.url)
 const React = require('react')
@@ -19,15 +21,29 @@ function fixture(models = [model], loadLayout) {
   const responses = {
     '/private-assets':({kind,action})=>({ok:true,items:[],kind,action}),
     '/online-assets':({kind,action})=>({ok:true,items:[],kind,action}),
-    '/catalog': { models }, '/main-catalog': { models }, '/spaces': { spaces: [] },
-    '/space-info': { record: {} }, '/context/preview': { knownSessions: ['s1'] },
+    '/catalog': { ok:true, models,templates:[],plugins:[],skills:[],localTools:[],mcp:{servers:[],tools:[]} }, '/main-catalog': { ok:true,models,plugins:[],skills:[],localTools:[] }, '/spaces': { spaces: [] },
+    '/space-info': { record: {id:'ws-a',name:'示例空间'} }, '/context/preview': { knownSessions: ['s1'] },
+    '/resource-center':{ok:true,rows:[],spaces:[]},'/tools/tristate':{ok:true,groups:[]},
+    '/hall/capabilities':{ok:true,sessions:[],rows:[],items:[],counts:{known:0,visible:0,declared:0},computer:{},families:{},named:[],additions:[]},
+    '/workspace-settings':({id,patch})=>{
+      Object.assign(responses['/space-info'].record,patch)
+      return {...snapshot(id),live:true,needsReload:true}
+    },
+  }
+  function snapshot(id){
+    const info=responses['/space-info'], raw=responses['/spaces'].spaces.find(sp=>sp.id===id)||info.record
+    const record={name:info.spaceName||'示例空间',primaryDir:'D:\\project',extraDirs:[],plugins:[],allowedGroups:[],allowedSkills:[],allowedLocalTools:[],sharedPluginData:[],
+      isolationMode:'normal',isolationOptions:{},models:{allowed:[],defaultModel:null,allowSubagentOtherModels:false,subagentAllowedModels:[]},context:{spacePrompt:''},webPort:0,envKeys:[],...raw,id,
+      instancePolicy:newPolicy(raw.instancePolicy||{},raw.isolationMode)}
+    return {ok:true,record,companions:{}}
   }
   const env = {
-    window: { __ModuleLoader__: { load(m) { factory = m.factory } }, confirm: () => true },
+    window: { __ModuleLoader__: { load(m) { factory = m.factory } }, confirm: () => true,addEventListener(){},removeEventListener(){} },
     importPanel: async url=>{
       if (url === '/dsh-isolated-workspaces/hall/layout-prefs.mjs') return loadLayout()
       if (url === '/dsh-isolated-workspaces/hall/private-editor.mjs') return {default:PrivateEditor}
       if (url === '/dsh-isolated-workspaces/hall/online-editor.mjs') return {default:OnlineEditor}
+      if (url === '/dsh-isolated-workspaces/hall/capabilities.mjs') return {default:Capabilities}
       assert.equal(url,'/dsh-isolated-workspaces/hall/doctor.mjs')
       return {default:DoctorPanel}
     },
@@ -35,7 +51,13 @@ function fixture(models = [model], loadLayout) {
     async fetch(url, init) {
       const route = url.slice('/dsh-isolated-workspaces'.length)
       requests.push([route, init.body])
-      if (typeof responses[route]==='function') return Response.json(await responses[route](JSON.parse(init.body)))
+      if (typeof responses[route]==='function') return Response.json(await responses[route](init.body?JSON.parse(init.body):undefined))
+      if(route==='/space-info'){
+        const info=responses[route]
+        return Response.json({ok:true,spaceId:info.record.id||'ws-a',...info})
+      }
+      if(route.startsWith('/workspace-settings?id='))return Response.json(snapshot(decodeURIComponent(route.split('=')[1])))
+      if(route==='/main-catalog'||route==='/catalog')return Response.json({ok:true,...responses[route]})
       return Response.json(responses[route] || { ok: true })
     },
   }
@@ -50,7 +72,17 @@ function fixture(models = [model], loadLayout) {
   const api = factory(require)
   let view
   return { ...api, requests, responses, window: env.window,
-    async mount(Component, props) { await act(async () => { view = create(React.createElement(Component, props)) }) },
+    async mount(Component, props) {
+      if(Component===api.SpaceSettingsPanel)api.store.set({mode:'space'})
+      if(Component===api.WorkspaceHallMain)api.store.set({mode:'main'})
+      await act(async () => { view = create(React.createElement(Component, props)) })
+    },
+    async press(props){const button=view.root.findByProps(props);assert.ok(!button.props.disabled);await act(async()=>{button.props.onClick()})},
+    async change(node,value){assert.ok(node);await act(async()=>{node.props.onChange({target:{value,checked:value}})})},
+    async card(title){
+      const found=view.root.findAllByProps({className:'dshws-card'}).filter(b=>b.findByProps({className:'dshws-card-title'}).children.includes(title))
+      assert.equal(found.length,1,title);await act(async()=>{found[0].props.onClick()})
+    },
     async click(label) {
       const button = view.root.findAllByType('button').find(b => b.children.includes(label) || b.props.className === label)
       assert.ok(button, `Missing button: ${label}`)
@@ -116,18 +148,20 @@ test('empty session cannot reset space; failed save keeps its draft', async t =>
   const f = fixture()
   t.after(f.close)
   await f.mount(f.SpaceSettingsPanel)
+  await f.press({'data-section':'context'})
   await f.click('单对话层（仅本对话）')
   await f.click('撤销本层覆写')
   assert.equal(f.requests.some(([, body]) => body), false)
   await act(async () => f.root().findByType('select').props.onChange({ target: { value: 's1' } }))
   await f.click('＋ 新增注入块')
-  await act(async () => f.root().findByType('textarea').props.onChange({ target: { value: 'draft' } }))
+  const editor=f.root().findAllByType('details').find(n=>n.findAllByType('summary').some(s=>s.children.includes('会话与来源设置')))
+  await act(async () => editor.findByType('textarea').props.onChange({ target: { value: 'draft' } }))
   f.responses['/context/session'] = { ok: false, error: 'write failed' }
   await f.click('确认添加（下轮生效）')
   assert.equal(f.requests.at(-1)[0], '/context/session')
   assert.equal(JSON.parse(f.requests.at(-1)[1]).sessionId, 's1')
   assert.equal(f.store.state.toast.msg, 'write failed')
-  assert.equal(f.root().findByType('textarea').props.value, 'draft')
+  assert.equal(editor.findByType('textarea').props.value, 'draft')
 })
 
 test('busy close asks for confirmation; polling drops archived tabs without scanning catalog', async () => {
@@ -171,14 +205,17 @@ test('all settings sections render; changing section preserves model draft (ledg
   await f.mount(f.SpaceSettingsPanel)
   const navLabels = f.root().findAllByType('button').map(b => b.children.join(''))
   assert.equal(navLabels.includes('项目台账记忆'), false, '空间设置侧栏已移除项目台账记忆页签')
-  await f.click('模型与提供商')
+  await f.click('模型与账号')
   await f.click('全选/反选本组')
-  for (const section of ['插件','技能','工作目录','环境变量','空间详情与状态','MCP 服务器','工具门控','插件配置与数据','轻量工具']) {
-    await f.click(section)
+  for (const section of ['plugins','skills','dirs','environment','overview','mcp','tools','data','local','resources','policy','context','about','transition']) {
+    await f.press({'data-section':section})
     assert.ok(f.root().findAllByType('button').length >= 7)
+    assert.equal(f.root().findByProps({'data-section':section}).props['aria-current'],'page')
   }
-  await f.click('保存轻量工具白名单')
-  await f.click('模型与提供商')
+  assert.ok(!f.requests.some(([route])=>route==='/workspace-settings'))
+  await f.press({'data-ws-save':true})
+  assert.deepEqual(JSON.parse(f.requests.find(([route])=>route==='/workspace-settings')[1]),{id:'ws-a',patch:{models:{allowed:['provider/example'],defaultModel:'provider/example'}}})
+  await f.click('模型与账号')
   assert.match(f.text(), /已选 1/)
 })
 
@@ -190,14 +227,16 @@ for (const mode of ['main', 'space']) {
       await f.mount(mode === 'main' ? f.WorkspaceHallMain : f.SpaceSettingsPanel)
       if (mode === 'main') {
         await f.click('dshws-card')
-        await f.click('下一步 →')
-      } else await f.click('模型与提供商')
+        await f.press({'data-mode':'custom'})
+      }
+      await f.click('模型与账号')
       assert.match(f.text(), models.length ? /Example/ : /未自动探测到模型/)
       assert.doesNotMatch(f.text(), /保存轻量工具白名单/)
       if (mode === 'space') {
         await f.click('轻量工具')
-        assert.match(f.text(), /保存轻量工具白名单/)
-      } else await f.click('下一步 →')
+        assert.ok(f.root().findByProps({'data-private-kind':'local_tool'}))
+        assert.ok(f.root().findByProps({'data-ws-save':true}))
+      } else await f.click('指令与环境')
     })
   }
 }
@@ -219,8 +258,7 @@ test('details view saves template via custom PromptModal (zero window.prompt)', 
   f.responses['/templates/save-from-space'] = { ok: true, template: { name: '我的研发模板' } }
 
   await f.mount(f.WorkspaceHallMain)
-  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  await act(async () => { cards[2].props.onClick() })
+  await f.press({'data-entry-details':'ws-demo1'})
   await f.click('存为模板')
   // 必须渲染自定义输入弹窗，且默认填入「示例空间模板」
   assert.match(f.text(), /将工作空间「示例空间」存为模板/)
@@ -259,31 +297,30 @@ test('create wizard template selector replaces all subsequent steps and supports
 
   await f.mount(f.WorkspaceHallMain)
   await f.click('dshws-card')
+  await f.press({'data-mode':'template'})
   assert.match(f.text(), /全量模板A/)
   // 在模板下拉框中选中「全量模板A」
   const tplSelect = f.root().findAllByType('select')[0]
   await act(async () => { tplSelect.props.onChange({ target: { value: '全量模板A' } }) })
-  assert.match(f.text(), /自动顶替/)
-  assert.match(f.text(), /保存并直接创建/)
-  assert.match(f.text(), /下一步：微调配置/)
+  assert.equal(f.root().findByProps({'data-action':'create-submit'}).props.disabled,false)
+  assert.match(f.text(),/沿用模板的应用设置与预设/)
+  assert.match(f.text(),/另存为模板/)
 
   // 填写名称与主目录，测试套用后微调第 3 步系统指令再创建
-  const inputs = f.root().findAllByType('input')
-  await act(async () => {
-    inputs.find(i => i.props.placeholder && i.props.placeholder.includes('逆向')).props.onChange({ target: { value: '微调空间' } })
-    inputs.find(i => i.props.placeholder && i.props.placeholder.includes('main-repo')).props.onChange({ target: { value: 'D:\\demo' } })
-  })
-  await f.click('下一步：微调配置 →')
-  await f.click('从工具门控导入 (1)')
-  await f.click('导入：MCP-only')
-  const mcpSelector=f.root().find(n=>n.props.title?.startsWith?.('MCP 白名单') && n.props.selected)
+  const inputs = f.root().findAllByType('input').filter(n=>n.props.required)
+  await f.change(inputs[0],'微调空间');await f.change(inputs[1],'D:\\demo')
+  await f.click('资源与工具')
+  assert.match(f.text(),/从工具门控导入 MCP 选择/)
+  await f.click('MCP-only')
+  const mcpSelector=f.root().find(n=>n.props.title==='主端 MCP' && n.props.selected)
   assert.deepEqual([...mcpSelector.props.selected],['mcp:demo'])
   await act(async()=>mcpSelector.findAllByType('button').find(b=>b.children.includes('清空')).props.onClick())
-  await f.click('下一步：微调配置 →')
+  await f.click('指令与环境')
   const promptTa = f.root().findAllByType('textarea')[0]
   assert.equal(promptTa.props.value, '原模板指令')
   await act(async () => { promptTa.props.onChange({ target: { value: '微调后指令' } }) })
-  await f.click('创建并立即进入')
+  await f.press({'data-action':'create-submit'})
+  assert.equal(f.requests.some(([r])=>r==='/spaces/start'),false)
 
   const createReq = f.requests.find(([r]) => r === '/spaces/create')
   assert.ok(createReq, '应发出 /spaces/create 请求')
@@ -292,6 +329,9 @@ test('create wizard template selector replaces all subsequent steps and supports
   assert.equal(body.templateRef, '全量模板A')
   assert.deepEqual(body.allowedGroups,['builtin:filesystem','plugin:*','deny:plugin:demo-plugin'])
   assert.equal(body.experienceMode,'studio')
+  assert.equal(body.instancePolicy.features.roles,true)
+  assert.equal(body.ledger.autoInit,false)
+  assert.deepEqual(body.models,fullTpl.models)
   assert.deepEqual(body.allowedLocalTools, ['my_tool'])
   assert.deepEqual(body.sharedPluginData, ['dsh-prompt-palette'])
   assert.equal(body.guideSkillExtra, '额外技能提示')
@@ -309,15 +349,17 @@ test('standalone create-template wizard saves template without directory', async
 
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 12, '大厅应展示八张功能卡和四张角色卡')
+  assert.equal(cards.length, 10, '默认展开实例列表不再重复提供第二套选择入口')
+  assert.equal(cards[9].props['data-hall-lab'],true)
   assert.ok('data-hall-settings' in cards[7].props)
-  assert.deepEqual(cards.slice(8).map(b=>b.props['data-hall-role']),['create','manage','assign','teams'])
-  await act(async () => { cards[3].props.onClick() })
-  assert.match(f.text(), /创建通用工作空间模板/)
-  const nameInput = f.root().findAllByType('input').find(i => i.props.placeholder && i.props.placeholder.includes('通用研发模板'))
+  assert.ok('data-hall-resources' in cards[8].props)
+  assert.deepEqual(cards.filter(b=>b.props['data-hall-role']).map(b=>b.props['data-hall-role']),['manage'])
+  await f.card('创建工作空间模板')
+  assert.match(f.text(), /创建通用模板/)
+  const nameInput = f.root().findByProps({required:true})
   assert.ok(nameInput, '独立创建模板应显示模板名称输入框且不要求目录')
   await act(async () => { nameInput.props.onChange({ target: { value: '通用研发模板' } }) })
-  await f.click('✓ 保存为通用模板')
+  await f.press({'data-action':'create-submit'})
 
   const saveReq = f.requests.find(([r]) => r === '/templates/save')
   assert.ok(saveReq, '应提交 /templates/save 而非 /spaces/create')
@@ -332,28 +374,33 @@ test('plugin group opt-out and re-enable survive workspace settings refresh',asy
   f.responses['/space-info']={ok:true,record}
   const row={groupId:'plugin:dsh-ledger-memory',kind:'plugin',connected:true,l2Allowed:true,toolCount:23}
   f.responses['/tools/tristate']={ok:true,groups:[row]}
-  f.responses['/space-settings']=({patch})=>{Object.assign(record,patch);row.l2Allowed=!record.allowedGroups.includes('deny:'+row.groupId);return {ok:true}}
+  const save=f.responses['/workspace-settings']
+  f.responses['/workspace-settings']=body=>{const result=save(body);row.l2Allowed=!record.allowedGroups.includes('deny:'+row.groupId);return result}
   await f.mount(f.SpaceSettingsPanel);await f.click('工具门控')
   for(const checked of [false,true]) {
     const box=f.root().findAllByType('label').find(l=>l.findAllByType('span').some(s=>s.children.includes(row.groupId))).findByType('input')
+    assert.equal(box.props.checked,!checked)
     await act(async()=>box.props.onChange({target:{checked}}))
+    assert.equal(record.allowedGroups.includes('deny:'+row.groupId),checked)
+    await f.press({'data-ws-save':true})
     assert.equal(record.allowedGroups.includes('deny:'+row.groupId),!checked)
     assert.ok(record.allowedGroups.includes('mcp:demo') && record.allowedGroups.includes('plugin:*'))
   }
 })
 
-test('classic is the first option and studio choice survives switching between quick and guided creation',async t=>{
+test('independent switches supersede classic/studio; custom choices survive section changes, quick mode starts clean',async t=>{
   const f=fixture();t.after(f.close)
-  await f.mount(f.WorkspaceHallMain);assert.doesNotMatch(f.text(),/个人角色库/)
+  await f.mount(f.WorkspaceHallMain);assert.equal(f.root().findAllByProps({'data-hall-role':'manage'}).length,1)
   await f.click('dshws-card')
-  const choices=()=>f.root().findAllByType('button').filter(b=>b.props['data-experience'])
-  assert.deepEqual(choices().map(b=>[b.props['data-experience'],b.props['aria-pressed']]),[['classic',true],['studio',false]])
-  await act(async()=>choices()[1].props.onClick())
-  const quick = f.root().findAllByType('button').filter(b=>b.props['data-mode']==='quick')
-  assert.equal(quick.length,1)
-  await act(async()=>quick[0].props.onClick());assert.equal(choices()[1].props['aria-pressed'],true)
+  assert.equal(f.root().findAllByType('button').filter(b=>b.props['data-experience']).length,0)
+  await f.press({'data-mode':'custom'});await f.click('运行方式与权限')
+  assert.equal(f.root().findByProps({'data-feature':'roles'}).props.checked,false)
+  await f.change(f.root().findByProps({'data-feature':'roles'}),true)
+  await f.click('指令与环境');await f.click('运行方式与权限')
   assert.equal(f.root().findByProps({'data-feature':'roles'}).props.checked,true)
-  await act(async()=>choices()[0].props.onClick());assert.equal(choices()[0].props['aria-pressed'],true)
+  assert.equal(f.root().findByProps({'data-feature':'flows'}).props.checked,false)
+  await f.click('返回创建方式');await f.press({'data-mode':'quick'})
+  assert.equal(f.root().findAllByType('input').length,2)
   assert.equal(f.requests.filter(([p])=>p==='/roles'||p.startsWith('/studio/')).length,0)
 })
 
@@ -400,13 +447,15 @@ test('hall events approval center renders pending events, history tab, and dispa
   assert.match(f.text(), /监测中心/)
   assert.doesNotMatch(f.text(), /立即前往审批|dshws-event-strip|高级工作台/)
   assert.match(f.text(), /检查更新/)
-  const approvals=f.root().findAllByType('button').filter(n=>n.findAllByType('div').some(d=>d.children.includes('监测中心')))
+  const approvals=f.root().findAllByType('button').filter(n=>n.findAllByType('span').some(d=>d.children.includes('监测中心')))
   assert.equal(approvals.length,1)
   assert.ok(approvals[0].findAllByType('span').some(n=>n.children.includes('1 条待处理')))
-  assert.ok(approvals[0].findAllByType('div').some(n=>n.children.includes(f.responses['/events'].events[0].title)))
+  assert.equal(f.root().findByProps({'data-entry-summary':'fault'}).props.disabled,true)
   await act(async()=>approvals[0].props.onClick())
   assert.match(f.text(), /监测中心/)
   assert.match(f.text(), /主界面救援/)
+  assert.ok(f.text().includes(f.responses['/events'].events[0].title))
+  assert.equal(f.root().findByProps({'data-kind':'approval'}).type,'article')
   await f.click('过往历史记录 (1)')
   assert.match(f.text(), /过往测试变更事件/)
   await f.click('待处理事件 (1)')
@@ -445,14 +494,15 @@ test('select workspace cards show hardware metrics and inline reload/close butto
   f.responses['/spaces/reload'] = { ok: true, runtime: { state: 'running', port: 40002, launchUrl: 'http://127.0.0.1:40002/?token=x' } }
 
   await f.mount(f.WorkspaceHallMain)
-  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  await act(async () => { cards[1].props.onClick() })
+  await f.press({'data-entry-layout':true});await f.press({'data-entry-chooser':true})
   assert.match(f.text(), /内存 218\.5 MB/)
   assert.match(f.text(), /CPU 2\.4%/)
   assert.match(f.text(), /进程 3/)
   assert.match(f.text(), /磁盘 15\.0 MB/)
-  assert.match(f.text(), /↻ 重载/)
-  assert.match(f.text(), /⏹ 关闭/)
+  await f.press({'data-entry-reload':'ws-live'})
+  await f.press({'data-entry-stop':'ws-live'})
+  assert.deepEqual(JSON.parse(f.requests.find(([r])=>r==='/spaces/reload')[1]),{id:'ws-live'})
+  assert.deepEqual(JSON.parse(f.requests.find(([r])=>r==='/spaces/stop')[1]),{id:'ws-live',force:false,immediate:true})
 })
 
 test('space settings models tab supports adding space-exclusive custom provider', async t => {
@@ -462,7 +512,7 @@ test('space settings models tab supports adding space-exclusive custom provider'
   f.responses['/space-providers/save'] = { ok: true, provider: { id: 'my-relay' }, needsReload: true }
 
   await f.mount(f.SpaceSettingsPanel)
-  await f.click('模型与提供商')
+  await f.click('模型与账号')
   assert.match(f.text(), /本空间专属模型提供商/)
   await f.click('＋ 添加空间专属模型提供商')
   const inputs = f.root().findAllByType('input')
@@ -531,9 +581,7 @@ test('hall card #6 DoctorPanel renders old reports without fixes and runs a new 
   }
 
   await f.mount(f.WorkspaceHallMain)
-  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 12)
-  await act(async () => { cards[5].props.onClick() })
+  await f.card('空间体检医生')
   assert.match(f.text(), /空间体检医生/)
   assert.match(f.text(), /1 个白名单插件已在主界面移除/)
   assert.doesNotMatch(f.text(), /修复：清理失效插件|prune_missing_plugins|一键修复/)
@@ -547,32 +595,28 @@ test('hall card #6 DoctorPanel renders old reports without fixes and runs a new 
   assert.doesNotMatch(f.text(), /全部 8 项健康体检通过/)
 })
 
-test('CreateWorkspaceView renders dual-mode selector and collapsible 6-option isolated advanced panel', async t => {
+test('CreateWorkspaceView shows isolated controls and protects credential and physical-copy defaults', async t => {
   const f = fixture()
   t.after(f.close)
   await f.mount(f.WorkspaceHallMain)
   const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
   await act(async () => { cards[0].props.onClick() }) // 打开创建工作空间
-  assert.match(f.text(), /普通模式（默认）/)
-  assert.match(f.text(), /隔离模式/)
-  assert.doesNotMatch(f.text(), /1\. 凭据隔离策略/, '未选隔离模式前不展开高级选项')
-
-  // 切换到隔离模式 -> 出现默认折叠的高级选项入口
-  const isoCard = f.root().findAllByType('button').find(b => b.props?.['data-isolated'] === 'true')
-  assert.ok(isoCard, '应存在隔离模式选择卡片')
-  await act(async () => { isoCard.props.onClick() })
-  assert.match(f.text(), /隔离模式高级选项（折叠）/)
-  assert.doesNotMatch(f.text(), /1\. 凭据隔离策略/, '高级选项默认折叠')
-
-  // 点击展开 -> 6 项开关全部可见
-  await f.click('▸ 隔离模式高级选项（折叠）')
-  const expandedText = f.text()
-  assert.match(expandedText, /1\. 凭据隔离策略/)
-  assert.match(expandedText, /2\. 创建时自动拍一次主界面凭据快照/)
-  assert.match(expandedText, /3\. 彻底物理复制插件、Skills 与轻量工具/)
-  assert.match(expandedText, /4\. 智能冲突避让/)
-  assert.match(expandedText, /5\. 创建时自动继承主界面插件配置与 plugin-data/)
-  assert.match(expandedText, /6\. 管理控制面范围/)
+  await f.press({'data-mode':'custom'})
+  const required=f.root().findAllByType('input').filter(i=>i.props.required)
+  await f.change(required[0],'测试');await f.change(required[1],'D:\\test')
+  await f.click('运行方式与权限')
+  const control=f.root().findAllByType('select')[0]
+  assert.equal(control.props.value,'normal');assert.doesNotMatch(f.text(),/自动避让端口冲突/)
+  await f.change(control,'isolated')
+  assert.match(f.text(),/使用独立副本，不读取主端凭据/)
+  assert.match(f.text(),/自动避让端口冲突/);assert.match(f.text(),/创建时继承主端插件配置/);assert.match(f.text(),/管理控制面/)
+  await f.change(f.root().findAllByType('select')[1],'minimal')
+  f.responses['/spaces/create']={ok:true,space:{id:'ws-new'}}
+  await f.press({'data-action':'create-submit'})
+  const {isolationOptions:opts,isolationMode}=JSON.parse(f.requests.find(([url])=>url==='/spaces/create')[1])
+  assert.equal(isolationMode,'isolated');assert.equal(opts.initialCredentialsSnapshot,false)
+  assert.equal(opts.credentialsPolicy,'isolated-snapshot');assert.equal(opts.physicalCopyAssets,true)
+  assert.equal(opts.smartConflictAvoidance,true);assert.ok(!opts.inheritPluginConfigsOnCreate);assert.equal(opts.controlPlaneScope,'minimal')
 })
 
 test('wizard counts only selectable shared folders and preserves choices across isolated mode without showing them', async t => {
@@ -581,25 +625,22 @@ test('wizard counts only selectable shared folders and preserves choices across 
   f.responses['/catalog'] = { plugins: [{ id: 'private' }, { id: 'bridged' }], bridgeManagedPlugins: ['bridged'] }
   await f.mount(f.WorkspaceHallMain)
   await f.click('dshws-card')
-  await f.click('下一步 →')
-  const shared = () => f.root().find(n => n.props?.title?.startsWith?.('高级：共享主界面') && n.props.selected)
+  await f.press({'data-mode':'custom'});await f.click('资源与工具')
+  const shared = () => f.root().find(n => n.props?.title==='共享主端插件数据目录' && n.props.selected)
   await act(async () => shared().findAllByType('button').find(b => b.children.includes('全选')).props.onClick())
   assert.deepEqual([...shared().props.selected], ['private'])
-  assert.match(f.text(), /高级：共享主界面[^"}]+已选 1 \/ 共 1/)
-  await f.click('← 上一步')
-  await act(async () => f.root().findByProps({ 'data-isolated': 'true' }).props.onClick())
-  await f.click('下一步 →')
-  assert.doesNotMatch(f.text(), /高级：共享主界面/)
-  await f.click('← 上一步')
-  const normal=f.root().findByProps({'data-isolated':'false'})
-  assert.equal(normal.props['data-active'],'false')
-  await act(async () => normal.props.onClick())
-  await f.click('下一步 →')
+  const heading=shared().findAllByType('div').flatMap(node=>node.children.filter(child=>typeof child==='string'&&child.startsWith('共享主端插件数据目录')))
+  assert.deepEqual(heading,['共享主端插件数据目录（已选 1 / 共 1）'])
+  await f.click('运行方式与权限');await f.change(f.root().findAllByType('select')[0],'isolated')
+  await f.click('资源与工具');assert.equal(f.root().findAllByProps({title:'共享主端插件数据目录'}).length,0)
+  await f.click('运行方式与权限')
+  assert.equal(f.root().findAllByType('select')[0].props.value,'isolated')
+  await f.change(f.root().findAllByType('select')[0],'normal');await f.click('资源与工具')
   assert.deepEqual([...shared().props.selected], ['private'])
 })
 
 test('Isolated SpaceSettingsPanel hides shared MCP sync and opens selectable PluginConfigSyncModal', async t => {
-  const f = fixture({ mode: 'space' })
+  const f = fixture()
   t.after(f.close)
   f.responses['/space-info'] = {
     ok: true,
@@ -659,14 +700,13 @@ test('Isolated SpaceSettingsPanel hides shared MCP sync and opens selectable Plu
   assert.doesNotMatch(f.text(), /刷新并同步共享 MCP 池/)
   assert.match(f.text(), /不连接主界面共享 MCP 池/)
 
-  // 切到空间详情与状态 -> 看到独立端口、按需同步插件配置按钮、凭据快照同步按钮
-  await f.click('空间详情与状态')
+  await f.click('维护与诊断')
   assert.match(f.text(), /dsh-opencode-pool → 127\.0\.0\.1:18800/)
-  assert.match(f.text(), /极致文件断连/)
-  assert.match(f.text(), /同步官方 App 设置/)
+  assert.match(f.text(), /仅使用本空间私有凭据/)
+  assert.doesNotMatch(f.text(), /DEEPSEEK_API_KEY|同步官方 App 设置/)
 
   // 打开按需同步插件配置弹窗并提交
-  await f.click('⚙ 从主界面同步插件配置（按需勾选）')
+  await f.click('插件配置与数据');await f.click('选择要导入的配置')
   assert.match(f.text(), /从主界面按需同步插件配置/)
   assert.match(f.text(), /端口 18800 已保护/)
   await f.click('确认同步选中项')
@@ -679,7 +719,7 @@ test('Isolated SpaceSettingsPanel hides shared MCP sync and opens selectable Plu
   assert.equal(body.syncPluginData, true)
 })
 
-const syncEntry = '⚙ 从主界面同步插件配置（按需勾选）'
+const syncEntry = '选择要导入的配置'
 const routeId = 'dsh-int-model-router', promptId = 'dsh-prompt-palette'
 const syncItems = [
   { id: routeId, viaHub: true, hasPluginData: true, dataLabels: ['router/routes.json'] },
@@ -691,7 +731,7 @@ const syncItems = [
 function syncFixture(t, mode = 'normal') {
   const f = fixture()
   t.after(f.close)
-  f.responses['/space-info'] = { record: { isolationMode: mode, plugins: ['dsh-session-hub'] } }
+  f.responses['/space-info'] = { record: { id:'ws-a',isolationMode: mode, plugins: ['dsh-session-axis'] } }
   f.responses['/syncable-plugin-configs'] = { items: syncItems }
   f.responses['/sync-plugin-configs'] = body => ({ syncedDataIds: body.pluginIds, filesCopied: body.pluginIds.length, needsReload: true })
   f.syncBody = () => JSON.parse(f.requests.filter(([r]) => r === '/sync-plugin-configs').at(-1)[1])
@@ -711,7 +751,8 @@ for (const mode of ['normal', 'isolated']) {
     await f.click(syncEntry)
     assert.match(f.text(), /同名设置/)
     assert.match(f.text(), /按文本去重/)
-    assert.match(f.text(), /会话中枢内置/)
+    assert.match(f.text(), /外置会话中枢/)
+    assert.doesNotMatch(f.text(), /会话中枢内置/)
     assert.match(f.text(), /router\/routes\.json/)
     assert.match(f.text(), /prompts\/prompts\.json/)
     assert.equal(f.check('shared').props.disabled, true)
@@ -787,8 +828,8 @@ test('English sync dialog retries failed discovery and keeps empty results non-a
   f.store.set({ lang: 'en' })
   f.responses['/syncable-plugin-configs'] = { ok: false, error: 'offline' }
   await f.mount(f.SpaceSettingsPanel)
-  await f.click('Plugin data & sync')
-  await f.click('⚙ Sync plugin settings from the main app')
+  await f.click('Plugin data')
+  await f.click('Choose settings to import')
   assert.match(f.text(), /Could not load plugin settings: offline/)
   f.responses['/syncable-plugin-configs'] = { items: [] }
   await f.click('Retry')
@@ -808,16 +849,18 @@ test('sharing reports actual links, not selected folders; private data stays syn
   await f.mount(f.SpaceSettingsPanel)
   await f.click('插件配置与数据')
   assert.match(f.text(), /实际已联接：1，未联接：5/)
-  assert.match(f.text(), /共享主界面 plugin-data 的插件列表[^"}]+已选 6 \/ 共 6/)
+  assert.match(f.text(), /共用的插件数据[^"}]+已选 6 \/ 共 6/)
   for (const reason of ['保留本地目录', '非本空间受管联接', '未联接', '不适用', '联接失败']) assert.ok(f.text().includes(reason))
   await f.click(syncEntry)
   assert.equal(f.check(ids[0]).props.disabled, true)
   assert.equal(f.check(ids[1]).props.disabled, false)
   await act(async () => f.action('取消').props.onClick())
   f.responses['/space-info'].sharing = { linked: [ids[0], ids[3]], blocked: blocked.filter(row => row.reason !== 'missing') }
-  await f.click('保存共享数据目录设置')
+  const row=f.root().findAllByType('label').find(l=>l.findAllByType('strong').some(s=>s.children.includes(ids[5])))
+  await f.change(row.findByType('input'),false)
+  await f.press({'data-ws-save':true})
   assert.match(f.text(), /实际已联接：2，未联接：4/)
-  assert.deepEqual(JSON.parse(f.requests.find(([r]) => r === '/space-settings')[1]), { patch: { sharedPluginData: ids } })
+  assert.deepEqual(JSON.parse(f.requests.find(([r]) => r === '/workspace-settings')[1]), { id:'ws-a',patch: { sharedPluginData: ids.slice(0,5) } })
 })
 
 test('normal workspace details in the hall use the selected workspace ID and the scoped sync routes', async t => {
@@ -828,8 +871,7 @@ test('normal workspace details in the hall use the selected workspace ID and the
   f.responses['/spaces/syncable-plugin-configs?id=' + id] = { items: syncItems.slice(0, 2) }
   f.responses['/spaces/sync-plugin-configs'] = { syncedDataIds: [routeId], filesCopied: 1, needsReload: false }
   await f.mount(f.WorkspaceHallMain)
-  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  await act(async () => cards[2].props.onClick())
+  await f.press({'data-entry-details':id});await f.click('插件配置与数据')
   await f.click(syncEntry)
   await f.click('只同步此项')
   const body = f.requests.find(([r]) => r === '/spaces/sync-plugin-configs')[1]
@@ -868,9 +910,7 @@ test('hall card #7 TeamBoardView renders aliases, tasks, global policy and per-s
   f.responses['/team-board/settings/space'] = { ok: true, spaceId: 'ws-a', override: { mode: 'custom', allowDelegation: true } }
 
   await f.mount(f.WorkspaceHallMain)
-  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  assert.equal(cards.length, 12)
-  await act(async () => { cards[6].props.onClick() })
+  await f.card('跨空间团队看板')
   assert.match(f.text(), /跨空间团队看板/)
   assert.match(f.text(), /@后端排查员/)
   assert.match(f.text(), /排查并发锁/)
@@ -933,7 +973,7 @@ test('space quick bar renders builtin preset switcher when external plugin absen
   assert.doesNotMatch(f2.text(), /对话模式|标准模式/, '检测到外部预设切换器插件时必须自动让位不重复渲染')
 })
 
-test('details view applies template overwrite via ApplyTemplateModal and space L2 separates MCP from builtin groups', async t => {
+test('details view previews then applies template deltas and space L2 separates MCP from builtin groups', async t => {
   const f = fixture()
   t.after(f.close)
   f.responses['/spaces'] = {
@@ -961,18 +1001,19 @@ test('details view applies template overwrite via ApplyTemplateModal and space L
       appSettings: { cordisOutsideYaml: '' },
     }],
   }
-  f.responses['/spaces/apply-template'] = { ok: true, templateName: '研发通用模板', needsReload: false }
+  f.responses['/spaces/apply-template'] = body=>body.preview
+    ? {ok:true,preview:true,previewToken:'review-one',added:[{id:'main:plugin:p1',name:'p1',enabled:true}],kept:[],calls:[]}
+    : {ok:true,preview:false,templateName:'研发通用模板',needsReload:false}
 
   await f.mount(f.WorkspaceHallMain)
-  const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-  await act(async () => { cards[2].props.onClick() }) // 进入详情页
-  await f.click('📋 套用模板覆盖设置')
-  assert.match(f.text(), /套用模板覆盖「示例空间」设置/)
+  await f.press({'data-entry-details':'ws-a'})
+  await f.click('增量套用模板')
+  assert.match(f.text(), /核对模板增量/)
+  assert.match(f.text(), /只补接入和调整明确列出的本地开关/)
   assert.match(f.text(), /研发通用模板/)
-  await f.click('确认用模板覆盖设置')
-  const applyReq = f.requests.find(([r]) => r === '/spaces/apply-template')
-  assert.ok(applyReq, '应提交 /spaces/apply-template')
-  assert.equal(JSON.parse(applyReq[1]).templateName, '研发通用模板')
+  await f.click('应用全部增量')
+  const applyReq=f.requests.filter(([r])=>r==='/spaces/apply-template').map(([,v])=>JSON.parse(v))
+  assert.deepEqual(applyReq,[{id:'ws-a',templateName:'研发通用模板',preview:true},{id:'ws-a',templateName:'研发通用模板',previewToken:'review-one',interrupt:false}])
 
   // 空间 L2 面板：明确区分 MCP 服务器白名单 vs 内置与插件工具组白名单，并提示共享池未连通
   const fs2 = fixture()
@@ -1020,7 +1061,7 @@ test('space settings custom provider editor fetches remote models via official d
   f.responses['/space-providers/save'] = { ok: true, provider: { id: 'siliconflow' }, needsReload: true }
 
   await f.mount(f.SpaceSettingsPanel)
-  await f.click('模型与提供商')
+  await f.click('模型与账号')
   await f.click('＋ 添加空间专属模型提供商')
   const inputs = f.root().findAllByType('input')
   const idInput = inputs.find(i => i.props.placeholder === '如 my-relay')
@@ -1087,10 +1128,8 @@ test('monitoring center main app rescue tab shows main failure, logs, plugins an
   f.responses['/main-rescue/restore-backup'] = { ok: true, message: '已恢复备份' }
 
   await f.mount(f.WorkspaceHallMain)
-  const monBtn = f.root().findAllByType('button').find(n => n.findAllByType('div').some(d => d.children.includes('监测中心')))
-  assert.ok(Boolean(monBtn), '应渲染监测中心入口卡片')
-  await act(async () => monBtn.props.onClick())
-  await f.click('前往主界面救援')
+  await f.card('监测中心')
+  await f.press({'data-monitor-action':'open-main-rescue'})
   const txt = f.text()
   assert.equal(txt.includes('Host boot error'), true)
   assert.equal(txt.includes('suspect-plugin'), true)

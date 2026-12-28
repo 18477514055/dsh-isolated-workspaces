@@ -236,8 +236,13 @@ test('cold native hall, two live views and real sidebar geometry survive main st
   await a.invoke('hall', 237)
   assert.deepEqual(hall.bounds, { x: 237, y: 0, width: 963, height: 820 })
   assert.equal(wc.messages.find(([key]) => key.endsWith(':navigate'))[1].nativeSidebar, true)
+  await a.invoke('sidebar-width',352)
+  assert.deepEqual(hall.bounds,{x:352,y:0,width:848,height:820})
+  await assert.rejects(a.invoke('sidebar-width',999))
+  await assert.rejects(wc.invoke('sidebar-width',300))
   await wc.invoke('open', 'ws-b')
   const b = views[2].webContents
+  assert.equal((await a.invoke('sidebar-width',277)).ok,false)
   assert.deepEqual(await desktop.inspectQuit(), { activeTasks: true, scheduledTasks: true })
   await b.invoke('reload', 'ws-b')
   assert.deepEqual(wc.messages.at(-1), ['dsh-workspaces:request-reload', 'ws-b'])

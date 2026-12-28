@@ -1,7 +1,7 @@
 {
   "name": "dsh-isolated-workspaces",
-  "version": "1.8.0",
-  "description": "DeepSeek Harness 多工作空间、个人角色与跨空间协作 / Isolated workspaces, reusable roles, workflows and team coordination for DeepSeek Harness (中文 / English)",
+  "version": "2.0.0",
+  "description": "DeepSeek Harness 多工作空间、跨空间委派与实验室 / Manage isolated workspaces, share MCP tools, delegate tasks and test custom agent runtimes in DeepSeek Harness.",
   "type": "module",
   "main": "lib/index.js",
   "author": "zjh18477514055",
@@ -32,7 +32,7 @@
     "locale",
     "tools",
     "!tools/*-panel.inc",
-    "vendor",
+    "vendor/hall-react",
     "docs/studio-*.md",
     "docs/hall-*.md",
     "cordis.patch.yml",
@@ -42,6 +42,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "test:fixtures": "node tests/fetch-public-fixtures.mjs",
     "test:desktop": "node tests/desktop-suite.mjs",
     "test:hall": "node --test --test-concurrency=1 tests/hall-*.mjs",
     "test:panels": "node --test --test-concurrency=1 tests/client-panels.mjs tests/role-panels.mjs tests/i18n.mjs tests/hub-language.mjs tests/tray-language.mjs tests/share-privacy.mjs tests/rc5-branches.mjs",
@@ -91,10 +92,17 @@
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
-    "workspace",
-    "workspaces",
-    "isolation",
-    "sandbox",
-    "mcp"
+    "multi-workspace",
+    "workspace-isolation",
+    "agent-orchestration",
+    "multi-agent",
+    "task-delegation",
+    "agent-runtime",
+    "mcp",
+    "model-context-protocol",
+    "plugin-management",
+    "resource-sharing",
+    "workflow-automation",
+    "labs"
   ]
 }

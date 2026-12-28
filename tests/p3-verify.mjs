@@ -5,11 +5,7 @@
  *    - 单对话独立层（按 sessionId 持久化、自定义块增删改、自动来源块开关禁用与内存覆写不改原文件）；
  *    - 严守 P0-04：禁用已入账 system section 时保留条目并置 text: ''；
  *    - 完整预览 + Token 估算；
- * 2. 项目台账双轨融合：
- *    - 外置未安装时自动激活内置 `vendor/ledger`（1.8.1）并挂接第 0 判据 `registerRootProvider`；
- *    - 屏蔽附加目录自带 `.dsh-ledger.json` 的干扰（锁死主目录）；
- *    - 同主目录建两个空间，分别验证共享台账模式与 `isolated-subdir` 独立台账子目录完全物理分家；
- *    - V3/V4 一键初始化 + 已有台账无损接管 + 详情页台账概览读取。
+ * 2. 台账归属由外置插件决定：旧 V3/V4、独立子目录与附加目录均不被桥接修改。
  */
 
 import assert from 'node:assert/strict'
@@ -27,6 +23,7 @@ import {
   resolveSpaceLedgerRoot,
 } from '../lib/ledger-bridge.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
+import {installFixture,LEDGER} from './companion-fixture.mjs'
 
 const rootTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-p3-verify-'))
 const mainHome = path.join(rootTmp, 'main-home')
@@ -163,48 +160,24 @@ try {
   engine.dispose()
   console.log('✓ [1/3] 两层可编辑上下文引擎实测全部通过')
 
-  console.log('=== [2/3] 实测同主目录多空间台账初始化、V3/V4 分家与概览读取 ===')
-  const initMain = ensureSpaceLedgerInitialized(spaceMain)
-  assert.equal(initMain.ok, true)
-  assert.equal(initMain.action, 'initialized')
-  assert.equal(initMain.protocolVersion, 3)
-
-  // 二次初始化必须无损接管复用（绝不覆盖）
-  const initMainAgain = ensureSpaceLedgerInitialized(spaceMain)
-  assert.equal(initMainAgain.action, 'reused')
-
-  // 同主目录第二个空间选择 isolated-subdir + V4 -> 独立分家，不与主空间冲突！
-  const initAudit = ensureSpaceLedgerInitialized(spaceAudit)
-  assert.equal(initAudit.ok, true)
-  assert.equal(initAudit.action, 'initialized')
-  assert.equal(initAudit.protocolVersion, 4)
-  assert.notEqual(resolveSpaceLedgerRoot(spaceMain), resolveSpaceLedgerRoot(spaceAudit), '同主目录选独立子目录时两个空间台账根必须完全分离')
-
-  const sumMain = readSpaceLedgerSummary(spaceMain)
-  const sumAudit = readSpaceLedgerSummary(spaceAudit)
-  assert.equal(sumMain.initialized, true)
-  assert.equal(sumMain.protocolVersion, 3)
-  assert.ok(sumMain.activeLines > 0)
-  assert.equal(sumAudit.initialized, true)
-  assert.equal(sumAudit.protocolVersion, 4)
-  console.log('✓ [2/3] 同主目录多空间 V3/V4 台账分家与概览读取实测全部通过')
-
-  console.log('=== [3/3] 实测内置 vendor/ledger 双轨融合 + 第 0 判据压制附加目录干扰 ===')
-  const bridge = await mountSpaceLedgerBridge({
-    ctx: mockCtx,
-    getSpaceRecord: () => spaceMain,
-  })
-  assert.equal(bridge.mode, 'builtin-vendor', '未装外部台账插件时必须激活内置 vendor/ledger 兜底')
-  assert.ok(bridge.vendorVersion, '应读取到 vendor/ledger 版本号')
-  assert.equal(typeof bridge.resolveProjectRoot, 'function')
-
-  // 关键防串台验证：即使会话 cwd 传的是自带 .dsh-ledger.json 的附加目录 dirExtra，第 0 判据也必须牢牢锁回空间主目录 dirPrimary！
-  const resolvedRoot = bridge.resolveProjectRoot('session-A', dirExtra)
-  assert.equal(resolvedRoot, path.resolve(spaceMain.primaryDir), '第 0 判据必须压过附加目录自带的 .dsh-ledger.json！')
-  bridge.dispose()
-  console.log(`✓ [3/3] 内置 vendor/ledger (${bridge.vendorVersion}) 双轨融合与第 0 判据实测全部通过`)
-
-  console.log('\n🎉 P3 两层上下文引擎与项目台账双轨融合 3/3 项端到端实测全部 PASS！')
+  const before=fs.readdirSync(dirPrimary)
+  for(const rec of [spaceMain,spaceAudit]) {
+    assert.equal(ensureSpaceLedgerInitialized(rec).ok,false)
+    assert.equal(resolveSpaceLedgerRoot(rec),null)
+    assert.equal(readSpaceLedgerSummary(rec).unavailable,true)
+  }
+  assert.deepEqual(fs.readdirSync(dirPrimary),before)
+  console.log('✓ [2/3] 未指定项目根、未初始化或覆盖独立记忆')
+  const home=path.join(mainHome,'workspaces',spaceMain.id)
+  const opts={spaceHome:home,selection:'external',ctx:{get:k=>k==='loader'?{entries:()=>[{name:LEDGER,fiber:{state:2,uid:1}}]}:null}}
+  const bridge=await mountSpaceLedgerBridge(opts)
+  assert.equal(bridge.status,'missing');assert.equal(bridge.resolveProjectRoot,undefined)
+  installFixture(home,'ledger')
+  fs.writeFileSync(path.join(home,'profiles/web/package.json'),JSON.stringify({dsh:{profile:{bundles:[LEDGER]}}}))
+  assert.equal(bridge.status,'ready');bridge.dispose()
+  assert.equal(fs.readFileSync(path.join(dirExtra,'.dsh-ledger.json'),'utf8'),'{"protocolVersion":3,"active":"EVIL.md"}\n')
+  assert.deepEqual(fs.readdirSync(dirPrimary),before)
+  console.log('✓ [3/3] 外置台账装配状态与附加目录保全')
 } finally {
   safeRemoveDir(rootTmp)
 }

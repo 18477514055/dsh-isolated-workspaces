@@ -37,7 +37,7 @@ function fixture(t) {
   return {mainHome,main,ai,a,b,c,d,local,agents,commands,startup,original,hooks,called,policy}
 }
 
-test('pre-upgrade schema, enriched wizard, partial assignment, permissions, list projection',async t=>{
+test('pre-upgrade schema, enriched instructions, shared visibility and local-only projection',async t=>{
   const {mainHome,main,a,b,c,d,ai,local}=fixture(t)
   const root=workspacesDataRoot(mainHome);fs.mkdirSync(root,{recursive:true})
   fs.writeFileSync(path.join(root,'personal-roles.json'),JSON.stringify({schema:1,revision:7,roles:[],disabled:[b.id]}))
@@ -47,58 +47,61 @@ test('pre-upgrade schema, enriched wizard, partial assignment, permissions, list
     spaceIds:[a.id,b.id,c.id,d.id,'missing'],overrides:{[a.id]:{prompt:'仅甲'},[b.id]:{prompt:'仅乙'}}}
   const draft=await ai('draft',{role:r})
   assert.match(draft.prompt,/本体经验/);assert.match(draft.prompt,/交叉验证/);assert.equal((await main.dispatch()).revision,7)
-  assert.equal(draft.recipe.base,'standard');assert.equal(draft.recipe.tools.missing,'resident');assert.equal(draft.recipe.prompt,r.presetDraft)
-  const result=await ai('create',{role:r,defaultSpaceIds:[a.id,c.id]})
+  assert.equal(draft.recipe,undefined);assert.doesNotMatch(draft.prompt,/builtin:shell|unknown\/model|附加指令/)
+  await assert.rejects(ai('create',{role:r,defaultSpaceIds:[a.id,c.id]}),/不设置默认角色/)
+  const result=await ai('create',{role:r})
   assert.deepEqual(result.role.spaceIds,[a.id]);assert.equal(result.revision,8)
-  for (const id of [a.id,b.id,c.id,d.id,'missing']) assert.ok(result.pending.some(x=>x.spaceId===id),id)
+  assert.equal(result.role.allSpaces,true);assert.deepEqual(result.pending,[])
+  for (const id of [b.id,c.id,d.id,'missing']) assert.ok(!result.role.spaceIds.includes(id),id)
   assert.deepEqual(a.allowedGroups,['builtin:core']);assert.equal(c.experienceMode,'classic')
   const data=await local.dispatch()
-  assert.equal(data.spaces[0].defaultRoleId,result.roleId);assert.equal(data.spaces.length,1)
+  assert.equal(data.spaces[0].defaultRoleId,undefined);assert.equal(data.spaces.length,1)
   assert(!JSON.stringify(data).includes('仅乙'));assert(!data.teams && !data.drafts && !data.archivedRoles)
   await assert.rejects(local.dispatch({action:'save',role:{name:'非法'},team:{},revision:8}),/大厅/)
   await assert.rejects(local.dispatch({action:'archive',roleId:result.roleId,revision:8}),/大厅/)
   await assert.rejects(ai('assign',{roleId:result.roleId,spaceIds:[a.id]},7),/刷新/)
-  await assert.rejects(ai('roster',{spaceId:c.id,defaultRoleId:result.roleId},8),/简洁/)
+  await assert.rejects(ai('roster',{spaceId:c.id,defaultRoleId:result.roleId},8),/未启用角色/)
   assert.equal((await main.dispatch()).revision,8)
 })
 
-test('copy, assign, scoped roster order, defaults, archive/restore and pinned old versions',async t=>{
+test('copy, assign, scoped roster order, no defaults, archive/restore and retained identities',async t=>{
   const {a,b,ai,local,commands}=fixture(t)
-  const original=await ai('create',{role:{name:'One',prompt:'old',spaceIds:[a.id],overrides:{[a.id]:{prompt:'override'}}},defaultSpaceIds:[a.id]})
-  await commands.create({id:'bound'})
+  const original=await ai('create',{role:{name:'One',prompt:'old',spaceIds:[a.id],overrides:{[a.id]:{prompt:'override'}}}})
+  await commands.create({id:'bound'});assert.equal(local.prompt('bound'),'');await local.select('bound',original.roleId)
   const copy=await ai('copy',{roleId:original.roleId},1)
-  assert.deepEqual(copy.role.spaceIds,[]);assert.deepEqual(copy.role.overrides,{})
+  assert.deepEqual(copy.role.spaceIds,[a.id,b.id]);assert.deepEqual(copy.role.overrides,{})
   await ai('assign',{roleId:copy.roleId,spaceIds:[a.id,b.id]},2)
-  await ai('roster',{spaceId:a.id,defaultRoleId:original.roleId,roleOrder:[copy.roleId,original.roleId]},3)
+  await ai('roster',{spaceId:a.id,roleOrder:[copy.roleId,original.roleId]},3)
   assert.deepEqual((await local.dispatch()).roles.map(r=>r.id),[copy.roleId,original.roleId])
   await ai('archive',{roleId:original.roleId},4)
   const list=await local.dispatch({sessionId:'bound'})
-  assert(list.session.withdrawn);assert.match(local.prompt('bound'),/override/);assert.equal(list.spaces[0].defaultRoleId,'')
+  assert(list.withdrawn);assert.equal(local.prompt('bound'),'');assert.equal(list.spaces[0].defaultRoleId,undefined)
   await commands.create({id:'empty'});assert.equal(local.prompt('empty'),'')
   await ai('restore',{roleId:original.roleId},5)
-  assert.equal((await local.dispatch()).spaces[0].defaultRoleId,'')
-  await ai('roster',{spaceId:a.id,defaultRoleId:original.roleId},6)
-  await ai('assign',{roleId:original.roleId,spaceIds:[]},7)
-  assert.equal((await local.dispatch()).spaces[0].defaultRoleId,'')
+  assert.match(local.prompt('bound'),/override/)
+  await assert.rejects(ai('roster',{spaceId:a.id,defaultRoleId:original.roleId},6),/不设置默认角色/)
+  await ai('assign',{roleId:original.roleId,spaceIds:[]},6)
+  assert.equal(local.prompt('bound'),'');assert.equal((await local.dispatch()).spaces[0].defaultRoleId,undefined)
 })
 
 test('native startup, explicit no role and preset, overlapping delegation, resume, fork, pause, dispose',async t=>{
   const {a,ai,local,commands,agents,startup,original,hooks,called}=fixture(t)
-  const {roleId}=await ai('create',{role:{name:'One',prompt:'v1',presetId:'minimal'},defaultSpaceIds:[a.id]})
+  const {roleId}=await ai('create',{role:{name:'One',prompt:'v1',presetId:'minimal'}})
   await Promise.all([commands.create({id:'one'}),commands.create({id:'manual',agentPreset:'standard'}),
     local.withoutAuto(()=>commands.create({id:'explicit'})),startup('resume',{},'resume'),startup('sub',{origin:'subagent'}),startup('unresolved',{isSeeded:true})])
-  assert.deepEqual(called,[['one','minimal']]);assert.match(local.prompt('one'),/v1/);assert.match(local.prompt('manual'),/v1/)
+  assert.deepEqual(called,[]);assert.equal(local.prompt('one'),'');assert.equal(local.prompt('manual'),'')
   for(const id of ['resume','explicit','sub','unresolved']) assert.equal(local.prompt(id),'')
-  await hooks.get('agent/created')({source:'startup',agent:agents.get('explicit')});assert.equal(local.prompt('explicit'),'')
+  assert.equal(hooks.has('agent/created'),false);assert.equal(agents.get('manual').preset,'standard')
+  await local.select('one',roleId);await startup('one',{},'resume');assert.match(local.prompt('one'),/v1/)
   await local.select('explicit','');assert.equal(await local.applyDefault('explicit'),null)
   await ai('edit',{role:{id:roleId,prompt:'v2'}},1)
   await Promise.all([commands.fork({sessionId:'one',id:'two'}),commands.fork({sessionId:'explicit',id:'none'})])
-  assert.match(local.prompt('two'),/v1/);assert.equal(local.prompt('none'),'')
-  await commands.create({id:'new'});assert.match(local.prompt('new'),/v2/)
+  assert.equal(local.prompt('two'),'');assert.equal(local.prompt('none'),'')
+  await commands.create({id:'new'});assert.equal(local.prompt('new'),'');assert.match(local.prompt('one'),/v2/)
   a.experienceMode='classic';assert.equal(local.prompt('two'),'');assert.equal(local.getRolePolicy('one'),null)
   await commands.create({id:'simple'});await commands.fork({sessionId:'two',id:'paused'})
   assert.equal((await local.dispatch()).enabled,false)
-  a.experienceMode='studio';assert.match(local.prompt('paused'),/v1/);assert.equal(local.prompt('simple'),'')
+  a.experienceMode='studio';assert.equal(local.prompt('paused'),'');assert.match(local.prompt('one'),/v2/);assert.equal(local.prompt('simple'),'')
   local.dispose();assert.equal(commands.fork,original);assert.equal(hooks.size,0)
 })
 
@@ -119,19 +122,20 @@ test('team plans validate graph, assignments and revisions; AI drafts cannot cha
   assert.deepEqual((await main.dispatch()).teams,[])
 })
 
-test('unsafe links and credential-like fields are rejected; interrupted default is visible',async t=>{
+test('unsafe links and credential-like fields are rejected; no automatic writes on creation',async t=>{
   const {mainHome,local,ai,a,policy,commands}=fixture(t)
   await assert.rejects(ai('create',{role:{name:'One',experience:'password: mock-value'}}),/凭据/)
-  await ai('create',{role:{name:'One'},defaultSpaceIds:[a.id]})
+  const {roleId}=await ai('create',{role:{name:'One',prompt:'Check'}})
   const other=path.join(mainHome,'redirected');fs.mkdirSync(other)
   fs.mkdirSync(policy.spaceHome,{recursive:true})
   const link=path.join(policy.spaceHome,'role-bindings')
   fs.symlinkSync(other,link,process.platform==='win32'?'junction':'dir')
   await commands.create({id:'test'})
+  await assert.rejects(local.select('test',roleId),/链接/)
   assert.deepEqual(fs.readdirSync(other),[])
   fs.unlinkSync(link)
   const info=await local.dispatch({sessionId:'test'})
-  assert.match(info.roleNotice,/未完成/);assert.equal(info.session,null)
+  assert.equal(info.roleNotice,undefined);assert.equal(info.session,null)
   assert.equal(info.revision,1)
 })
 
@@ -140,19 +144,25 @@ test('delegation route suppresses native selection before explicit choices, skip
   let sequence=0
   const sent=[]
   const ctx={agents,sessionController:{create:req=>commands.create({...req,id:`id${++sequence}`}),
-    fork:req=>commands.fork({...req,id:`id${++sequence}`}),state:()=>({cursor:1}),prompt:({sessionId})=>sent.push(local.prompt(sessionId))}}
+    fork:req=>commands.fork({...req,id:`id${++sequence}`}),state:()=>({cursor:1}),prompt:({sessionId,requestId,content})=>{
+      const turn=sent.length+1
+      sent.push(local.prompt(sessionId,'stub',{signal:new AbortController().signal,turn,messages:[{role:'user',source:{kind:'user',rpcId:requestId},content}]}))
+      return {accepted:true}
+    }}}
   const run=async (body,operation='run')=>{
     const result=await handleSpaceDelegateRoute({route:'/internal/delegate/'+operation,method:'POST',body:{mode:'async',prompt:'stub',...body},ctx,policy,roles:local})
     assert.equal(result.body.ok,true,result.body.error);return result.body
   }
-  const {roleId}=await ai('create',{role:{name:'One',prompt:'v1',presetId:'minimal'},defaultSpaceIds:[a.id]})
-  const original=await run({});assert.equal(original.roleApplied.roleId,roleId)
+  const {roleId}=await ai('create',{role:{name:'One',prompt:'v1',presetId:'minimal'}})
+  const original=await run({roleId});assert.equal(original.roleApplied.roleId,roleId);assert.match(sent[0],/v1/)
+  assert.equal(local.prompt(original.sessionId),'');await local.select(original.sessionId,roleId)
   await run({roleId:''});await run({skipDefaultRole:true})
-  assert.deepEqual(called,[[original.sessionId,'minimal']]);assert.deepEqual(sent.slice(-2),['',''])
-  await ai('create',{role:{name:'Two',prompt:'v2'},defaultSpaceIds:[a.id]})
+  assert.deepEqual(called,[]);assert.deepEqual(sent.slice(-2),['',''])
+  const second=await ai('create',{role:{name:'Two',prompt:'v2'}})
   await run({sessionId:original.sessionId});assert.match(sent.at(-1),/v1/)
-  await run({forkFromSessionId:original.sessionId});assert.match(sent.at(-1),/v1/)
+  await run({forkFromSessionId:original.sessionId});assert.equal(sent.at(-1),'')
   const branch=await run({action:'fork',sessionId:original.sessionId},'session-op')
-  assert.match(local.prompt(branch.sessionId),/v1/)
-  await run({});assert.match(sent.at(-1),/v2/)
+  assert.equal(local.prompt(branch.sessionId),'')
+  await run({});assert.equal(sent.at(-1),'')
+  await run({forkFromSessionId:original.sessionId,roleId:second.roleId});assert.match(sent.at(-1),/v2/)
 })

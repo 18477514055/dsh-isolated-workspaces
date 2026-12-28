@@ -5,8 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse } from 'yaml'
 import { WorkspaceRegistry } from '../lib/registry.js'
+import { createIsolationPlans } from '../lib/isolation-plan.js'
+import { SpaceHostManager } from '../lib/host-manager.js'
 import { safeRemoveDir } from '../lib/fs-utils.js'
-import { applyTemplateConfigurationToSpace, collectMainConfiguredMcpServers, computeSyncedOfficialSpaceModels,
+import { applyTemplateConfigurationToSpace, applyTemplateAppSettings, collectMainConfiguredMcpServers, computeSyncedOfficialSpaceModels,
   generateSpaceProfile, listSpaceSnapshots, migrateSpaceIsolationMode, patchSpaceAppSetting, getSpaceProviderKeyStatuses, setSpaceProviderApiKey,
   readSpaceDirectMcpServers, resetSpaceAppSettings, rollbackSpaceSnapshot, saveProfileSnapshot,
   syncAppSettingsFromMain, syncPluginConfigsFromMain } from '../lib/generator.js'
@@ -24,6 +26,8 @@ function setup(t, extra = {}) {
   const installAnchor = path.join(mainHome,'package.json'), source = path.join(desktop,'cordis.patch.yml')
   put(installAnchor, {}); fs.mkdirSync(primaryDir)
   put(path.join(desktop,'package.json'), {dependencies:{demo:'1'},dsh:{profile:{bundles:['demo']}}})
+  put(path.join(desktop,'node_modules/demo/package.json'),{name:'demo',version:'1.0.0',main:'index.js'})
+  put(path.join(desktop,'node_modules/demo/index.js'),'module.exports = {}\n')
   put(source, '- id: locale\n  config: {preference: en}\n')
   const registry = new WorkspaceRegistry({mainHome})
   const space = registry.create({name:'fixture',primaryDir,plugins:['demo'],isolationOptions:{initialCredentialsSnapshot:false},...extra})
@@ -74,20 +78,36 @@ test('package extensions and explicitly disabled selected plugins survive normal
   boot();assert.ok(json(pkg).dsh.profile.bundles.includes('demo'))
 })
 
-test('full and migration import only portable data, nested private fields and source remain intact',t=>{
-  const {mainHome,home,opts}=setup(t,{sharedPluginData:['demo']})
+test('full and migration import only portable data; same-mode rollback succeeds, cross-mode restore is rejected',async t=>{
+  const {mainHome,home,opts,registry,manifest}=setup(t,{sharedPluginData:['demo']})
   const src=path.join(mainHome,'plugin-data/demo'), dest=path.join(home,'plugin-data/demo')
   const map={'settings.json':{ui:{font:14}},'config.json':{oauth:{access_token:'fixture'}},'preferences.json':{providerApiKey:'fixture'},'accounts.json':{private:true},'logs/history.txt':'private'}
   for(const [rel,data] of Object.entries(map))put(path.join(src,rel),data)
-  const mig=migrateSpaceIsolationMode({...opts,toMode:'isolated'})
-  assert.deepEqual(mig.detachedSharedData.copied,['demo'])
+  const plans=createIsolationPlans({mainHome,registry,installAnchor:opts.installAnchor,hostManager:new SpaceHostManager({registry})})
+  t.after(()=>plans.dispose())
+  const actor={id:'main',human:true,hall:true},spaceId=opts.spaceId
+  const review=await plans.run({action:'preview',spaceId,isolationMode:'isolated'},actor)
+  assert.equal(review.state,'preview',review.error)
+  assert.ok(fs.lstatSync(dest).isSymbolicLink())
+  const mig=await plans.run({action:'commit',spaceId,planId:review.planId,accounts:[]},actor)
+  assert.equal(mig.state,'done',mig.reason||mig.error)
+  const space=registry.get(spaceId)
+  assert.equal(space.isolationMode,'isolated');assert.equal(json(manifest).isolationMode,space.isolationMode)
+  assert.equal(fs.lstatSync(dest).isSymbolicLink(),false)
+  assert.deepEqual(json(path.join(dest,'settings.json')),map['settings.json'])
   assert.deepEqual(fs.readdirSync(dest),['settings.json'])
   put(path.join(dest,'settings.json'),{ui:{local:true,font:12}})
-  const sync=syncPluginConfigsFromMain({...opts,mode:'full',pluginIds:['demo']})
+  const sync=syncPluginConfigsFromMain({...opts,space,mode:'full',pluginIds:['demo']})
   assert.equal(sync.mode,'settings');assert.equal(sync.requestedMode,'full')
   assert.deepEqual(fs.readdirSync(dest),['settings.json'])
   assert.deepEqual(json(path.join(dest,'settings.json')),{ui:{local:true,font:14}})
-  assert.ok(rollbackSpaceSnapshot(mainHome,opts.spaceId,sync.snapshotId).ok)
+  const blocked=rollbackSpaceSnapshot(mainHome,spaceId,mig.snapshot)
+  assert.equal(blocked.ok,false);assert.match(blocked.reason,/另一运行模式|Switch modes/)
+  assert.equal(json(manifest).isolationMode,'isolated')
+  assert.deepEqual(json(path.join(dest,'settings.json')),{ui:{local:true,font:14}})
+  const rollback=rollbackSpaceSnapshot(mainHome,spaceId,sync.snapshotId)
+  assert.equal(rollback.ok,true,rollback.reason)
+  assert.equal(rollback.restoredFrom,sync.snapshotId)
   assert.deepEqual(json(path.join(dest,'settings.json')),{ui:{local:true,font:12}})
   assert.deepEqual(json(path.join(src,'config.json')),map['config.json'])
 })
@@ -102,12 +122,19 @@ test('snapshots verify all profile hashes before restoring a single byte, includ
   }
 })
 
-test('bad template fails before registry and profile changes; private MCP survives app reset',t=>{
+test('delta never imports template YAML; new-profile restore rejects malformed YAML; private MCP survives app reset',async t=>{
   const {mainHome,registry,space,opts,files,patch}=setup(t)
   fs.appendFileSync(patch,'\n- id: mcp-manager\n  config: { servers: { mine: {command: mine} } }\n- id: locale\n  config: {preference: de}\n- id: demo\n  config: {private: yes}\n')
-  registry.saveTemplate('bad',{plugins:[],appSettings:{cordisOutsideYaml:'- id: ['}})
+  const bad=registry.saveTemplate('bad',{plugins:[],isolationMode:'isolated',appSettings:{cordisOutsideYaml:'- id: ['}})
   const before=files.map(read)
-  assert.throws(()=>applyTemplateConfigurationToSpace({...opts,registry,templateName:'bad'}))
+  assert.throws(()=>applyTemplateAppSettings({...opts,appSettings:bad.appSettings}))
+  const request={...opts,registry,templateName:'bad',applyAppSettings:true}
+  const preview=await applyTemplateConfigurationToSpace(request)
+  assert.equal(preview.preview,true);assert.ok(preview.previewToken)
+  assert.deepEqual(files.map(read),before)
+  const applied=await applyTemplateConfigurationToSpace({...request,previewToken:preview.previewToken})
+  assert.equal(applied.preview,false);assert.equal(applied.modeMigrated,false);assert.equal(applied.appSettingsApplied,false)
+  assert.deepEqual(applied.space.plugins,['demo'])
   assert.deepEqual(registry.get(space.id),space);assert.deepEqual(files.map(read),before)
   resetSpaceAppSettings({mainHome,space})
   assert.equal(readSpaceDirectMcpServers(opts).mine.command,'mine');assert.doesNotMatch(read(patch),/id: locale/)

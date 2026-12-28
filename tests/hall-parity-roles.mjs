@@ -106,47 +106,48 @@ async function roles(t) {
   const agents=new Map(['source','child','other'].map(id=>[id,{session:{id},status:'idle',model:{current:()=>null,select:x=>calls.push(x)}}]))
   const policy={spaceId:rec.id,spaceHome:path.join(mainHome,'workspaces',rec.id),getSpaceRecord:()=>rec}
   const presets={readSessionPresetState:()=>({current:'standard'}),switchSessionPreset:(_,p)=>{calls.push(p);return {ok:true}}}
-  const ctx={get:k=>k==='agents'?agents:null}
+  const controller={}
+  const ctx={get:k=>k==='agents'?agents:k==='sessionController'?controller:null}
   const toolGate={buildTriStateView:()=>({groups:[{groupId:'builtin:shell',connected:true,tools:['pwsh']}]})}
   const local=createRoles({mainHome,policy,ctx,presets,toolGate})
   t.after(()=>local.dispose())
-  const {roleId}=await main.dispatch({action:'create',role:{name:'Reviewer',presetId:'minimal',modelPreference:'p/m',requiredGroups:['builtin:shell']},defaultSpaceIds:[rec.id]})
-  return {mainHome,main,local,rec,calls,agents,presets,roleId,policy}
+  const {roleId}=await main.dispatch({action:'create',role:{name:'Reviewer',prompt:'Check work',presetId:'minimal',modelPreference:'p/m',requiredGroups:['builtin:shell']}})
+  return {mainHome,main,local,rec,calls,agents,presets,roleId,policy,controller}
 }
-test('fork inherits only the pinned prompt, never the fresh-model route; no-role fork stays blank',async t=>{
-  const {local,calls}=await roles(t)
-  await local.applyDefault('source');calls.length=0
+test('fork inherits neither prompt nor model, regardless of the parent choice',async t=>{
+  const {local,calls,roleId}=await roles(t)
+  await local.select('source',roleId);assert.match(local.prompt('source'),/Reviewer/)
   await local.inherit('source','child')
-  assert.match(local.prompt('child'),/Reviewer/)
-  assert.equal(local.getRolePolicy('child').preferenceOnly,true)
+  assert.equal(local.prompt('child'),'')
+  assert.equal(local.getRolePolicy('child'),null)
   await local.inherit('no-choice','other')
   assert.equal(await local.applyDefault('other'),null)
   assert.deepEqual(calls,[])
 })
-test('agent replacement while waiting for a preset invalidates selection before any mutation',async t=>{
-  const {local,agents,presets,calls}=await roles(t)
+test('busy agent restored during selection invalidates the change without touching its model or preset',async t=>{
+  const {local,agents,controller,calls,roleId}=await roles(t)
   const deferred=Promise.withResolvers()
-  presets.readSessionPresetState=()=>deferred.promise
-  const promise=local.applyDefault('source')
-  agents.set('source',{...agents.get('source')})
-  deferred.resolve({current:'standard'})
-  await assert.rejects(promise)
+  controller.state=()=>deferred.promise
+  const agent=agents.get('source');agents.delete('source')
+  const promise=local.select('source',roleId)
+  agents.set('source',{...agent,status:'running'})
+  deferred.resolve({busy:true})
+  await assert.rejects(promise,/忙碌/)
   assert.deepEqual(calls,[]);assert.equal(local.prompt('source'),'')
 })
-test('late role list reads cannot return a binding after the user removed it',async t=>{
+test('role list no longer waits on a preset service; removal is immediately visible',async t=>{
   const {local,roleId,presets}=await roles(t)
   await local.select('source',roleId)
-  const deferred=Promise.withResolvers()
-  presets.readSessionPresetState=()=>deferred.promise
-  const promise=local.dispatch({sessionId:'source'})
-  await local.select('source','');deferred.resolve({current:'standard'})
-  assert.equal((await promise).session,null)
+  let calls=0;presets.readSessionPresetState=()=>{calls++;throw Error('must not read')}
+  assert.equal((await local.dispatch({sessionId:'source'})).session.roleId,roleId)
+  await local.select('source','')
+  assert.equal((await local.dispatch({sessionId:'source'})).session,null);assert.equal(calls,0)
 })
 test('approval cannot resurrect groups removed in a newer role definition',async t=>{
   const {local,main,roleId,mainHome,rec}=await roles(t)
   await local.select('source',roleId)
-  await local.dispatch({action:'request',sessionId:'source'})
-  assert.equal(roleEvents(mainHome,rec).length,1)
+  await assert.rejects(local.dispatch({action:'request',sessionId:'source'}),/不再要求资源/)
+  assert.deepEqual(roleEvents(mainHome,rec),[])
   await main.dispatch({action:'edit',role:{id:roleId,requiredGroups:[]},revision:1})
   assert.equal(roleEvents(mainHome,rec).length,0)
 })

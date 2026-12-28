@@ -364,6 +364,7 @@ try {
       ctx: fakeCtx,
       policy: {
         spaceId: curRec.id,
+        getSpaceRecord:()=>registry.get(curRec.id),
         mainHome,
         primaryDir: curRec.primaryDir,
         allowedModelsOf: () => curRec.models?.allowed || [],
@@ -413,9 +414,13 @@ try {
   }
   console.log(`  官方 Schema 校验: ${realAssertObj && realAssertSup ? '已加载' : '未加载，仅执行离线断言'}`)
   const tools = new Map()
+  const userId='session-team-orchestration-user'
+  const userExec={agent:{session:{id:userId,header:{id:userId,origin:'user'}}},callId:'fixture-approval'}
+  let reviewDecision='denied';const reviews=[]
+  const review={request:async e=>{reviews.push(e);return reviewDecision}}
   let registeredPromptSection = null
   const mockMainCtx = {
-    get: (k) => (k === 'tools' ? mockMainCtx.tools : (k === 'systemPrompt' ? mockMainCtx.systemPrompt : null)),
+    get: (k) => k==='approval'?review:(k === 'tools' ? mockMainCtx.tools : (k === 'systemPrompt' ? mockMainCtx.systemPrompt : null)),
     tools: {
       register(def) {
         assert.equal(def.definition, undefined, 'ToolsService.register 必须扁平结构')
@@ -424,7 +429,7 @@ try {
           realAssertSup(def.parameters, `${def.name}.parameters`)
           realAssertSup(def.output.schema, `${def.name}.output.schema`)
         }
-        tools.set(def.name, def)
+        tools.set(def.name, {...def,execute:(args,ctx=userExec)=>def.execute(args,ctx)})
         return () => tools.delete(def.name)
       },
     },
@@ -625,7 +630,13 @@ try {
     assert.equal(blocked.ok, false, '未获用户明确同意严禁放行 approval/request')
     assert.match(blocked.error, /权限审批/)
 
-    // 用户确认后带 userApproved: true 放行成功
+    // A model-supplied flag without a human decision must never settle the event.
+    const denied=await status.execute({spaceId:spA.id,sessionId:aRes.sessionId,action:'respond',eventId:'ev-a-1',response:{approved:true},userApproved:true})
+    assert.equal(denied.ok,false)
+    assert.equal(reviews.at(-1)?.toolName,'workspaces_delegate_status')
+    assert.equal(reviews.at(-1)?.agent===userExec.agent,true)
+    assert.match(reviews.at(-1).reason,/ev-a-1/)
+    reviewDecision='allowed-once'
     const approved = await status.execute({
       spaceId: spA.id,
       sessionId: aRes.sessionId,
@@ -635,6 +646,7 @@ try {
       userApproved: true,
     })
     assert.equal(approved.ok, true)
+    reviewDecision='denied'
   })
 
   await runCase('6. 共享跨空间任务板（依赖/就绪/乐观锁/归档）+ 全局与单空间策略覆写', async () => {
@@ -675,10 +687,16 @@ try {
     const tri = JSON.parse((await gateTool.execute({ spaceId: spA.id, action: 'tristate', sessionId: firstSessionId })).data)
     assert.equal(tri.l3['mcp:context7'], false)
 
-    // 7c. 台账配置与初始化
+    // 7c. Neither a direct AI call nor a legacy protocol option can stand in for the external ledger plugin.
     const ledgerTool = tools.get('workspaces_ledger')
-    assert.equal((await ledgerTool.execute({ spaceId: spA.id, action: 'configure', protocol: 'v4' })).ok, true)
-    assert.equal((await ledgerTool.execute({ spaceId: spA.id, action: 'init', protocol: 'v4' })).ok, true)
+    const priorLedger=registry.get(spA.id).ledger, priorFiles=fs.readdirSync(projA).sort()
+    for(const action of ['configure','init']){
+      const blocked=await ledgerTool.execute({spaceId:spA.id,action,protocol:'v4'})
+      assert.equal(blocked.ok,false)
+      assert.match(blocked.error,/台账由外置插件|external ledger plugin/i)
+      assert.deepEqual(registry.get(spA.id).ledger,priorLedger)
+      assert.deepEqual(fs.readdirSync(projA).sort(),priorFiles)
+    }
 
     // 7d. 轻量 JS 工具库 CRUD + 主界面开关
     const ltTool = tools.get('workspaces_local_tools')
@@ -986,7 +1004,7 @@ try {
     realCtxEng.dispose()
   })
 
-  await runCase('11. 用模板覆盖已有空间设置（workspaces_update applyTemplateName + 微调 & workspaces_templates apply_to_space）+ 共享MCP断链兜底展示', async () => {
+  await runCase('11. 两个模板入口均须先预览再提交，只变更资源；共享 MCP 断链兜底展示', async () => {
     const tplTool = tools.get('workspaces_templates')
     const updTool = tools.get('workspaces_update')
 
@@ -994,7 +1012,7 @@ try {
     const saveTpl = await tplTool.execute({
       action: 'create_standalone',
       name: '全能研究模板',
-      description: '用于覆盖已有空间的模板',
+      description: '测试现有空间仅增量接入',
       template: {
         isolationMode: 'isolated',
         plugins: ['demo-plug-x'],
@@ -1006,25 +1024,33 @@ try {
     })
     assert.equal(saveTpl.ok, true)
 
-    // 11b. 用 workspaces_update 套用模板覆盖已有空间 spB，并同步叠加微调（addGroups: ['mcp:github'], spacePrompt 保持模板值）
-    const origDirB = registry.get(spB.id).primaryDir
-    const origNameB = registry.get(spB.id).name
-    const ovRes = JSON.parse((await updTool.execute({
-      spaceId: spB.id,
-      applyTemplateName: '全能研究模板',
-      addGroups: ['mcp:github'],
-    })).data)
-    assert.equal(ovRes.templateApplied.name, '全能研究模板')
-    assert.equal(ovRes.templateApplied.modeMigrated, true)
-    assert.equal(ovRes.space.primaryDir, origDirB, '模板覆盖必须严格保留原空间主目录')
-    assert.equal(ovRes.space.name, origNameB, '未传 name 微调时必须保留原空间名称')
-    assert.equal(ovRes.space.isolationMode, 'isolated')
-    assert.equal(ovRes.space.keepAlive, true)
-    assert.equal(ovRes.space.context.spacePrompt, '来自模板的统一研究规范')
-    assert.ok(ovRes.space.allowedGroups.includes('mcp:playwright'))
-    assert.ok(ovRes.space.allowedGroups.includes('mcp:github'), '覆盖后叠加的微调 addGroups 必须生效')
+    // 11b. The old update shortcut now returns the same read-only delta first.
+    const before=registry.get(spB.id)
+    const incremental=async(tool,request)=>{
+      const prior=registry.get(spB.id)
+      const first=await tool.execute(request)
+      assert.equal(first.ok,true,first.error)
+      const preview=JSON.parse(first.data)
+      assert.equal(preview.preview,true);assert.ok(preview.previewToken)
+      assert.deepEqual(registry.get(spB.id),prior,'预览不改注册表')
+      const committed=await tool.execute({...request,previewToken:preview.previewToken})
+      assert.equal(committed.ok,true,committed.error)
+      const data=JSON.parse(committed.data),result=tool===updTool?data.templateApplied:data
+      assert.equal(result.preview,false);assert.equal(result.modeMigrated,false)
+      assert.equal(result.appSettingsApplied,false)
+      assert.equal((await tool.execute({...request,previewToken:preview.previewToken})).ok,false)
+      return {preview,result,space:registry.get(spB.id)}
+    }
+    const ovRes=await incremental(updTool,{spaceId:spB.id,applyTemplateName:'全能研究模板'})
+    assert.ok(ovRes.preview.added.some(r=>r.id==='main:plugin:demo-plug-x'))
+    assert.ok(ovRes.preview.skipped.some(r=>r.id==='main:mcp:playwright'))
+    assert.ok(ovRes.space.plugins.includes('demo-plug-x'))
+    for(const key of ['primaryDir','name','isolationMode','keepAlive','context','allowedGroups','instancePolicy'])assert.deepEqual(ovRes.space[key],before[key],key)
+    const edited=await updTool.execute({spaceId:spB.id,addGroups:['mcp:github']})
+    assert.equal(edited.ok,true,edited.error)
+    assert.ok(registry.get(spB.id).allowedGroups.includes('mcp:github'))
 
-    // 11c. 用 workspaces_templates(apply_to_space) 将另一个模板覆盖回普通模式
+    // 11c. The second template omits the newly attached plugin. Omission is not removal.
     await tplTool.execute({
       action: 'create_standalone',
       name: '轻量普通模板',
@@ -1035,15 +1061,14 @@ try {
         keepAlive: false,
       },
     })
-    const backRes = JSON.parse((await tplTool.execute({
-      action: 'apply_to_space',
-      name: '轻量普通模板',
-      spaceId: spB.id,
-    })).data)
-    assert.equal(backRes.space.isolationMode, 'normal')
-    assert.equal(backRes.space.keepAlive, false)
-    assert.equal(backRes.space.primaryDir, origDirB)
-    assert.deepEqual(backRes.removedPlugins, ['demo-plug-x'])
+    const backRes=await incremental(tplTool,{action:'apply_to_space',name:'轻量普通模板',spaceId:spB.id})
+    assert.equal(backRes.space.isolationMode,before.isolationMode)
+    assert.equal(backRes.space.keepAlive,before.keepAlive)
+    assert.equal(backRes.space.primaryDir,before.primaryDir)
+    assert.ok(backRes.preview.kept.some(r=>r.id==='main:plugin:demo-plug-x'))
+    assert.ok(backRes.space.plugins.includes('demo-plug-x'))
+    assert.ok(backRes.space.allowedGroups.includes('mcp:github'))
+    assert.deepEqual(backRes.result.removedPlugins,[])
 
     // 11d. 共享 MCP 代理断链（getMcpCatalog 返回空）时，toolGate.buildTriStateView 仍兜底展示主界面配置与已选 MCP
     const gateFallback = installToolGateBridge({

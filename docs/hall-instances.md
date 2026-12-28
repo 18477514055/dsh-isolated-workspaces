@@ -1,21 +1,35 @@
-# 1.7.0-rc.2 · 平级实例与资源中心 / Instances and Resource Center
+# 实例权限、配套插件与资源管理中心 / Instances and Resource Center
 
-内置会话中枢 1.3.0。自动模式只在当前实例没有启用外置中枢时加载内置实现；新实例默认关闭。Auto mode prefers the active external Session Hub in this specific instance, not the main app. New instances default to off.
+## 创建与升级
 
-显式选择内置时，若本实例已经启用外置中枢，会显示冲突并保留外置入口，不会重复注册工具、路由或输入栏。单入口默认关闭，可在会话中枢的「输入栏」中开启。
-If an active external hub conflicts with an explicit built-in selection, only the external instance owns the tools, routes and toolbar. Single entry is off by default; enable it under Session Hub → Composer.
+在「大厅 → 创建工作空间」选择快速创建、详细定制、使用模板或复制已有空间。快速创建不带入主端账号。复制已有空间需重选项目目录，不复制私有凭据或历史对话。给已有空间套模板时，先查看新增接入、开启、关闭、跳过与保留项；同一资源的本地启停可能改变，运行方式、权限、既有参数和共享来源不随模板替换。
 
-## 使用路径
+**从 1.8 升级**：普通／隔离决定运行方式，个人角色、知识库、工作流、上下文等改为逐项开关。旧空间保留兼容设置，尤其要核对曾允许其他实例访问的隔离空间。关闭功能保留数据，按界面提示在空闲时重载。
 
-1. 大厅 → 创建工作空间。快速创建从空白模型与账号开始，复制一次主端的官方偏好与全局用户指令。详细定制的第二步可重复选择其他空间，合并当前目录匹配的插件、技能、轻量工具和模型名称，不合并凭据、工具授权与私有文件。也可套用模板再改，或从已有空间复制并重选项目目录。复制时账号引用另确认，不复制私有凭据和对话。新建不自动初始化项目台账。
-2. 空间设置 → 实例策略。对外能力与入站保护单独设置。旧记录沿用旧版行为；新记录默认协作、普通入站。关闭增强不删除数据；若显示待重载，请在任务完成后手动重载。主端仍按官方方式安装和连接。关闭上下文增强时仅查看已观测信息，不估算下一轮。
-3. 大厅 → 资源中心。全部资源用于查找；公共池可按目标接入；各实例资源按来源整理。公开不等于已接入，启用不等于在线，在线不等于每个会话均有权调用。对同名连接优先使用本地直连。主动关闭来源后，依赖者需手动恢复。主端官方连接器的开关不能说明共享连接的状态。
-4. 旧共享插件迁移只处理指向主端预期位置、且内容可验证的旧数据联接。核对清单，选择目标，再确认备份迁移。保存迁移编号。回退时若有后续改动，先处理冲突；不要强行覆盖。配置同步和迁移是不同操作，均不代替完整备份。建议在涉及实例空闲时操作。
+## 权限与功能
 
-## Compatibility and protocol
+在空间详情或空间设置中打开「权限与功能」。**对外**决定本空间能申请什么，**对内**决定其他空间可向这里提出什么请求。两条权限互不替代。
 
-- Quick creation copies supported preferences once, not accounts. Custom setup combines catalog selections; template and copy are separate entry points. Existing workspaces retain legacy behavior. Check outbound and inbound controls independently. A disabled enhancement retains stored data. Reload only when indicated and when idle.
-- A pool-owned MCP endpoint can opt into scoped calls. Enable protocol verification when publishing a new MCP definition. Its initialize response must include `capabilities.experimental["dsh/instance-scope"].version = 1`. Every new connection checks again. On `tools/call`, the host sets `params._meta["dsh/instance-scope"] = {version:1, instanceId, config}`. Do not accept identity from tool arguments. Servers must enforce their own storage, cache and authorization boundaries. The declaration is not a security audit.
-- `config` is a per-binding flat dictionary of up to 32 short, non-secret scalar fields (2 KiB total). Example: `{"locale":"zh-CN","limit":4}`. Omit to keep the current values; submit `{}` to clear. Do not put credentials, paths, commands or headers in it. Only the shared connection manager and target server need these values; they are not public catalog fields.
-- Do not equate full sharing with scoped calls, legacy plugin allowlisting with process isolation, or a file copy with a live shared process. Unknown capability, authentication failure and temporary disconnection are not permission to create a second service. Public resource pool entries can now be installed directly without any backing workspace (plugins, MCP servers including npm/remote/OAuth/isolated secrets, skills, JS tools, presets, and prompts) via the Hall Resource Center or `workspaces_pool_install` (collab+ tier with mandatory one-time human approval). Same-name different-origin collisions are refused by canonical lineage checks; damaged pool plugins fail closed when starting bound workspaces.
-- The migration screen separates portable settings and data, not arbitrary plugin runtimes. Review eligible entries, confirm and keep the backup ID. Rollback refuses to overwrite later edits. Scheduled but idle tasks alone do not hold a pool version; active work and uncertain activity defer it. No automatic workspace reload is implied.
+| 新建空间 | 对外 | 对内 | 展示运行状态与能力简介 |
+|---|---|---|---|
+| 普通 | 管理 | 允许管理 | 开启 |
+| 隔离 | 管理 | 不开放 | 关闭 |
+
+- 对外有「仅自己 / 协作 / 管理」。协作可查阅对话、派新任务和续聊，也可申请修改主界面、维护公共池；管理还可申请修改其他空间。对内有「不开放 / 允许协作 / 允许管理」。披露状态不等于允许操作。
+- 「高级权限」只能在当前档内收紧，换档只重置该方向的动作。审批仍以实际来源、目标和宿主要求为准；[受托对话](./hall-peer.md)不继承发起人的管理权限。
+- **会话中枢与项目台账已改为外置配套插件**，分别对应 `dsh-session-axis`、`dsh-ledger-memory`。在「功能开关」逐实例查看来源和状态。尚未安装或来源未核实时，先通过发行入口核实和安装，再返回开启。工作空间插件不会自动下载，关闭开关也不卸载或清除配套数据。
+
+## 接入资源
+
+「大厅 → 资源管理中心」默认显示公共池。切到「全部资源」查找，或按实例查看来源。公共池可独立托管插件、MCP、技能、轻量 JS 工具、预设与提示词。只希望某个空间使用时，也可[安装本空间专属扩展](./hall-online.md)。
+
+1. 核对来源、实际版本和目标。公开只表示可发现；接入、启用、待生效、在线和会话授权分别检查。隔离空间只接入独立副本，不复制池的凭据和 OAuth 授权。
+2. 普通空间同名直连优先。共享、按实例区分请求、独立副本的状态和配置边界不同；旧插件兼容引入不代表同一进程内的隔离。连接异常先看[共享服务状态](./hall-services.md)。
+3. 区分停用本实例、停止共享服务但保留接入、仅解除当前接入、全部解除并移除。先检查受影响实例与在途调用。资源默认手动更新；排队切换后，检查「监测中心」历史和目标实例状态。
+4. 迁移旧共享数据时，仅处理可核实的联接。确认清单并保留备份编号。回退前核对后续修改；迁移配置和数据不会把插件变成独立进程，也不替代完整备份。
+
+## Scoped MCP protocol / 按实例区分请求
+
+For a pool-owned MCP server, enable protocol verification when publishing its definition. The server must advertise `capabilities.experimental["dsh/instance-scope"].version = 1` on each connection. For `tools/call`, the host supplies `params._meta["dsh/instance-scope"] = {version:1, instanceId, config}`. Use this metadata rather than tool arguments for the instance identifier. The server is responsible for separating storage, caches and authorization.
+
+`config` is a flat per-binding dictionary of up to 32 non-secret scalar fields (2 KiB total), for example `{"locale":"zh-CN","limit":4}`. Omit it to retain values or submit `{}` to clear them. Do not include credentials, paths, commands or headers. Protocol verification is not a security audit.

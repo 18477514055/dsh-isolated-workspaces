@@ -13,6 +13,7 @@ import { detectLedgerManifest, mountSpaceLedgerBridge, normalizeLedgerSelection 
 import { installSessionHub, isSpacePluginEnabled, normalizeHubSelection } from '../lib/session-hub-bridge.js'
 import { EXTERNAL_PRESET_SWAP_PLUGIN, installPresetSwapBridge, normalizePresetSelection } from '../lib/preset-swap-bridge.js'
 import { gateCapabilities, installToolGateBridge, normalizeGateSelection } from '../lib/tool-gate-bridge.js'
+import { installFixture, AXIS } from './companion-fixture.mjs'
 
 const HUB = 'dsh-session-hub'
 const LEDGER = 'dsh-ledger-memory'
@@ -28,17 +29,16 @@ function put(file, value) {
   fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
 }
 
-test('策略映射：新空间四项默认 off，旧空间（无 instancePolicy）四项沿用 auto', () => {
+test('策略映射：新空间四项默认 off，旧版配套意向只映射到外置', () => {
   const fresh = newPolicy()
   assert.deepEqual([fresh.features.gate, fresh.features.ledger, fresh.features.hub, fresh.features.preset], ['off', 'off', 'off', 'off'])
   assert.equal(fresh.legacy, false)
   const old = policyOf({ id: 'ws-legacy', primaryDir: '/x' })
   assert.equal(old.legacy, true)
-  assert.deepEqual([old.features.gate, old.features.ledger, old.features.hub, old.features.preset], ['auto', 'auto', 'auto', 'auto'])
-  // 未知取值绝不等于启用：统一回落到旧版 auto，由网桥保持旧行为。
-  assert.equal(normalizeLedgerSelection('weird'), 'auto')
-  assert.equal(normalizeLedgerSelection(undefined), 'auto')
-  assert.equal(normalizeHubSelection(null), 'auto')
+  assert.deepEqual([old.features.gate, old.features.ledger, old.features.hub, old.features.preset], ['auto', 'external', 'external', 'auto'])
+  assert.equal(normalizeLedgerSelection('weird'), 'off')
+  assert.equal(normalizeLedgerSelection(undefined), 'off')
+  assert.equal(normalizeHubSelection(null), 'off')
   assert.equal(normalizePresetSelection('on'), 'auto')
   assert.equal(normalizeGateSelection(1), 'auto')
   assert.equal(normalizeGateSelection(0), 'auto')
@@ -74,9 +74,9 @@ test('ledger off：不探测、不挂载、不初始化、不写数据；外置�
   assert.equal(res.provider, 'off')
   assert.equal(res.status, 'off')
   assert.equal(res.selection, 'off')
-  assert.equal(res.vendorVersion, null)
+  assert.equal(res.version, null)
   assert.equal(typeof res.dispose, 'function')
-  probes = 0
+  assert.equal(probes,0)
   res.dispose()
   assert.equal(probes, 0)
   assert.equal(detectLedgerManifest(f.primaryDir).exists, false, 'off 不得创建台账')
@@ -84,49 +84,45 @@ test('ledger off：不探测、不挂载、不初始化、不写数据；外置�
   assert.equal(fs.existsSync(path.join(f.spaceHome, 'plugin-data')), false)
 })
 
-test('ledger 旧版沿用：缺省/auto 外置优先、无外置时内置兜底；safeMode 不变', async (t) => {
+test('ledger 旧版沿用：auto 仅观察可信提供者，缺省及未知值不激活', async (t) => {
   const f = ledgerFixture(t)
   f.setBundles([LEDGER])
   const ext = await f.mount()
-  assert.equal(ext.mode, 'external')
-  assert.equal(ext.selection, 'auto')
-  assert.equal(ext.status, 'ready')
+  assert.equal(ext.mode, 'off')
+  assert.equal(ext.selection, 'off')
+  assert.equal(ext.status, 'off')
   ext.dispose()
   assert.equal((await f.mount({ selection: 'auto' })).mode, 'external')
-  assert.equal((await f.mount({ selection: 'weird' })).mode, 'external', '未知取值回落旧版 auto')
+  assert.equal((await f.mount({ selection: 'weird' })).mode, 'off')
   assert.equal((await f.mount({ safeMode: true })).mode, 'safe-mode')
   f.setBundles([])
-  const builtin = await f.mount()
-  assert.equal(builtin.mode, 'builtin-vendor')
-  assert.equal(builtin.provider, 'builtin')
-  assert.equal(builtin.status, 'ready')
-  assert.ok(builtin.vendorVersion)
-  builtin.dispose()
   const again = await f.mount({ selection: 'auto' })
-  assert.equal(again.mode, 'builtin-vendor')
+  assert.equal(again.status,'missing')
+  assert.equal(again.resolveProjectRoot,undefined)
   again.dispose()
 })
 
-test('ledger 显式 builtin：即便外置已启用也挂内置并如实报 conflict；缺失 vendor 报 unavailable', async (t) => {
+test('ledger 旧 builtin 不再挂载第二个引擎；声明、待启动和失败分开', async (t) => {
   const f = ledgerFixture(t)
   f.setBundles([LEDGER])
   f.space.plugins = [LEDGER]
   const before = fs.readFileSync(path.join(f.profile, 'package.json'), 'utf8')
   const res = await f.mount({ selection: 'builtin' })
-  assert.equal(res.mode, 'builtin-vendor')
-  assert.equal(res.selection, 'builtin')
-  assert.equal(res.provider, 'builtin')
-  assert.equal(res.status, 'conflict')
-  assert.equal(res.externalAlsoInstalled, true)
-  assert.ok(res.vendorVersion)
+  assert.equal(res.mode, 'external')
+  assert.equal(res.selection, 'external')
+  assert.equal(res.status, 'missing')
+  installFixture(f.spaceHome,'ledger')
+  assert.equal(res.status, 'pending')
+  const broken = await f.mount({selection:'builtin',ctx:{get:()=>({entries:()=>[{name:LEDGER,fiber:{uid:1,state:3}}]})}})
+  assert.equal(broken.status,'error');broken.dispose()
   res.dispose()
   assert.equal(fs.readFileSync(path.join(f.profile, 'package.json'), 'utf8'), before, '不得为消冲突而关掉官方外置插件')
   f.plugins = undefined
   f.setBundles([])
   f.space.plugins = []
   const clean = await f.mount({ selection: 'builtin' })
-  assert.equal(clean.status, 'ready')
-  assert.equal(clean.externalAlsoInstalled, false)
+  assert.equal(clean.status, 'missing')
+  assert.equal(clean.available,false)
   clean.dispose()
 })
 
@@ -139,11 +135,12 @@ test('ledger 显式 external：缺失报 missing、被禁用报 disabled，绝�
   assert.equal(missing.provider, 'external')
   assert.equal(missing.status, 'missing')
   assert.equal(missing.available, false)
-  assert.equal(missing.vendorVersion, null, '不得回落到内置 vendor')
+  assert.equal(missing.version, null)
   assert.equal(detectLedgerManifest(f.primaryDir).exists, false, '外置缺失也不得代写数据')
   missing.dispose()
   // 外置出现在空间清单但加载行被禁用 → disabled
   f.space.plugins = [LEDGER]
+  f.setBundles([LEDGER]);installFixture(f.spaceHome,'ledger')
   const disabled = await f.mount({
     selection: 'external',
     ctx: { get: key => key === 'loader' ? { entries: () => [{ options: { name: LEDGER }, disabled: true }] } : null },
@@ -155,12 +152,13 @@ test('ledger 显式 external：缺失报 missing、被禁用报 disabled，绝�
   // 外置真的启用 → ready
   f.space.plugins = []
   f.setBundles([LEDGER])
-  const ready = await f.mount({ selection: 'external' })
+  const ready = await f.mount({ selection: 'external',ctx:{get:()=>({entries:()=>[{name:LEDGER,fiber:{uid:1,state:2}}]})} })
   assert.equal(ready.mode, 'external')
   assert.equal(ready.provider, 'external')
   assert.equal(ready.status, 'ready')
   assert.equal(ready.available, true)
   assert.equal(detectLedgerManifest(f.primaryDir).exists, false, '外置接管时不代其初始化')
+  assert.deepEqual(fs.readdirSync(f.primaryDir),[])
   ready.dispose()
 })
 
@@ -200,13 +198,14 @@ function hubFixture(t, label = 'space') {
   const spaceHome = path.join(main, 'workspaces', label)
   const profile = path.join(spaceHome, 'profiles', 'web')
   const root = path.join(spaceHome, 'plugin-data', HUB)
-  const setBundles = (bundles = []) => put(path.join(profile, 'package.json'), {
-    dependencies: { [HUB]: '1.0.0' }, dsh: { profile: { bundles } },
-  })
-  setBundles([])
-  put(path.join(profile, 'node_modules', HUB, 'package.json'), { name: HUB })
-  put(path.join(profile, 'manifest.json'), { plugins: [HUB] })
+  const setBundles = (bundles = []) => {
+    put(path.join(profile, 'package.json'),{dsh:{profile:{bundles}}})
+    ctx.provide('loader',{entries:()=>bundles.map(name=>({name,fiber:{uid:1,state:2}}))})
+  }
   const routes = new Map(), tools = new Map(), sections = new Map(), ctx = new HubContext()
+  setBundles([])
+  installFixture(spaceHome,'hub')
+  put(path.join(profile, 'manifest.json'), { plugins: [HUB] })
   ctx.pluginCalls = 0
   const add = (map, key, value) => {
     assert(!map.has(key), `duplicate registration ${key}`)
@@ -228,7 +227,7 @@ function hubFixture(t, label = 'space') {
   return { ctx, main, spaceHome, profile, root, routes, tools, sections, setBundles, start }
 }
 
-test('hub off：不启动、零路由零工具、不建数据；并释放本桥以前启动的内置 fiber', async (t) => {
+test('hub off：不启动、零路由零工具、不建数据；不处置原生 fiber', async (t) => {
   const f = hubFixture(t)
   f.setBundles([HUB])
   assert.equal(isSpacePluginEnabled(f.ctx, f.spaceHome, HUB), true)
@@ -244,44 +243,40 @@ test('hub off：不启动、零路由零工具、不建数据；并释放本桥�
   assert.equal(safe.mode, 'off'); assert.equal(safe.status, 'off')
   await safe.ready
   assert.equal(f.ctx.pluginCalls, 0)
-  // 内置运行中再切 off：停掉我们启动的那个内置实例
-  f.setBundles([])
-  const builtin = f.start()
-  assert.equal(builtin.mode, 'builtin')
-  await builtin.ready
-  assert.equal(builtin.status, 'ready')
-  assert.ok(f.routes.size > 7)
-  const callsAfterBuiltin = f.ctx.pluginCalls
+  const observer = f.start({selection:'external'})
+  assert.equal(observer.status,'ready')
+  await observer.dispose()
   const offAgain = installSessionHub({ ctx: f.ctx, spaceHome: f.spaceHome, selection: 'off' })
   await offAgain.ready
   assert.equal(offAgain.mode, 'off')
-  assert.equal(builtin.mode, 'off')
+  assert.equal(observer.mode, 'off')
   assert.equal(f.routes.size + f.tools.size + f.sections.size, 0)
-  assert.equal(f.ctx.pluginCalls, callsAfterBuiltin, 'off 自身绝不新起插件')
+  assert.equal(f.ctx.pluginCalls, 0, 'off 自身绝不新起插件')
 })
 
-test('hub 显式 builtin：外置缺失即内置就绪；外置同在时报 conflict 且不改官方清单', async (t) => {
+test('hub 旧 builtin：仅真实双外置报 conflict 且不改官方清单', async (t) => {
   const f = hubFixture(t)
   const solo = f.start({ selection: 'builtin' })
-  assert.equal(solo.mode, 'builtin'); assert.equal(solo.selection, 'builtin')
+  assert.equal(solo.mode, 'external'); assert.equal(solo.selection, 'external')
   await solo.ready
-  assert.equal(solo.status, 'ready'); assert.equal(solo.provider, 'builtin')
-  assert.ok(f.routes.size > 7 && f.tools.has('delegate'))
+  assert.equal(solo.status, 'missing'); assert.equal(solo.provider, 'external')
+  assert.equal(f.ctx.pluginCalls,0)
   await solo.dispose()
   assert.equal(f.routes.size + f.tools.size + f.sections.size, 0)
-  f.setBundles([HUB])
+  installFixture(f.spaceHome,'axis');f.setBundles([HUB,AXIS])
   const before = fs.readFileSync(path.join(f.profile, 'package.json'), 'utf8')
   const both = f.start({ selection: 'builtin' })
-  assert.equal(both.selection, 'builtin')
+  assert.equal(both.selection, 'external')
   assert.equal(both.mode, 'external')
   await both.ready
   assert.equal(both.status, 'conflict')
   assert.equal(both.provider, 'external')
   assert.equal(f.routes.size + f.tools.size + f.sections.size, 0, '外置拥有同名入口时不得双挂')
+  f.ctx.provide('loader',{entries:()=>[{name:HUB,fiber:{state:2,uid:1}},{name:AXIS,disabled:true}]})
   const automatic = f.start({ selection: 'auto' })
   await automatic.ready
   assert.equal(automatic.status, 'ready')
-  assert.equal(automatic.selection, 'auto')
+  assert.equal(automatic.selection, 'external')
   assert.equal(f.routes.size + f.tools.size + f.sections.size, 0)
   await automatic.dispose()
   assert.equal(isSpacePluginEnabled(f.ctx, f.spaceHome, HUB), true)
@@ -306,22 +301,23 @@ test('hub 显式 external：缺失报 missing、不回落内置；出现即 read
   assert.equal(missing.status, 'missing')
   assert.equal(f.ctx.pluginCalls, 0, '外部消失也不悄悄启动内置')
   await missing.dispose()
-  // auto / 缺省 / 未知：旧版外置优先，无外置则内置
+  // 已知旧选择仅映射到外置，缺省或损坏值不借机启用。
   f.setBundles([HUB])
   for (const extra of [{}, { selection: 'auto' }, { selection: 'unknown' }]) {
     const legacy = f.start(extra)
-    assert.equal(legacy.mode, 'external'); assert.equal(legacy.status, 'ready')
-    assert.equal(legacy.selection, 'auto')
+    const active=extra.selection==='auto'
+    assert.equal(legacy.mode,active?'external':'off');assert.equal(legacy.status,active?'ready':'off')
+    assert.equal(legacy.selection,legacy.mode)
     await legacy.ready
     await legacy.dispose()
   }
   assert.equal(f.routes.size + f.tools.size + f.sections.size, 0)
   f.setBundles([])
   const fallback = f.start()
-  assert.equal(fallback.mode, 'builtin')
+  assert.equal(fallback.mode, 'off')
   await fallback.ready
-  assert.equal(fallback.status, 'ready')
-  assert.ok(f.routes.size > 7)
+  assert.equal(fallback.status, 'off')
+  assert.equal(f.routes.size,0)
   await fallback.dispose()
 })
 

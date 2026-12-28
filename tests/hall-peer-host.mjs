@@ -18,10 +18,50 @@ async function exercise(ctx,names) {
   const agent=ctx.agents.get(sessionId), visible=ctx.tools.visible(agent)
   const missing=names.filter(n=>!visible.has(n))
   if (missing.length) throw Error('not visible: '+missing.join(','))
+  assert.ok(visible.has('workspaces_lab'),'missing workspaces_lab')
+  const listed=await ctx.tools.registered('workspaces_lab',agent).execute({action:'list'},
+    {agent,sessionId,cwd,callId:'lab-list',signal:AbortSignal.timeout(15000)})
+  assert.ok(listed?.ok,listed?.error||'no lab receipt')
+  assert.deepEqual(JSON.parse(listed.data),{ok:true,labs:[]})
   let calls=0
+  const approvals=[], approval=ctx.get('approval')
+  assert.equal(typeof approval?.request,'function')
+  const labCall=async args=>{
+    const response=await ctx.tools.registered('workspaces_lab',agent).execute(args,{agent,sessionId,cwd,callId:'lab-'+args.action,signal:AbortSignal.timeout(15000)})
+    assert.ok(response.ok,response.error);return JSON.parse(response.data)
+  }
+  const {lab}=await labCall({action:'create',kind:'blank',name:'Peer lab'})
+  assert.equal(lab.kind,'blank')
+  await labCall({action:'write',id:lab.id,path:'project/note.txt',text:'hello',expectedHash:'missing'})
+  assert.equal((await labCall({action:'read',id:lab.id,path:'project/note.txt'})).text,'hello')
+  const desktop=path.resolve(cwd,'..','home','profiles','desktop','cordis.patch.yml')
+  const hasProbe=()=>fs.existsSync(desktop) && fs.readFileSync(desktop,'utf8').includes('mcp-server-testpeer')
   const run=async(name,args,ok=true)=>{
-    const r=await ctx.tools.registered(name,agent).execute(args,{agent,sessionId,cwd,callId:'case'+(++calls),signal:AbortSignal.timeout(20000)})
+    const callId='case'+(++calls), expected=[1,2,5,6,7,9].includes(calls), before=approvals.length
+    const original=approval.request
+    // This probe runs only in A's disposable host. Drive the originating
+    // approval service for the exact fixture call, never a Hall-side grant.
+    approval.request=async q=>{
+      assert.equal(expected,true);assert.equal(approvals.length,before)
+      assert.equal(q.callId,callId);assert.ok(q.agent===agent)
+      assert.equal(q.toolName,name==='workspace_extensions'?'workspaces_app_settings':name)
+      assert.equal(q.displayReason.zh,q.reason);assert.equal(q.displayReason.en,q.reason)
+      assert.ok(q.reason.startsWith('ws-a · '+q.toolName+'\n'));assert.match(q.reason,/SHA-256: [a-f0-9]{64}$/)
+      if(calls<=2){assert.match(q.reason,/testpeer/);assert.equal(hasProbe(),false)}
+      if(calls===5){
+        assert.equal(hasProbe(),true)
+        const registry=JSON.parse(fs.readFileSync(path.resolve(cwd,'..','home','plugin-data','dsh-isolated-workspaces','registry.json'),'utf8'))
+        for(const sp of Object.values(registry.spaces))assert.ok(!sp.allowedGroups.includes('mcp:testpeer'))
+      }
+      approvals.push(callId)
+      return calls===1?'rejected':'allowed-once'
+    }
+    let r
+    try { r=await ctx.tools.registered(name,agent).execute(args,{agent,sessionId,cwd,callId,signal:AbortSignal.timeout(20000)}) }
+    finally { approval.request=original }
+    assert.equal(approvals.length,before+Number(expected),`${name} ${callId}: incorrect number of native reviews; ${r?.error||''}`)
     if (r.ok!==ok) throw Error(`${name} ${calls}: ${r.error || 'unexpected success'}`)
+    if(calls===1){assert.match(r.error,/Not approved/);assert.equal(hasProbe(),false)}
     return r.ok ? JSON.parse(r.data) : null
   }
   const a={scope:'main',action:'install',kind:'mcp',name:'testpeer',serverConfig:{command:'node',args:['--version']}}
@@ -40,7 +80,7 @@ async function exercise(ctx,names) {
   if(!sync.results?.[0]?.ok) throw Error('self sync failed')
   const page=await run('workspaces_sessions',{action:'search',query:'fixture message'})
   if(!page.sessions.some(s=>s.spaceId==='ws-b'))throw Error('missing peer search result')
-  return {calls,visible:names.length}
+  return {calls,visible:names.length,approvals}
 }
 
 for (const mode of ['normal','isolated']) test(`native ${mode} Agent A → hall → main, B, self and B private asset; no network model`,{skip:!process.env.DSH_HALL_TEST_REAL},async t=>{
@@ -64,13 +104,13 @@ for (const mode of ['normal','isolated']) test(`native ${mode} Agent A → hall 
   fs.writeFileSync(path.join(mod,'package.json'),JSON.stringify({name,type:'module',version:'1.0.0',main:'lib/index.js',dsh:{bundle:{patch:'./cordis.patch.yml'}}}))
   fs.writeFileSync(path.join(mod,'cordis.patch.yml'),`- insert:\n    - id: ${name}\n      name: ${name}\n`)
   fs.writeFileSync(path.join(mod,'lib/index.js'),[
-    "import fs from 'node:fs'",exercise.toString(),"export const inject=['tools','sessionController','agents']",
+    "import fs from 'node:fs'","import path from 'node:path'","import assert from 'node:assert/strict'",exercise.toString(),"export const inject=['tools','sessionController','agents','approval']",
     'export function apply(ctx){const timer=setTimeout(async()=>{let out;',
     `try {out=await exercise(ctx,${JSON.stringify(PEER_TOOLS)})}catch(e){out={error:String(e.message).slice(0,350)}}`,
     "fs.writeFileSync('result.tmp',JSON.stringify(out));fs.renameSync('result.tmp','result.json')},2300);return ()=>clearTimeout(timer)}",
     'export default {inject,apply}',
   ].join('\n'))
-  const approvals=[], mcp=()=>collectMainConfiguredMcpServers(mainHome,install.installAnchor).some(s=>s.server==='testpeer')
+  const hallPrompts=[]
   const connect=async opts=>{
     registry=opts.registry
     for (const id of ['ws-a','ws-b']) {
@@ -92,11 +132,8 @@ for (const mode of ['normal','isolated']) test(`native ${mode} Agent A → hall 
     }
     return {hostManager:manager,close:()=>manager.stopAll()}
   }
-  hall=await startHall({mainHome,...install,onMain:()=>assert.fail('no desktop control'),approvePeer:async(id,detail)=>{
-    assert.equal(id,'ws-a'); approvals.push(detail.split('\n')[0]);const n=approvals.length
-    if(n<=2)assert.equal(mcp(),false,'written before approval')
-    if(n===3){assert.equal(mcp(),true);for(const s of registry.list({})) assert.ok(!s.allowedGroups.includes('mcp:testpeer'))}
-    return n>1
+  hall=await startHall({mainHome,...install,onMain:()=>assert.fail('no desktop control'),approvePeer:async id=>{
+    hallPrompts.push(id);return false
   }},connect)
   await manager.start('ws-b')
   const dir=path.join(mainHome,'workspaces','ws-b','sessions','test','session-public')
@@ -104,12 +141,13 @@ for (const mode of ['normal','isolated']) test(`native ${mode} Agent A → hall 
   await manager.start('ws-a')
   for(let i=0;i<320 && !fs.existsSync(result);i++)await delay(100)
   assert.ok(fs.existsSync(result),'Agent probe did not finish')
-  const r=JSON.parse(fs.readFileSync(result));assert.ok(!r.error,`${approvals.join(',')} ${r.error}`)
-  assert.equal(r.calls,10);assert.equal(approvals.length,10)
+  const r=JSON.parse(fs.readFileSync(result));assert.ok(!r.error,r.error)
+  assert.equal(r.calls,10);assert.deepEqual(hallPrompts,[])
+  assert.deepEqual(r.approvals,['case1','case2','case5','case6','case7','case9'])
   assert.deepEqual(collectMainConfiguredMcpServers(mainHome,install.installAnchor).find(s=>s.server==='testpeer').config.args,['--help'])
   const patch=id=>fs.readFileSync(path.join(mainHome,'workspaces',id,'profiles','web','cordis.patch.yml'),'utf8')
   assert.match(patch('ws-a'),/preference:\s*['"]?en/);assert.doesNotMatch(patch('ws-b'),/preference:\s*['"]?en/)
   assert.equal(registry.get('ws-b').name,'New B');assert.ok(registry.get('ws-a').allowedGroups.includes('mcp:testpeer'))
   assert.ok(!registry.get('ws-b').allowedGroups.includes('mcp:testpeer'));assert.ok(!fs.existsSync(path.join(mainHome,'skills','peer-note')))
-  t.diagnostic(`visible=${r.visible}; approved=9 rejected=1; separate target writes and explicit sync verified`)
+  t.diagnostic(`visible=${r.visible}; approved=5 rejected=1 ordinary/reads=4; separate target writes and explicit sync verified; workspaces_lab roundtrip verified`)
 })

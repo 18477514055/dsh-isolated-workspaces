@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     strategy:
@@ -12,17 +15,27 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      DSH_COMPANION_FIXTURES: ${{ github.workspace }}/.test-fixtures
     steps:
       - name: Checkout dsh-isolated-workspaces
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
+          package-manager-cache: false
 
-      - name: Syntax check all runtime modules
+      - name: Check core entry points and Labs
         run: |
+          node --check lib/lab.js
+          node --check lib/lab-kernel.js
+          node --check lib/lab-tools.js
+          node --check tools/lab-cli.mjs
           node --check lib/index.js
           node --check lib/client.js
           node --check lib/generator.js
@@ -48,13 +61,17 @@ jobs:
         run: |
           npm install --ignore-scripts --legacy-peer-deps --no-package-lock
 
+      - name: Fetch and verify pinned public test archives
+        run: npm run test:fixtures
+
       - name: Run offline test suites
         run: npm test
 
-      - name: Run React panel and v6/pool regression tests
-        run: |
-          npm run test:panels
-          node --test --test-concurrency=1 tests/hall-pool-direct-install.mjs tests/hall-patch-health.mjs
+      - name: Run React panels and localization tests
+        run: npm run test:panels
+
+      - name: Check resource pool, desktop adapter, permissions and headless Labs
+        run: node --test --test-concurrency=1 tests/hall-pool-direct-install.mjs tests/hall-patch-health.mjs tests/hall-200-policy.mjs tests/hall-lab-203-kernel.mjs tests/hall-200-axis.mjs
 
       - name: Check npm pack tarball contents
         run: npm pack --dry-run

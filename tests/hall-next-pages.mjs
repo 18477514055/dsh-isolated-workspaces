@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import React from 'react'
 import { act, create } from 'react-test-renderer'
+import { newPolicy } from '../lib/instance-policy.js'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -20,6 +21,11 @@ const NEW_FEATURES = {
   roles: false, knowledge: false, flows: false, preferences: false,
 }
 const clean = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+function snapshot(policy){
+  return {ok:true,companions:{},record:{id:'ws-a',name:'工作区A',primaryDir:'D:\\workspace-a',extraDirs:[],isolationMode:'normal',
+    instancePolicy:newPolicy(policy),plugins:[],allowedGroups:[],allowedSkills:[],allowedLocalTools:[],sharedPluginData:[],
+    models:{allowed:[]},context:{spacePrompt:''},isolationOptions:{},envKeys:[],webPort:0}}
+}
 
 function fixture(options = {}) {
   let factory
@@ -70,6 +76,7 @@ function fixture(options = {}) {
       primaryDir: 'D:\\workspace-a', extraDirs: [],
       record: { id: 'ws-a', name: '工作区A', allowedGroups: [] },
     },
+    '/workspace-settings?id=ws-a':snapshot({outbound:'collab',inbound:'open',features:NEW_FEATURES}),
     '/private-assets': { items: [] },
     '/online-assets': { items: [] },
     '/context/preview': previewBase,
@@ -142,7 +149,7 @@ function fakeComponents(calls) {
   return { InstructionsPanel, ConfigSyncPanel }
 }
 
-test('hall and standalone hall expose Resource Center without adding a hall card', async t => {
+test('both halls expose Resource Center as the ninth main card', async t => {
   for (const standalone of [false, true]) {
     const calls = { instructions: [], sync: [] }
     const spaces = [{ id: 'ws-a', name: '工作区A', primaryDir: 'D:\\a', extraDirs: [], instancePolicy: { outbound: 'collab', inbound: 'open', features: NEW_FEATURES } }]
@@ -156,7 +163,12 @@ test('hall and standalone hall expose Resource Center without adding a hall card
     if (standalone) f.env.window.__DSH_INDEPENDENT_HALL__ = true
     await f.mount(f.WorkspaceHallMain)
     const cards = f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')
-    assert.equal(cards.length, 12, 'existing eight feature cards and four role cards must stay intact')
+    assert.equal(cards.length, 10)
+    assert.equal(cards[9].props['data-hall-lab'],true)
+    assert.equal(cards.filter(card=>card.props['data-hall-role']==='manage').length,1)
+    assert.equal(f.root().findAllByProps({'data-entry-id':'main'}).length,1)
+    assert.equal(f.root().findAllByProps({'data-entry-id':'ws-a'}).length,1)
+    assert.equal(cards[8].props['data-hall-resources'],true)
     assert.match(f.text(), standalone ? /独立大厅/ : /运行中/)
     await f.click(nodeWith(f.root(), n => n.props?.['data-hall-resources'] === true))
     assert.match(f.text(), /Resource Center|资源中心/)
@@ -177,35 +189,45 @@ test('hall and standalone hall expose Resource Center without adding a hall card
 
 test('space settings wires policy and Resource Center to the real space id', async t => {
   const calls = { instructions: [], sync: [] }
-  let policy = { outbound: 'collab', inbound: 'open', features: { ...NEW_FEATURES }, legacy: false }
+  const settings=snapshot({outbound:'collab',inbound:'open',features:NEW_FEATURES})
   const f = fixture({
     extras: fakeComponents(calls),
     responses: {
-      '/instance-policy': body => {
-        if (!body) return { ok: true, mode: 'space', spaceId: 'ws-a', policy: clean(policy), needsReload: false }
-        policy = { ...clean(body.instancePolicy), legacy: false }
-        return { ok: true, mode: 'space', spaceId: 'ws-a', policy: clean(policy), needsReload: true }
+      '/workspace-settings?id=ws-a':settings,
+      '/workspace-settings': body => {
+        const policy={...settings.record.instancePolicy,...body.patch.instancePolicy}
+        return { ...snapshot(policy), live:true, needsReload:true }
       },
       '/resource-center': { ok: true, rows: [], spaces: [{ id: 'ws-a', name: '工作区A' }] },
     },
   })
   await f.mount(f.SpaceSettingsPanel)
+  assert.equal(f.root().findByProps({'data-section':'overview'}).props['aria-current'],'page')
   await f.click(nodeWith(f.root(), n => n.props?.['data-section'] === 'policy'))
-  const panel = nodeWith(f.root(), n => n.props?.['data-panel'] === 'instance-policy')
-  assert.ok(panel)
-  assert.equal(panel.props['data-main'], 'false')
-  assert.ok(f.requests.some(r => r.route === '/instance-policy' && r.method === 'GET' && r.body === undefined))
+  assert.ok(nodeWith(f.root(), n => n.props?.['data-policy-fields'] === 'space'))
+  assert.ok(f.requests.some(r => r.route === '/workspace-settings?id=ws-a' && r.method === 'GET' && r.body === undefined))
   assert.ok(nodeWith(f.root(), n => n.props?.['data-section'] === 'outbound'), 'space policy still exposes outbound choices')
 
   await f.click(nodeWith(f.root(), n => n.props?.['data-policy'] === 'outbound' && n.props?.['data-value'] === 'self'))
-  await f.click(nodeWith(f.root(), n => n.props?.['data-action'] === 'save-policy'))
-  const save = f.requests.find(r => r.route === '/instance-policy' && r.method === 'POST')
+  await f.click(f.root().findByProps({'data-section':'overview'}))
+  assert.ok(!f.requests.some(r=>r.route==='/workspace-settings' && r.method==='POST'))
+  assert.equal(f.root().findByProps({'data-ws-save':true}).props.disabled,false)
+  await f.click(f.root().findByProps({'data-ws-discard':true}))
+  assert.equal(f.root().findByProps({'data-ws-save':true}).props.disabled,true)
+  await f.click(f.root().findByProps({'data-section':'policy'}))
+  assert.equal(f.root().findByProps({'data-policy':'outbound','data-value':'collab'}).props['aria-pressed'],true)
+  await f.click(f.root().findByProps({'data-policy':'outbound','data-value':'self'}))
+  await f.click(f.root().findByProps({'data-ws-save':true}))
+  const save = f.requests.find(r => r.route === '/workspace-settings' && r.method === 'POST')
   assert.ok(save)
-  assert.equal(save.body.instancePolicy.outbound, 'self')
-  assert.equal(save.body.instancePolicy.inbound, 'open')
-  assert.equal('legacy' in save.body.instancePolicy, false)
-  assert.equal(save.body.instancePolicy.features.guide, true)
-  assert.equal(f.store.state.needsReload, true)
+  assert.equal(save.body.id,'ws-a')
+  assert.equal(save.body.patch.instancePolicy.outbound,'self')
+  assert.deepEqual(save.body.patch.instancePolicy.outboundActions,{main:false,pool:false,spaces:false,collab:false})
+  assert.equal('inbound' in save.body.patch.instancePolicy,false)
+  assert.equal('legacy' in save.body.patch.instancePolicy,false)
+  assert.equal('features' in save.body.patch.instancePolicy,false)
+  assert.equal(f.root().findByProps({'data-feature':'guide'}).props.checked,true)
+  assert.match(f.text(),/部分设置下次启动生效/)
 
   await f.click(nodeWith(f.root(), n => n.props?.['data-section'] === 'resources'))
   assert.ok(nodeWith(f.root(), n => n.props?.['data-rc-root'] === true))
@@ -222,7 +244,7 @@ test('main settings only expose A/B/F, read-only context and opened sessions', a
   const calls = { instructions: [], sync: [] }
   let mainPolicy = {
     outbound: 'manage', inbound: 'open', legacy: false,
-    features: { ...NEW_FEATURES, roles: true, preset: 'builtin', knowledge: true },
+    features: { ...NEW_FEATURES, roles: false, preset: 'builtin', knowledge: true },
   }
   const preview = {
     ok: true, readOnly: true, observedOnly: true, contextEnabled: false,
@@ -258,7 +280,8 @@ test('main settings only expose A/B/F, read-only context and opened sessions', a
   assert.equal(policyPanel.props['data-main'], 'true')
   assert.equal(Boolean(nodeWith(f.root(), n => n.props?.['data-section'] === 'outbound')), false)
   assert.equal(Boolean(nodeWith(f.root(), n => n.props?.['data-section'] === 'inbound')), false)
-  assert.ok(nodeWith(f.root(), n => n.props?.['data-main-feature-entry'] === 'roles'))
+  assert.equal(nodeWith(f.root(), n => n.props?.['data-main-feature-entry'] === 'roles'),undefined)
+  assert.equal(nodeWith(f.root(), n => n.props?.['data-feature'] === 'roles'),undefined)
   assert.ok(nodeWith(f.root(), n => n.props?.['data-main-feature-entry'] === 'preset'))
   assert.ok(nodeWith(f.root(), n => n.props?.['data-main-feature-entry'] === 'workbench'))
 
@@ -308,6 +331,20 @@ test('main settings hide F entries until the matching enhancements are enabled',
   await f.unmount()
 })
 
+async function nameAndDir(f,name,dir){
+  const fields=f.root().findAllByType('input').filter(n=>n.props.required)
+  assert.equal(fields.length,2)
+  await f.change(fields[0],name);await f.change(fields[1],dir)
+}
+async function createFromForm(f){
+  await f.click(f.root().findByProps({'data-action':'create-submit'}))
+  const posts=f.requests.filter(r=>r.route==='/spaces/create'&&r.method==='POST')
+  assert.equal(posts.length,1)
+  assert.equal(f.store.state.hallSubView,'home')
+  assert.equal(f.store.state.focusSpaceId,'ws-new')
+  assert.equal(f.requests.some(r=>r.route==='/spaces/start'),false)
+  return posts[0].body
+}
 test('creation chooser supports four modes and sends mode-specific payloads', async t => {
   const spaces = [
     { id: 'ws-a', name: '已有A', primaryDir: 'D:\\old', extraDirs: [], instancePolicy: { outbound: 'manage', inbound: 'protected', features: { ...NEW_FEATURES } } },
@@ -317,62 +354,51 @@ test('creation chooser supports four modes and sends mode-specific payloads', as
   const make = () => fixture({
     responses: {
       '/spaces': { spaces },
+      '/spaces/copy-source?id=ws-a':{ok:true,source:{...spaces[0],plugins:['from-source'],allowedGroups:['builtin:core'],models:{allowed:['provider/example']}}},
+      '/resource-center':{ok:true,rows:[]},
       '/catalog': { models: [MODEL], templates, plugins: [], skills: [], localTools: [], mcp: { servers: [], tools: [] }, externalToolGateTemplates: [] },
       '/spaces/create': body => ({ ok: true, space: { id: 'ws-new', name: body.name } }),
       '/spaces/start': { ok: true, runtime: { launchUrl: 'http://127.0.0.1:9', origin: 'http://127.0.0.1:9', port: 9, state: 'running' } },
     },
   })
 
-  // Quick create: policy is edited in the controlled wizard, but the payload
-  // stays minimal and never sends old default allowlists/models.
+  // Quick create sends only the two required fields and its creation mode.
   let f = make()
   await f.mount(f.WorkspaceHallMain)
   await f.click(f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')[0])
-  assert.equal(nodeWith(f.root(), n => n.props?.['data-component'] === 'creation-chooser').props['data-mode'], 'custom')
+  assert.ok(nodeWith(f.root(), n => n.props?.['data-component'] === 'creation-chooser'))
+  assert.ok(nodeWith(f.root(),n=>n.props?.['data-creation-panel']==='choose'))
   assert.deepEqual(f.root().findAll(n => n.type === 'button' && n.props?.['data-mode']).map(n => n.props['data-mode']), ['quick', 'custom', 'template', 'copy'])
   await f.click(nodeWith(f.root(), n => n.props?.['data-mode'] === 'quick'))
-  await f.click(nodeWith(f.root(), n => n.props?.['data-policy'] === 'outbound' && n.props?.['data-value'] === 'self'))
-  const quickInputs = f.root().findAllByType('input')
-  await f.change(quickInputs.find(i => i.props.placeholder?.includes('逆向工程')), '快速空间')
-  await f.change(quickInputs.find(i => i.props.placeholder?.includes('my-project')), 'D:\\quick')
-  await f.click(buttonByText(f.root(), '创建并立即进入'))
-  let body = f.requests.find(r => r.route === '/spaces/create' && r.method === 'POST').body
-  assert.deepEqual(Object.keys(body).sort(), ['creationMode', 'instancePolicy', 'isolationMode', 'isolationOptions', 'name', 'primaryDir'])
-  assert.equal(body.creationMode, 'quick')
-  assert.equal(body.name, '快速空间')
-  assert.equal(body.instancePolicy.outbound, 'self')
-  assert.equal(body.instancePolicy.inbound, 'open')
-  assert.equal(body.instancePolicy.features.guide, true)
-  assert.equal('legacy' in body.instancePolicy, false)
+  assert.equal(f.root().findAllByType('input').length,2)
+  await nameAndDir(f,'快速空间','D:\\quick')
+  let body = await createFromForm(f)
+  assert.deepEqual(body,{creationMode:'quick',name:'快速空间',primaryDir:'D:\\quick'})
   await f.unmount()
 
-  // Copy: only the contract whitelist is sent; default arrays must not overwrite
-  // the source's plugins/models/allowlists and inherited policy.
+  // Copy prefills actual configuration and excludes private credentials.
   f = make()
   await f.mount(f.WorkspaceHallMain)
   await f.click(f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')[0])
   await f.click(nodeWith(f.root(), n => n.props?.['data-mode'] === 'copy'))
-  await f.change(nodeWith(f.root(), n => String(n.props?.['data-copy-select']) === 'true'), 'ws-a')
-  assert.match(f.text(), /对外档位与入站保护按来源的现值继承/)
-  assert.match(f.text(), /继承的对外能力/)
-  assert.match(f.text(), /协作和管理/)
-  assert.match(f.text(), /防改/)
-  const copyInputs = f.root().findAllByType('input')
-  await f.change(copyInputs.find(i => i.props.placeholder?.includes('已有空间的副本')), '复制空间')
-  await f.change(copyInputs.find(i => i.props.placeholder?.includes('main-repo')), 'D:\\copied')
-  const confirm = f.root().findAllByType('input').find(i => i.props.type === 'checkbox')
+  const source=f.root().findByType('select')
+  assert.ok(!source.findAllByType('option').some(o=>o.props.value==='ws-arch'))
+  await f.change(source,'ws-a')
+  assert.match(f.text(),/不带入临时审批、任务、对话或私有凭据/)
+  for(const [k,v] of [['outbound','manage'],['inbound','protected']])assert.equal(f.root().findByProps({'data-policy':k,'data-value':v}).props['aria-pressed'],true)
+  await nameAndDir(f,'复制空间','D:\\copied')
+  await f.click(buttonByText(f.root(),'模型与账号'))
+  const confirm=f.root().findAllByType('label').find(n=>n.children.some(s=>typeof s==='string'&&s.startsWith('复用模型提供方'))).findByType('input')
+  assert.equal(confirm.props.checked,false)
   await act(async () => { confirm.props.onChange({ target: { checked: true } }) })
-  await f.click(buttonByText(f.root(), '创建并立即进入'))
-  body = f.requests.find(r => r.route === '/spaces/create' && r.method === 'POST').body
-  assert.deepEqual(Object.keys(body).sort(), ['confirmAccountReuse', 'copyFrom', 'creationMode', 'extraDirs', 'name', 'primaryDir'])
+  body=await createFromForm(f)
   assert.equal(body.creationMode, 'copy')
   assert.equal(body.copyFrom, 'ws-a')
   assert.equal(body.confirmAccountReuse, true)
   assert.deepEqual(body.extraDirs, [])
-  assert.equal('plugins' in body, false)
-  assert.equal('models' in body, false)
-  assert.equal('allowedGroups' in body, false)
-  assert.equal('instancePolicy' in body, false)
+  assert.deepEqual(body.plugins,['from-source']);assert.deepEqual(body.models.allowed,['provider/example'])
+  assert.deepEqual(body.allowedGroups,['builtin:core']);assert.equal(body.instancePolicy.inbound,'protected')
+  assert.equal(body.instancePolicy.outbound,'manage');assert.equal(body.isolationOptions.initialCredentialsSnapshot,false)
   await f.unmount()
 
   // Template: old editable fields are preserved and the new mode/policy fields
@@ -380,14 +406,10 @@ test('creation chooser supports four modes and sends mode-specific payloads', as
   f = make()
   await f.mount(f.WorkspaceHallMain)
   await f.click(f.root().findAll(n => n.props?.className === 'dshws-card' && typeof n.props?.onClick === 'function')[0])
-  await f.change(f.root().findAllByType('select')[0], '模板A')
-  const tplInputs = f.root().findAllByType('input')
-  await f.change(tplInputs.find(i => i.props.placeholder?.includes('逆向分析空间')), '模板空间')
-  await f.change(tplInputs.find(i => i.props.placeholder?.includes('main-repo')), 'D:\\template')
-  await f.click(buttonByText(f.root(), '下一步：微调配置 →'))
-  await f.click(buttonByText(f.root(), '下一步：微调配置 →'))
-  await f.click(buttonByText(f.root(), '创建并立即进入'))
-  body = f.requests.find(r => r.route === '/spaces/create' && r.method === 'POST').body
+  await f.click(f.root().findByProps({'data-mode':'template'}))
+  await f.change(f.root().findByType('select'),'模板A')
+  await nameAndDir(f,'模板空间','D:\\template')
+  body=await createFromForm(f)
   assert.equal(body.creationMode, 'template')
   assert.equal(body.templateRef, '模板A')
   assert.deepEqual(body.plugins, ['p1'])
@@ -405,18 +427,19 @@ test('custom setup combines specific current catalog names, never hidden account
   }})
   await f.mount(f.WorkspaceHallMain);t.after(()=>f.unmount())
   await f.click(nodeWith(f.root(),n=>n.props?.className==='dshws-card'&&typeof n.props.onClick==='function'))
-  const inputs=f.root().findAllByType('input')
-  await f.change(inputs.find(i=>i.props.placeholder?.includes('逆向分析空间')),'Mixed')
-  await f.change(inputs.find(i=>i.props.placeholder?.includes('main-repo')),'D:\\mixed')
-  await f.click(buttonByText(f.root(),'下一步 →'))
+  await f.click(f.root().findByProps({'data-mode':'custom'}))
+  await nameAndDir(f,'Mixed','D:\\mixed')
+  await f.click(buttonByText(f.root(),'运行方式与权限'))
+  await f.click(f.root().findByProps({'data-policy':'outbound','data-value':'self'}))
+  await f.click(buttonByText(f.root(),'资源与工具'))
   for(const id of ['ws-x','ws-y']){
     const picker=f.root().findByProps({'data-creation-sources':true})
     await f.change(picker.findByType('select'),id)
     await f.click(picker.findByType('button'))
   }
-  await f.click(buttonByText(f.root(),'下一步 →'))
-  await f.click(buttonByText(f.root(),'创建并立即进入'))
-  const body=f.requests.find(r=>r.route==='/spaces/create'&&r.method==='POST').body
+  const body=await createFromForm(f)
+  assert.equal(body.instancePolicy.outbound,'self');assert.equal(body.instancePolicy.inbound,'open')
+  assert.equal(body.instancePolicy.features.guide,true)
   assert.deepEqual(body.plugins,['alpha','beta']);assert.deepEqual(body.allowedSkills,['s']);assert.deepEqual(body.allowedLocalTools,['local'])
   assert.deepEqual(body.models.allowed,['p/m']);assert.equal(body.models.customProviders,undefined);assert.equal(body.ledger.autoInit,false)
 })
@@ -438,7 +461,8 @@ test('English UI keeps the new panels and guarded components translated', async 
   })
   await f.mount(f.SpaceSettingsPanel)
   await f.click(nodeWith(f.root(), n => n.props?.['data-section'] === 'policy'))
-  assert.match(f.text(), /Instance policy/)
+  assert.match(f.text(), /Access & features/)
+  assert.match(f.text(), /Advanced permissions/)
   await f.click(nodeWith(f.root(), n => n.props?.['data-section'] === 'resources'))
   assert.match(f.text(), /Resource Center/)
   assert.ok(nodeWith(f.root(), n => n.props?.['data-fake-sync'] === true))

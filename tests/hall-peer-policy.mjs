@@ -1,7 +1,7 @@
 // Pure in-memory fixtures. No registry, home, running host or cleanup involved.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PEER_TOOLS, PEER_FIELDS, PEER_ACTIONS, peerPlan, peerResult } from '../lib/peer-policy.js'
+import { PEER_TOOLS, PEER_FIELDS, PEER_ACTIONS, peerPlan, peerResult, peerExtraPlan, poolReviewSummary } from '../lib/peer-policy.js'
 
 const source='source-01', spaceId='other-02', sessionId='session-001'
 const plan=(name,args)=>peerPlan('workspaces_'+name,args,source)
@@ -99,6 +99,27 @@ test('approval arguments are detached, data-only and resistant to inherited or h
   assert.equal(called,false)
   assert.throws(()=>plan('update',{spaceId,addPlugins:new Array(2)}))
   assert.throws(()=>plan('update',JSON.parse('{"spaceId":"self","defaultParams":{"constructor":{}}}')))
+})
+
+test('approval and provenance fields cannot ride on peer writes; batch ids and role previews stay scoped',()=>{
+  const batch={action:'batch_update',ids:['pool:skill:demo','pool:plugin:%40org%2Fdemo']}
+  const check=args=>peerExtraPlan('workspaces_pool_install',args,source)
+  const p=check(batch)
+  batch.ids[0]='pool:mcp:other';assert.equal(p.args.ids[0],'pool:skill:demo')
+  for(const extra of [{userApproved:true},{approved:true},{directMain:true},{confirmed:true},{token:'hidden'},{actor:{id:'main'}},{sessionId}]) {
+    assert.throws(()=>check({...batch,...extra}),/Unsupported peer operation/)
+    assert.throws(()=>plan('update',{spaceId,keepAlive:true,...extra}),/Unsupported peer operation/)
+  }
+  for (const ids of [[],['*'],['main:mcp:a'],['pool:mcp:a','pool:mcp:a'],Array.from({length:17},(_,i)=>'pool:mcp:x'+i)]) {
+    assert.throws(()=>check({action:'batch_update',ids}),/Unsupported peer operation/)
+  }
+  const summary=poolReviewSummary({action:'set_mcp_secrets',id:'pool:mcp:demo',envSecretHandles:{KEY:'sec_'+canary}})
+  assert.doesNotMatch(summary,/PRIVATE_CANARY/);assert.match(summary,/pool:mcp:demo/)
+  const roles=[{id:'r',name:'Reviewer',prompt:'review',supplement:'here',overrides:{other:canary},preferences:[canary],history:canary}]
+  assert.equal(result('sessions',{rolesEnabled:false,roles}).roles,undefined)
+  assert.deepEqual(result('sessions',{rolesEnabled:true,roles}).roles,[{id:'r',name:'Reviewer',prompt:'review',supplement:'here'}])
+  assert.deepEqual(result('delegate',{roleApplied:{ok:true,roleId:'r',version:2,temporary:true,preferences:canary}}).roleApplied,
+    {ok:true,roleId:'r',version:2,temporary:true})
 })
 
 test('only projected metadata reaches either output; no raw exception, login link, credential, instruction or confirmation token',()=>{

@@ -104,8 +104,18 @@ test('strict SemVer, stable by default and no downgrade', async t => {
   assert.equal((await f.check({ prerelease: true })).target, '1.6.0-rc.10')
 })
 
-for (const mode of ['flat', 'pnpm']) test(`verified ${mode} installation: fresh Node main receipt, old entry and other dependencies preserved`, async t => {
-  const f = await fixture(t, { mode })
+test('pnpm marker with missing locks: refuse activation without changing any files', async t => {
+  const f = await fixture(t,{mode:'pnpm'})
+  assert.match((await f.api.dispatch({action:'status'},ui)).blocked,/pnpm/)
+  const plan=await f.check()
+  assert.equal(plan.token,undefined)
+  assert.equal(fs.readFileSync(f.manifest,'utf8'),f.initial)
+  assert.equal(fs.realpathSync(f.entry),fs.realpathSync(f.old))
+  assert.deepEqual(f.restarts,[])
+})
+
+test('verified flat installation: fresh Node main receipt, old entry and other dependencies preserved', async t => {
+  const f = await fixture(t)
   const status = await f.api.dispatch({ action: 'status' }, ui)
   assert.equal(status.local, '1.6.0-rc.1'); assert.equal(f.calls.length, 0); assert.equal(status.blocked, null)
   const plan = await f.check()
@@ -114,14 +124,13 @@ for (const mode of ['flat', 'pnpm']) test(`verified ${mode} installation: fresh 
   assert.equal(result.local, '2.0.0'); assert.deepEqual(f.restarts, ['2.0.0']); assert.equal(f.stderr, '')
   const backup = path.join(f.modules, '.hall-backup-' + result.last.backupId)
   assert.equal(JSON.parse(fs.readFileSync(path.join(backup, 'package.json'))).version, '1.6.0-rc.1')
-  if (mode === 'pnpm') assert.equal(fs.realpathSync(backup), fs.realpathSync(f.old))
   assert.equal(fs.readFileSync(f.manifest, 'utf8'), f.initial.replace('1.6.0-rc.1', '2.0.0'))
   assert.deepEqual(f.calls, [`https://registry.npmjs.org/${NAME}`, `https://registry.npmjs.org/${NAME}/-/${NAME}-2.0.0.tgz`])
   await assert.rejects(f.install(plan), /重新检查/)
 })
 
-for (const mode of ['flat', 'pnpm']) test(`failed ${mode} main activation rolls back declaration and plugin, verifies old host`, async t => {
-  const f = await fixture(t, { mode, restart: v => v === '2.0.0' ? { ok: false } : null })
+test('failed flat main activation rolls back declaration and plugin, verifies old host', async t => {
+  const f = await fixture(t, { restart: v => v === '2.0.0' ? { ok: false } : null })
   const result = await f.install()
   assert.equal(result.last.outcome, 'rolledBack', JSON.stringify(result) + f.stderr)
   assert.equal(result.last.restarted, true); assert.deepEqual(f.restarts, ['2.0.0', '1.6.0-rc.1'])

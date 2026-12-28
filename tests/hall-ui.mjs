@@ -20,7 +20,7 @@ const catalog={ok:true,source:'live',defaults:{modelPreference:'demo/m',reasonin
 function fixture(t,beforeDelete) {
   // Never let a concurrent packaging/copy test include live role files.
   const mainHome=fs.mkdtempSync(path.join(os.tmpdir(),'hall-ui-'))
-  const spaces=['ws-aaaa1111','ws-bbbb2222','ws-cccc3333'].map((id,i)=>({id,name:['项目调研','审核空间','简洁空间'][i],experienceMode:i===2?'classic':'studio',primaryDir:mainHome,models:{allowed:['demo/m']},allowedGroups:[],allowedSkills:[],runtime:{state:i?'stopped':'running'}}))
+  const spaces=['ws-aaaa1111','ws-bbbb2222','ws-cccc3333'].map((id,i)=>({id,name:['项目调研','审核空间','关闭角色的空间'][i],instancePolicy:{features:{roles:i!==2}},primaryDir:mainHome,models:{allowed:['demo/m']},allowedGroups:[],allowedSkills:[],runtime:{state:i?'stopped':'running'}}))
   const roles=createRoles({mainHome,registry:{list:()=>spaces,get:id=>spaces.find(s=>s.id===id)}})
   t.after(async()=>{
     try {await beforeDelete?.()} finally {
@@ -33,18 +33,18 @@ async function panel(t) {
   let view,factory
   const {api,spaces,tool}=fixture(t,()=>act(async()=>view?.unmount()))
   const source=fs.readFileSync(path.join(base,'lib/client.js'),'utf8'),navigation=[]
-  runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/,'return { store, RoleResources, portableRole, RoleEditor, RolePreview,'),{
+  runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/,'return { store, RoleLibrary, portableRole, RoleEditor, RolePreview,'),{
     window:{__ModuleLoader__:{load:m=>{factory=m.factory}}},console,clearTimeout,setTimeout:(...args)=>setTimeout(...args).unref(),
     async fetch(url,init){
-      if(url.endsWith('/hall/role-catalog'))return Response.json(catalog)
       assert.equal(url,'/dsh-isolated-workspaces/roles')
       return Response.json(await api(JSON.parse(init.body)))
     }})
-  const {store,RoleResources,portableRole,RoleEditor,RolePreview}=factory(require)
+  const {store,RoleLibrary,portableRole,RoleEditor,RolePreview}=factory(require)
   const mount=(page,props={})=>act(async()=>{
     view?.unmount();store.set({lang:props.lang||'zh',mode:'main'})
-    view=create(React.createElement(RolesPanel,{React,h:React.createElement,api,notify(){},navigate:key=>navigation.push(key),page,
-      RoleResources,portableRole,RoleEditor,RolePreview,resourceCatalog:catalog,...props}))
+    view=create(page==='library'?React.createElement(RoleLibrary,{onBack:()=>navigation.push('home')}):
+      React.createElement(RolesPanel,{React,h:React.createElement,api,notify(){},navigate:key=>navigation.push(key),page,
+        portableRole,RoleEditor,RolePreview,...props}))
   })
   const click=(label,index=0)=>act(async()=>{
     const item=view.root.findAllByType('button').filter(b=>b.children.includes(label))[index]
@@ -57,91 +57,82 @@ async function panel(t) {
   })
   return {api,spaces,tool,mount,click,change,navigation,get:name=>view.root.findByProps(typeof name==='string'?{name}:name).props,text:()=>JSON.stringify(view.toJSON())}
 }
-test('wizard: create from a name alone, inherit offline, or choose a profession and live defaults',async t=>{
+test('library: name and instructions required, profession seeds do not read model defaults',async t=>{
   const {api,mount,click,change,get,text}=await panel(t)
-  await mount('create',{resourceCatalog:{source:'offline',models:[]}})
-  await change('name','核校员');await click('快速创建')
+  await mount('library');await click('新建角色');await change('name','核校员')
+  assert.match(text(),/请填写名称和工作说明/);assert.equal(get({required:true,name:'prompt'}).value,'')
+  await change('prompt','校核原文');await click('创建角色')
   const a=(await api()).roles[0]
-  assert.match(a.description,/核校员/);assert.equal(a.modelPreference,'');assert.equal(a.presetId,'')
-  await mount('create');assert.match(text(),/主界面实时配置/)
-  await change('source','t:analyst');assert.equal(get('name').value,'调研员')
-  await click('带入主界面默认值');await click('快速创建')
+  assert.equal(a.name,'核校员');assert.equal(a.prompt,'校核原文');assert.equal(a.modelPreference,undefined);assert.equal(a.presetId,undefined)
+  await click('调研员');assert.equal(get('name').value,'调研员')
+  assert.doesNotMatch(text(),/modelPreference|presetId|reasoningEffort/);await click('创建角色')
   const b=(await api()).roles[1]
-  assert.equal(b.name,'调研员');assert.match(b.method,/独立来源/);assert.deepEqual(b.spaceIds,[])
-  for(const [key,value] of Object.entries(catalog.defaults))assert.equal(b[key],value)
+  assert.equal(b.name,'调研员');assert.match(b.method,/独立来源/);assert.equal(b.allSpaces,true)
+  for(const key of Object.keys(catalog.defaults))assert.equal(b[key],undefined)
 })
-test('wizard: source switches preserve edits, picked dependencies and routes, never copy assignments',async t=>{
+test('library: copy preserves work, not assignments or model claims; edit guard retains suggestions',async t=>{
   const {api,spaces,mount,click,change,get,navigation}=await panel(t)
-  const {roleId}=await api({action:'create',role:{name:'原始角色',prompt:'保留此指令',spaceIds:[spaces[0].id],modelPreference:'demo/n'}})
-  await mount('create');await change('name','独立角色');await change('source','t:editor');await click('分步填写')
-  await click('带入主界面默认值');await click('2. 行为与指令');await change('method','本地更改')
-  await click('3. 模型与路由');await click('添加备用路由');await change('routes:0:from','demo/m');await change('routes:0:to','demo/n')
-  await click('4. 预设与依赖');for(const key of ['requiredGroups','skills','tools','flows'])await change(key+':pick',true)
-  await click('1. 身份');await click('上一步');await change('source','r:'+roleId)
-  assert.equal(get('name').value,'独立角色');await click('管理角色');assert.deepEqual(navigation,[]);await click('取消')
-  await click('快速创建');const copy=(await api()).roles[1]
-  assert.deepEqual(copy.spaceIds,[]);assert.equal(copy.name,'独立角色');assert.equal(copy.prompt,'保留此指令');assert.equal(copy.method,'本地更改')
-  assert.equal(copy.modelPreference,'demo/m');assert.deepEqual(copy.routes,[{from:'demo/m',to:'demo/n'}])
-  assert.deepEqual(copy.skills,['audit']);assert.deepEqual(copy.requiredGroups,['builtin:core']);assert.deepEqual(copy.tools,['read']);assert.deepEqual(copy.flows,['sort'])
+  await api({action:'create',role:{name:'原始角色',prompt:'保留此指令',allSpaces:false,spaceIds:[spaces[0].id],modelPreference:'demo/n'}})
+  await mount('library');await click('复制角色');await click('编辑角色',1);await change('name','独立角色')
+  await change('method','本地更改');await change('skills','audit，audit');await change('flows','sort')
+  await click('返回');assert.deepEqual(navigation,[]);await click('继续编辑');assert.equal(get('name').value,'独立角色')
+  await click('保存修改');const copy=(await api()).roles[1]
+  assert.deepEqual(copy.spaceIds,spaces.slice(0,2).map(s=>s.id));assert.equal(copy.name,'独立角色');assert.equal(copy.prompt,'保留此指令');assert.equal(copy.method,'本地更改')
+  for(const key of ['modelPreference','routes','requiredGroups','tools'])assert.equal(copy[key],undefined)
+  assert.deepEqual(copy.skills,['audit']);assert.deepEqual(copy.flows,['sort'])
   await click('返回大厅');assert.deepEqual(navigation,['home'])
 })
-test('wizard: inherited defaults clear only model, reasoning and preset; a reviewed import is still required',async t=>{
+test('legacy import strips capabilities but preserves suggestions and requires reviewed creation',async t=>{
   const {api,mount,click,change,get,text}=await panel(t)
-  await mount('create');await click('导入角色包');assert.doesNotMatch(text(),/快速创建/)
+  await mount('library');await click('导入角色');assert.doesNotMatch(text(),/新建角色/)
   await change('rolePackage',JSON.stringify({format:'workspace-role/1',role:{name:'编辑',prompt:'审稿',skills:['unlisted'],modelPreference:'legacy/model'}}))
-  await click('检查并编辑副本');await click('带入主界面默认值');await click('跟随空间默认')
-  await click('3. 模型与路由');assert.equal(get('modelPreference').value,'');assert.equal(get('reasoningEffort').value,'')
-  await click('4. 预设与依赖');assert.equal(get('presetId').value,'');assert.equal(get({name:'skills:pick',value:'unlisted'}).checked,true)
-  await click('6. 空间与默认');await click('核对依赖');assert.equal((await api()).roles.length,0)
+  await click('检查并编辑副本');assert.doesNotMatch(text(),/legacy\/model|modelPreference|reasoningEffort|presetId/)
+  assert.equal(get('skills').value,'unlisted');await click('预览工作说明');assert.equal((await api()).roles.length,0)
   await click('创建角色');const [role]=(await api()).roles;assert.deepEqual(role.skills,['unlisted']);assert.equal(role.prompt,'审稿')
 })
 test('assignment: preview and override replace the entire list, keep search and unsaved selections, and confirm withdrawal inline',async t=>{
   const {api,spaces,mount,click,change,get,text}=await panel(t)
   const id=spaces[0].id,other={type:'checkbox',value:spaces[1].id}
-  await api({action:'create',role:{name:'甲',spaceIds:[id]}});await api({action:'create',role:{name:'乙'}})
+  await api({action:'create',role:{name:'甲',prompt:'复核',allSpaces:false,spaceIds:[id]}});await api({action:'create',role:{name:'乙',prompt:'编辑'}})
   await mount('assign');await change('search','甲');await change(other,true)
   await click('预览生效配置');assert.doesNotMatch(text(),/查找角色|保存分配|管理角色|dialog/);assert.match(text(),/返回分配/)
   await click('返回分配');assert.equal(get('search').value,'甲');assert.equal(get(other).checked,true)
   await click('编辑本空间配置');assert.doesNotMatch(text(),/查找角色|保存分配|管理角色|dialog/)
-  await change('prompt','仅本空间');await click('保存本空间配置')
+  await change('prompt','仅本空间');await click('保存修改')
   assert.equal((await api()).roles[0].overrides[id].prompt,'仅本空间');assert.equal(get('search').value,'甲');assert.equal(get(other).checked,true)
   await change('search','');await click('乙');await click('取消');assert.equal(get(other).checked,true)
   await change({type:'checkbox',value:id},false);await click('保存分配');await click('取消');assert.equal((await api()).roles[0].overrides[id].prompt,'仅本空间')
   await click('保存分配');await click('确认撤下');assert.deepEqual((await api()).roles[0].spaceIds,[spaces[1].id])
 })
-test('wizard: draft deletion stays inline and leaves the quick-create form intact',async t=>{
+test('library: draft deletion requires confirmation and retains unrelated saved work',async t=>{
   const {api,tool,mount,click,change,get}=await panel(t)
-  await tool('save-draft',{rolePlan:{role:{name:'旧草稿'}}});await mount('create');await change('name','新记录')
-  await click('删除草稿');await click('取消');assert.equal((await api()).drafts.length,1)
-  await click('删除草稿');await click('确认删除');assert.equal((await api()).drafts.length,0);assert.equal(get('name').value,'新记录')
+  await tool('save-draft',{rolePlan:{role:{name:'旧草稿'}}});await mount('library');await click('新建角色');await change('name','新记录');await click('保存草稿')
+  await click('删除草稿');await click('返回');assert.equal((await api()).drafts.length,2)
+  await click('删除草稿');await click('确认删除草稿');assert.equal((await api()).drafts.length,1);await click('继续编辑');assert.equal(get('name').value,'新记录')
 })
-test('real roles: wizard resumes an AI draft, saves model + default and reports partial assignments without enabling classic', async t=>{
+test('real roles: resume an AI draft without creating a default role or enabling disabled spaces', async t=>{
   const {api,spaces,tool,mount,click,change,text}=await panel(t)
   await tool('save-draft',{rolePlan:{role:{name:'调研员',description:'核对依据',expertise:'原始出处'}}})
-  await mount('create');await click('继续编辑');await click('2. 行为与指令')
-  await change('method','交叉验证');await click('生成指令草稿');assert.match(text(),/工作方法：交叉验证/)
-  await click('3. 模型与路由');await change('modelPreference','demo/m');await change('routes','not-valid')
-  await click('6. 空间与默认');await click('创建角色');assert.match(text(),/填写路由/)
-  await click('3. 模型与路由');await change('routes','demo/m -> demo/n');await click('6. 空间与默认')
-  await change({type:'checkbox',value:spaces[0].id},true);await change({type:'checkbox',value:'default-'+spaces[0].id},true)
-  await change({type:'checkbox',value:spaces[2].id},true);await click('创建角色');assert.match(text(),/简洁空间未启用角色/)
+  await mount('library');await click('继续编辑');await change('prompt','核对依据')
+  await change('method','交叉验证');await click('预览工作说明');assert.match(text(),/工作方法：交叉验证/)
+  assert.doesNotMatch(text(),/modelPreference|defaultRoleId|routes:0/);await click('创建角色')
   const d=await api(),r=d.roles[0]
-  assert.deepEqual(r.spaceIds,[spaces[0].id]);assert.equal(d.drafts.length,0);assert.equal(d.spaces[0].defaultRoleId,r.id)
-  assert.deepEqual(r.routes,[{from:'demo/m',to:'demo/n'}]);assert.equal(r.expertise,'原始出处');assert.equal(r.method,'交叉验证');assert.equal(d.spaces[2].enabled,false)
+  assert.deepEqual(r.spaceIds,spaces.slice(0,2).map(s=>s.id));assert.equal(d.drafts.length,0);assert.equal(d.spaces[0].defaultRoleId,undefined)
+  assert.equal(r.routes,undefined);assert.equal(r.expertise,'原始出处');assert.equal(r.method,'交叉验证');assert.equal(d.spaces[2].enabled,false)
+  await assert.rejects(api({action:'roster',spaceId:spaces[0].id,defaultRoleId:r.id,revision:d.revision}),/不设置默认角色/)
 })
 test('real roles: quick creation, assignment, roster order, cross-space delegation rules and leader',async t=>{
   const {api,spaces,mount,click,change,text}=await panel(t)
-  await mount('create')
+  await mount('library')
   for (const name of ['写作','校对']) {
-    await change('name',name);await change('description',name+'职责');await click('快速创建')
-    assert.match(text(),/已创建角色/)
+    await click('新建角色');await change('name',name);await change('prompt',name+'内容');await change('description',name+'职责');await click('创建角色')
+    assert.match(text(),new RegExp(name+' v1'))
   }
-  await mount('assign');await click('选中所有允许角色的空间');await click('保存分配')
-  await click('校对');await change({type:'checkbox',value:spaces[0].id},true);await click('保存分配')
+  await mount('assign');await click('校对');await change({type:'checkbox',value:spaces[1].id},false);await click('保存分配');await click('确认撤下')
   const d=await api(),[a,b]=d.roles
   assert.deepEqual(a.spaceIds,spaces.slice(0,2).map(s=>s.id));assert.deepEqual(b.spaceIds,[spaces[0].id])
-  await mount('teams');await click('下移');await change('defaultRoleId',b.id);await click('保存名单和默认角色')
-  const updated=(await api()).spaces[0];assert.deepEqual(updated.roleOrder,[b.id,a.id]);assert.equal(updated.defaultRoleId,b.id)
+  await mount('teams');await click('下移');await click('保存排序')
+  const updated=(await api()).spaces[0];assert.deepEqual(updated.roleOrder,[b.id,a.id]);assert.equal(updated.defaultRoleId,undefined)
   await click('跨空间团队模板');await change('teamName','编辑组');await change('mode','sequential')
   await click('添加成员');await click('添加成员');await click('带入角色职责');assert.match(text(),/校对职责/);await change('role-m1',b.id);await change('space-m2',spaces[1].id)
   await change('duty-m1','核对');await change({type:'checkbox',value:'m2'},true);await change('handoff','交稿');await change('summary','汇总')
@@ -192,22 +183,23 @@ test('standalone factory with real ReactDOM: cold hall, modes, main lifecycle, i
     assert.ok(dimensions[0]<=dimensions[1]+1,`${name}: ${dimensions}`)
     if(process.env.DSH_TEST_SHOTS){const dir=path.resolve(process.env.DSH_TEST_SHOTS);fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:path.join(dir,'hall-ui-'+name+'.png'),animations:'disabled'})}
   }
-  await page.locator('.dshws-launch button').nth(3).waitFor()
-  assert.equal(await page.locator('.dshws-card').count(),12);assert.deepEqual(await page.evaluate(()=>events),['status'])
-  await shot('home');await page.locator('.dshws-launch button').first().click();await click('只退出主界面');await click('确认退出主界面')
-  await page.locator('.dshws-launch button').nth(1).click();assert.deepEqual(await page.evaluate(()=>events),['status','start','stop',spaces[0].id])
+  await page.locator('.ws-entry-name').nth(3).waitFor()
+  assert.equal(await page.locator('.dshws-card').count(),10);assert.deepEqual(await page.evaluate(()=>events),['status'])
+  await shot('home');await page.locator('.ws-entry-name[data-main=true]').click();await click('只退出主界面');await click('确认退出主界面')
+  await page.locator(`[data-launch-id="${spaces[0].id}"]`).click();assert.deepEqual(await page.evaluate(()=>events),['status','start','stop',spaces[0].id])
   await page.evaluate(id=>window.dispatchEvent(new CustomEvent('dsh-hall-navigate',{detail:{spaceId:id,sidebar:true}})),spaces[0].id)
   await page.locator('aside .dshws-launch-side').waitFor();await click('收起侧栏')
   await page.emulateMedia({colorScheme:'light'})
   await page.setViewportSize({width:375,height:720});await shot('narrow')
-  await page.locator('[data-hall-role=create]').click();await input('name','校稿员');await input('description','核查引用');await click('带入主界面默认值');await shot('wizard')
-  await click('分步填写');await click('3. 模型与路由');assert.equal(await page.locator('[name=modelPreference]').inputValue(),'demo/m');await shot('models')
-  await click('4. 预设与依赖');await page.locator('[name="skills:pick"]').check();await shot('deps');await click('1. 身份');await click('上一步')
-  await click('快速创建');await page.getByText('已创建角色',{exact:true}).first().waitFor()
+  await page.locator('[data-hall-role=manage]').click();await click('新建角色');await input('name','校稿员');await input('prompt','核查引用');await shot('editor-new')
+  await page.getByText('职责、方法与风格',{exact:true}).click();await input('description','核查引用')
+  assert.equal(await page.locator('[name=modelPreference],[name=presetId],[name=routes]').count(),0)
+  await page.getByText('经验、参考索引与建议',{exact:true}).click();await input('skills','audit');await shot('suggestions')
+  await click('创建角色');await page.getByText('校稿员 v1',{exact:true}).first().waitFor()
   assert.deepEqual((await api()).roles[0].skills,['audit'])
-  await page.setViewportSize({width:768,height:780});await click('管理角色');await click('编辑角色本体');await shot('editor')
+  await page.setViewportSize({width:768,height:780});await click('编辑角色');await shot('editor')
   await click('返回');await page.getByText('更多操作').click();await click('复制角色');await page.getByText('校稿员 副本 v1').waitFor()
-  await page.getByText('更多操作').first().click();await page.getByText('更多操作').last().click();await click('归档角色');await click('确认归档')
+  await page.getByText('更多操作').last().click();await page.getByRole('button',{name:'归档角色',exact:true}).last().click();await click('确认归档')
   await page.getByText('已归档 (1)').click();await click('恢复角色');await page.getByText('校稿员 副本 v1').waitFor()
   await page.setViewportSize({width:1280,height:800});await shot('roles-light')
   await page.emulateMedia({colorScheme:'dark'});await shot('roles-dark')
@@ -216,17 +208,18 @@ test('standalone factory with real ReactDOM: cold hall, modes, main lifecycle, i
   await input('triggers','审稿\n对稿');await input('except','仅校正错字');await shot('preference')
   await click('保存并确认');await click('精确匹配预览');await input('preview-terms','对稿');await click('查看匹配结果')
   await page.getByText(/偏好：审稿先区分/).waitFor();await shot('preference-result')
-  await click('返回大厅');await page.locator('[data-hall-role=teams]').scrollIntoViewIfNeeded();await shot('four-cards')
+  await click('返回大厅');await page.locator('[data-hall-role=manage]').scrollIntoViewIfNeeded();await shot('one-library')
+  assert.equal(requests.filter(([p])=>p.endsWith('hall/role-catalog')).length,0)
   const current=await api(),roleId=current.roles[0].id
   const assigned=await api({action:'assign',roleId,spaceIds:[spaces[0].id],revision:current.revision})
-  await page.locator('[data-hall-role=assign]').click();await input('search','校稿');await shot('assign')
+  await page.locator('[data-hall-role=manage]').click();await page.getByText('可见范围与排序',{exact:true}).click();await click('调整可见范围');await input('search','校稿');await shot('assign')
   await click('预览生效配置');await page.getByRole('button',{name:'返回分配'}).waitFor()
   assert.equal(await page.locator('[role=dialog],dialog,[name=search]').count(),0);await shot('assign-preview');await click('返回分配')
   await click('编辑本空间配置');await input('prompt','仅用于返回保护测试');await shot('assign-edit')
   assert.equal(await page.locator('[role=dialog],dialog,[name=search]').count(),0);await click('返回');await click('放弃修改')
   assert.equal(await page.locator('[name=search]').inputValue(),'校稿');await click('返回大厅')
   await api({action:'save-team',revision:assigned.revision,team:{name:'核对组',leader:'member',mode:'parallel',members:[{id:'member',spaceId:spaces[0].id,roleId,duty:'核对数据'}]}})
-  await page.locator('[data-hall-role=teams]').click();await click('跨空间团队模板');await click('用已保存模板分工')
+  await page.locator('[data-hall-role=manage]').click();await page.getByText('可见范围与排序',{exact:true}).click();await click('角色顺序与团队模板');await click('跨空间团队模板');await click('用已保存模板分工')
   await click('填入任务草稿');assert.equal(await page.getByLabel(/任务说明/).inputValue(),'核对数据')
   await click('按模板分工');await click('载入团队模板');await click('确认载入');await page.getByText('已载入草案，请核对材料和步骤。').waitFor()
   assert.equal(await page.getByLabel(/本步说明/).inputValue(),'核对数据')

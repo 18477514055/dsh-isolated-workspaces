@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import net from 'node:net'
 import {createRequire} from 'node:module'
 import {resolveDshInstall} from '../lib/paths.js'
 import {WorkspaceRegistry} from '../lib/registry.js'
 import {SpaceHostManager} from '../lib/host-manager.js'
 import {safeRemoveDir} from '../lib/fs-utils.js'
+import {AXIS,installFixture} from './companion-fixture.mjs'
 
 test('native workspace: drag sidebar, sync two modules, cold boot on a new origin', {skip:!process.env.DSH_TEST_CONFIG_BROWSER},async t=>{
   const {chromium}=createRequire(import.meta.url)(process.env.DSH_TEST_CONFIG_BROWSER)
@@ -24,13 +26,16 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
   const shot=async name=>{if(shots && page && !page.isClosed())await page.screenshot({path:path.join(shots,name+'.png')})}
   const errors=[]
   try {
-    fs.mkdirSync(primaryDir);put('profiles/desktop/package.json',{name:'fixture',dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','dsh-session-hub']}}})
-    put('plugin-data/dsh-session-hub/router/routes.json',{version:1,sessions:{neverImport:{}},templates:{sample:{name:'Sample',allowedSubagents:null,taskRoutes:[],allowSelfSubagent:true}}})
-    put('plugin-data/dsh-session-hub/prompts/prompts.json',{version:1,nextId:2,items:[{n:1,text:'Demo prompt'}]})
+    // Separate sources keep the two-file import meaningful even when two
+    // initialized Axis installations already share their common projection.
+    fs.mkdirSync(primaryDir);put('profiles/desktop/package.json',{name:'fixture',dependencies:{[AXIS]:'2.4.0'},dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','dsh-int-model-router','dsh-prompt-palette']}}})
+    installFixture(mainHome,'axis','desktop')
+    put('plugin-data/dsh-int-model-router/routes.json',{version:1,sessions:{neverImport:{}},templates:{sample:{name:'Sample',allowedSubagents:null,taskRoutes:[],allowSelfSubagent:true}}})
+    put('plugin-data/dsh-prompt-palette/prompts.json',{version:1,nextId:2,items:[{n:1,text:'Demo prompt'}]})
     for(const [name,desc] of [['copy-edit','检查选中文本的标点与用词，逐项列出建议。'],['release-notes','按模块整理版本说明和验收结果。'],['project-review','复核改动范围、测试结果与待处理事项。']]){
       const loc=path.join(mainHome,'skills',name);fs.mkdirSync(loc,{recursive:true});fs.writeFileSync(path.join(loc,'SKILL.md'),`---\nname: ${name}\ndescription: ${desc}\n---\nFixture`)
     }
-    registry.create({id,primaryDir,name:'示例工作空间',allowedGroups:['builtin:filesystem','builtin:skills','builtin:shell','builtin:subagent'],ledger:{autoInit:false}})
+    registry.create({id,primaryDir,name:'示例工作空间',allowedGroups:['builtin:filesystem','builtin:skills','builtin:shell','builtin:subagent'],instancePolicy:{features:{hub:'external',gate:'builtin',preset:'builtin',context:true}},ledger:{autoInit:false}})
     const tools=path.join(mainHome,'plugin-data/dsh-isolated-workspaces/tools')
     fs.mkdirSync(tools,{recursive:true})
     fs.writeFileSync(path.join(tools,'count_words.mjs'),`export default {name:'count_words',description:'Count words in a passage.',parameters:{type:'object'},execute:async()=>0}`)
@@ -42,6 +47,8 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
       '        api: openai-completions','        baseURL: https://example.invalid/v1',
       '        models: [{id: writer, name: Writer}, {id: editor, name: Editor}]','',
     ].join('\n'))
+    let conflict
+    t.after(()=>{if(conflict?.listening)conflict.close()})
     for(let cycle=0;cycle<2;cycle++) {
       const {origin,launchUrl}=await manager.start(id)
       const login=await fetch(launchUrl,{redirect:'manual'});assert.equal(login.status,303)
@@ -65,10 +72,27 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
       await page.addLocatorHandler(page.getByText('预览版说明',{exact:true}),async()=>page.getByRole('button',{name:'继续',exact:true}).click())
       await page.addLocatorHandler(page.getByText('开始使用',{exact:true}),async()=>page.getByRole('button',{name:'关闭',exact:true}).last().click())
       await page.getByText('探索未至之境',{exact:true}).first().waitFor({timeout:3500}).catch(()=>{})
-      await page.getByText(cycle?'Workspace Settings':'空间设置',{exact:true}).first().click()
+      if(cycle){
+        assert.equal(prefs.prefs?.lang,'en','a new origin must receive the stored language')
+        await page.waitForFunction(()=>localStorage.getItem('dsh-workspaces/lang')==='en')
+      }
+      await page.getByRole('button',{name:cycle?'Workspace Settings':'空间设置',exact:true}).first().click()
       const handle=page.locator('[data-side=sidebar]').first();await handle.waitFor()
       const left=()=>handle.evaluate(n=>parseFloat(n.style.left)||n.getBoundingClientRect().left)
-      await page.locator('.dshws-settings-nav').getByText(cycle?'Session capabilities':'对话能力与设置对照',{exact:true}).click()
+      const editor=page.locator('[data-workspace-editor="ws-config"]')
+      await editor.locator('[data-section=tools]').click()
+      await editor.getByText(cycle?'Session capabilities':'对话能力与设置对照',{exact:true}).waitFor()
+      // Exercise the actual plugin preference event across two same-origin
+      // documents, without reinstating the retired official-settings shortcuts.
+      async function language(value){
+        const sibling=await context.newPage()
+        try{
+          await sibling.goto(origin+'/dsh-isolated-workspaces/health')
+          await sibling.evaluate(v=>localStorage.setItem('dsh-workspaces/lang',v),value)
+          await editor.locator('nav').getByText(value==='en'?'Models & accounts':'模型与账号',{exact:true}).waitFor()
+          await page.getByRole('button',{name:value==='en'?'Workspace Settings':'空间设置',exact:true}).first().waitFor()
+        }finally{await sibling.close();await page.bringToFront()}
+      }
       const cap=page.locator('.wsc'), parallel=cap.locator('.wsc-cols').filter({hasText:cycle?'Parallel tool calls':'并行工具调用数'})
       await parallel.waitFor()
       assert.equal(await parallel.locator('span').nth(1).innerText(),'50')
@@ -112,8 +136,15 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
         first=origin
         await page.setViewportSize({width:1830,height:1040})
         const rootPane=page.locator('.wsa-root'), nav=key=>page.locator(`[data-section="${key}"]`).click()
-        const widthPx=await page.locator('.dshws-settings-grid').evaluate(el=>el.getBoundingClientRect().width)
+        const widthPx=await editor.evaluate(el=>el.getBoundingClientRect().width)
         assert.ok(widthPx>1400&&widthPx<=1505);t.diagnostic(`Settings width: ${widthPx}`)
+        async function saveDraft(){
+          const receipt=page.waitForResponse(r=>r.url().endsWith('/workspace-settings')&&r.request().method()==='POST')
+          await editor.locator('[data-ws-save]').click()
+          const response=await receipt
+          assert.equal(response.status(),200);assert.equal((await response.json()).record.id,id)
+          await page.waitForFunction(()=>document.querySelector('[data-ws-save]')?.disabled && !document.querySelector('.ws2-section > fieldset')?.disabled)
+        }
         for(const [key,kind] of [['plugins','plugin'],['mcp','mcp'],['local','local_tool'],['skills','skill'],['models','model']]){
           await nav(key)
           const main=page.locator(`[data-main-kind="${kind}"]`),own=page.locator(`[data-private-kind="${kind}"]`)
@@ -131,15 +162,17 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
             const row=own.locator(`[data-private-name="${entry.name}"]`);await row.waitFor()
             await rootPane.evaluate(n=>n.scrollTop=0)
             if(kind==='skill'){
-              await main.getByText('copy-edit',{exact:true}).waitFor()
+              await main.getByText('copy-edit',{exact:true}).first().waitFor()
               assert.equal(await main.getByText(entry.name,{exact:true}).count(),0)
             }
             const grant=kind==='local_tool'?'tool:'+entry.name:kind==='mcp'?'mcp:'+entry.name:null
             if(grant){
-              await main.getByText(kind==='local_tool'?'count_words':'reference',{exact:true}).waitFor()
+              await main.getByText(kind==='local_tool'?'count_words':'reference',{exact:true}).first().waitFor()
               assert.ok(!registry.get(id).allowedGroups.includes(grant))
               await row.getByRole('checkbox').click()
               await page.waitForFunction(k=>document.querySelector(`[data-private-kind="${k}"] input[type=checkbox]:checked:enabled`),kind)
+              assert.ok(!registry.get(id).allowedGroups.includes(grant),'private grants are staged, not written during a click')
+              await saveDraft()
               assert.ok(registry.get(id).allowedGroups.includes(grant))
               assert.equal(await main.getByText(entry.name,{exact:true}).count(),0)
             }
@@ -152,6 +185,8 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
             if(grant){
               const saved=page.locator(`[data-saved-access="${kind}"]`).filter({hasText:grant})
               await saved.getByText('撤销授权').click();await saved.waitFor({state:'detached'})
+              assert.ok(registry.get(id).allowedGroups.includes(grant))
+              await saveDraft()
               assert.ok(!registry.get(id).allowedGroups.includes(grant))
             }
           }else {
@@ -164,12 +199,20 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
         }
         t.diagnostic('Browser: five separate double sections, install and remove four private examples without changing the main allowlist')
         await page.setViewportSize({width:1440,height:960})
+        await page.evaluate(async()=>{
+          const {watchSidebar}=await import('/dsh-isolated-workspaces/hall/layout-prefs.mjs')
+          window.reportedEdges=[]
+          const bridge={resizeSidebar:w=>window.reportedEdges.push(w)}
+          window.stopEdge=watchSidebar({document,dshHallShell:bridge,ResizeObserver,requestAnimationFrame:requestAnimationFrame.bind(window),cancelAnimationFrame:cancelAnimationFrame.bind(window),addEventListener:addEventListener.bind(window),removeEventListener:removeEventListener.bind(window)})
+        })
         const box=await handle.boundingBox(),start=await left(),x=box.x+box.width/2,y=box.y+box.height/2
         const saved=page.waitForResponse(r=>r.url().endsWith('/hall/layout-prefs') && r.request().method()==='POST')
         await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+72,y,{steps:7});await page.mouse.up()
         assert.equal((await saved).status(),200);width=await left();assert.ok(width>start+52,`${start} -> ${width}`)
+        await page.waitForFunction(w=>window.reportedEdges.length>=2 && Math.abs(window.reportedEdges.at(-1)-w)<5,width,{timeout:3000})
+        t.diagnostic('Sidebar edges: '+(await page.evaluate(()=>{window.stopEdge();return window.reportedEdges})).join(','))
         await page.locator('[data-section=data]').click()
-        await page.locator('.dshws-sync-entry').first().click()
+        await editor.locator('[data-sync-entry]').click()
         const modal=page.locator('.dshws-sync');await modal.getByText('一键同步全部',{exact:true}).waitFor()
         await modal.locator('.dshws-sync-row').filter({hasText:'dsh-int-model-router'}).waitFor()
         await shot('plugin-settings')
@@ -177,25 +220,35 @@ test('native workspace: drag sidebar, sync two modules, cold boot on a new origi
         await modal.getByText('一键同步全部',{exact:true}).click()
         const result=await (await response).json();assert.equal(result.filesCopied,2,JSON.stringify(result));assert.ok(result.needsReload)
         const switched=page.waitForResponse(r=>r.url().endsWith('/hall/layout-prefs') && r.request().method()==='POST' && r.request().postDataJSON().lang==='en')
-        await page.locator('.dshws-settings-nav [data-ws-language]').click()
+        await language('en')
         assert.equal((await switched).status(),200)
       } else {
         assert.notEqual(first,origin)
         assert.equal(prefs.prefs.lang,'en')
-        await page.locator('.dshws-settings-nav').getByText('Models & providers',{exact:true}).waitFor()
+        await editor.getByText('Models & accounts',{exact:true}).waitFor()
         await page.locator('[data-section=local]').click()
         await page.locator('[data-private-kind=local_tool] [data-private-action=add]').waitFor()
         await shot('assets-en')
-        await page.locator('.dshws-settings-nav [data-ws-language]').click()
+        await language('zh')
         assert.ok(Math.abs(await left()-width)<2,`sidebar expected ${width} got ${await left()} saved ${JSON.stringify(prefs)}`)
         const get=async route=>{const r=await fetch(origin+route,{headers:{cookie}});assert.equal(r.status,200);return r.json()}
-        assert.equal((await get('/dsh-session-hub-prompts/list')).items[0]?.text,'Demo prompt')
-        assert.equal((await get('/dsh-session-hub-router/templates.json')).templates[0]?.name,'Sample')
+        assert.equal((await get('/'+AXIS+'-prompts/list')).items[0]?.text,'Demo prompt')
+        assert.equal((await get('/'+AXIS+'-router/templates.json')).templates[0]?.name,'Sample')
+        const routes=JSON.parse(fs.readFileSync(path.join(mainHome,'workspaces',id,'plugin-data',AXIS,'router','routes.json'),'utf8'))
+        assert.equal(Object.hasOwn(routes.sessions,'neverImport'),false)
         await page.locator('[data-section=plugins]').click();await shot('workspace-reopened')
         t.diagnostic(`two origins: sidebar ${width}px, English restored, prompts and routes read back via live handlers`)
       }
       assert.deepEqual(errors,[])
       await context.close();await manager.stopAll()
+      if(!cycle){
+        const restart=await manager.start(id)
+        assert.equal(restart.origin,first,'normal restart must retain the same storage origin')
+        assert.equal((await fetch(restart.launchUrl,{redirect:'manual'})).status,303)
+        await manager.stopAll()
+        conflict=net.createServer(socket=>socket.destroy())
+        await new Promise((resolve,reject)=>conflict.once('error',reject).listen(Number(new URL(first).port),'127.0.0.1',resolve))
+      }
     }
   } catch(e) {await shot('workspace-error');t.diagnostic(JSON.stringify(errors));throw e}
   finally {await browser.close();const stderr=manager.instances.get(id)?.stderrTail||[];await manager.stopAll();safeRemoveDir(root);if(stderr.length)t.diagnostic(stderr.join('\n').replace(/(?:token=|Bearer )\S+/gi,'[masked]'))}

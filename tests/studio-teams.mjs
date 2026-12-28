@@ -7,6 +7,7 @@ import React from 'react'
 import renderer from 'react-test-renderer'
 import { TeamBoardStore } from '../lib/team-board.js'
 import { createRoleLibrary } from '../lib/role-library.js'
+import { policyOf, newPolicy } from '../lib/instance-policy.js'
 import { handleSpaceDelegateRoute } from '../lib/space-delegate.js'
 import { createModule } from '../lib/studio/teams.js'
 import Panel from '../lib/studio/teams.client.js'
@@ -25,20 +26,24 @@ function fixture(t) {
     models:{defaultModel:'p/m',allowed:['p/m','q/m']}}))
   const registry = { get:id=>records.find(x=>x.id===id),list:()=>records }
   const board = new TeamBoardStore(mainHome), lib = createRoleLibrary({mainHome,registry})
-  const role = lib.save({action:'save',revision:0,role:{name:'Editor',spaceIds:['ws-a'],modelPreference:'q/m'}}).role
+  const role = lib.save({action:'save',revision:0,role:{name:'Editor',prompt:'Check the draft',modelPreference:'q/m'}}).role
   const calls = [], replies = new Map()
   const env = { mainHome, registry, teamBoard:board, hostManager:{getStatus:()=>({state:'running'})},
     isAdvanced:id=>!!registry.get(id) && !registry.get(id).archived,
     async callSpaceInternalDelegate({spaceId,subroute,body}) {
       calls.push({spaceId,subroute,body})
-      if (subroute==='capabilities') return {ok:true,spaceId,supportsAgentTeams:true,models:['p/m','q/m'].map(key=>({key,reasoningEfforts:[{id:'high'}]}))}
+      if (subroute==='capabilities') {
+        const rolesEnabled=policyOf(registry.get(spaceId)).features.roles
+        return {ok:true,spaceId,supportsAgentTeams:true,models:['p/m','q/m'].map(key=>({key,reasoningEfforts:[{id:'high'}]})),
+          rolesEnabled,roles:rolesEnabled?[{id:role.id,name:role.name,prompt:role.prompt,references:'private',supplement:spaceId+' notes'}]:[]}
+      }
       if (subroute==='tool-gate') return {ok:true,groups:[{groupId:'builtin:core',tools:['read']}]}
       if (subroute==='status') return { ok:true,spaceId,sessionId:body.sessionId,status:'idle',reply:`result-${body.sessionId}`,
         recentMessages:[{text:'prior chat'}],...replies.get(body.sessionId) }
       assert.equal(subroute,'run')
       if (body.sessionId) return {ok:true,spaceId,sessionId:body.sessionId,afterSeq:10,createdNew:false}
       const [provider,model] = body.model.split('/')
-      return {ok:true,spaceId,createdNew:true,sessionId:`sid-${calls.length}`,afterSeq:1,roleApplied:{roleId:body.roleId,version:role.version},
+      return {ok:true,spaceId,createdNew:true,sessionId:`sid-${calls.length}`,afterSeq:1,roleApplied:{roleId:body.roleId,version:role.version,temporary:true},
         modelApplied:{selected:{provider,model}}, controlsApplied:{permissionPreset:body.permissionPreset,teamMode:body.teamMode},toolGateApplied:{hiddenGroups:body.disabledToolGroups}}
     } }
   const mod = createModule(env), send = (a,c=ui)=>mod.dispatch(a,c), runs = ()=>calls.filter(c=>c.subroute==='run').map(c=>c.body)
@@ -46,7 +51,7 @@ function fixture(t) {
   return {env,send,lib,board,role,records,calls,runs,replies,propose,mod}
 }
 
-test('classic accepts no-role reviews only; archived, remote delegation settings and role visibility', async t=>{
+test('independent role switch, archived targets, remote delegation settings and role visibility', async t=>{
   const {send,env,records,calls,board,role,propose} = fixture(t)
   assert.deepEqual((await send({})).spaces.map(s=>s.id),['ws-a','ws-b','classic'])
   await assert.rejects(send({},{}),/身份/)
@@ -59,15 +64,21 @@ test('classic accepts no-role reviews only; archived, remote delegation settings
   board.updateSpaceSettings('ws-b',{mode:'inherit'})
   assert.equal(calls.length,0)
   assert.deepEqual((await send({action:'catalog',spaceId:'classic'})).roles,[])
-  await assert.rejects(propose([work('a',{spaceId:'classic',roleId:role.id})]),/简洁/)
-  await send(confirm(await propose([work('a',{spaceId:'classic'})]),'start'))
-  assert.equal(calls.find(x=>x.subroute==='run').body.skipDefaultRole,true)
-  await assert.rejects(propose([work('a',{roleId:role.id,spaceId:'ws-b'})]),/未分配/)
+  const draft=await propose([work('a',{spaceId:'classic',roleId:role.id})])
+  assert.match(draft.assignments[0].roleNotice,/无角色/)
+  const running=await send(confirm(draft,'start'))
+  assert.match(running.entries[0].note,/无角色/)
+  assert.equal(Object.hasOwn(calls.find(x=>x.subroute==='run').body,'roleId'),false)
+  records[2].instancePolicy=newPolicy({features:{roles:true}})
+  const catalog=await send({action:'catalog',spaceId:'classic'})
+  assert.equal(catalog.roles[0].id,role.id);assert.equal(catalog.roles[0].supplement,'classic notes')
+  assert.doesNotMatch(JSON.stringify(catalog.roles),/private|ws-a notes/)
+  await assert.rejects(propose([work('a',{roleId:'deleted-role',spaceId:'ws-b'})]),/不可用/)
   env.hostManager.getStatus=()=>({state:'sleeping'})
   await assert.rejects(propose([work('a')]),/启动/)
 })
 
-test('precise model identity, defaults before preferences, user before conditions, exact ordered fallback only',async t=>{
+test('precise model identity, no role-based model, user before conditions, exact ordered fallback only',async t=>{
   const {records,propose,role,runs} = fixture(t)
   const assign = async (step,extra)=> (await propose([work('a',{roleId:role.id,...step})],extra)).assignments[0]
   assert.equal((await assign()).source,'space')
@@ -78,7 +89,7 @@ test('precise model identity, defaults before preferences, user before condition
   for (const when of ['budget','offline','imageRef']) assert.equal((await assign({routes:[{...routes[0],when}],material:true},
     {...long,budget:3,offline:true,imageRef:true})).selected,'q/m')
   records[0].models.defaultModel = ''
-  assert.equal((await assign()).source,'role')
+  await assert.rejects(assign(),/默认模型/)
   records[0].models.allowed = ['q/m']
   await assert.rejects(assign({model:'p/m'}),/路由/)
   await assert.rejects(assign({model:'m'}),/provider/)
@@ -136,7 +147,7 @@ test('running and input-required hold slots; status cursor remains anchored; no 
   let r = await send(confirm(await propose([work('a'),work('b')],{concurrency:1}),'start'))
   const sessionId = r.entries[0].sessionId
   r = await send(confirm(r,'steer',{stepId:'a',message:'refine'}))
-  assert.deepEqual(runs()[1],{mode:'async',sessionId,prompt:'refine',deliveryMode:'steer',requireStudio:false})
+  assert.deepEqual(runs()[1],{mode:'async',sessionId,prompt:'refine',deliveryMode:'steer'})
   replies.set(sessionId,{status:'input-required',pendingInputDetails:[{type:'approval/request'}],afterSeq:100,reply:'intermediate'})
   r = await send({action:'refresh',id:r.id}); assert.equal(r.entries[0].state,'input')
   assert.ok(!r.entries[0].output);assert.equal(r.active,1)
@@ -158,8 +169,9 @@ test('policy and role revisions rechecked before send; board edits never overwri
   board.updateTask(id,{status:'blocked',resultSummary:'human'})
   r = await send({action:'refresh',id:r.id})
   assert.equal(board.getTask(id).resultSummary,'human');assert.ok(!r.entries[1].ready)
-  records[0].experienceMode = 'classic'
-  await assert.rejects(send({action:'refresh',id:draft.id}))
+  records[0].instancePolicy=newPolicy({features:{roles:false}})
+  assert.deepEqual((await send({action:'catalog',spaceId:'ws-a'})).roles,[])
+  assert.equal((await send({action:'refresh',id:draft.id})).started,false)
   await send({action:'refresh',id:r.id})
   records[0].archived=true
   await assert.rejects(send({action:'refresh',id:r.id}))
@@ -184,10 +196,10 @@ test('draft isolated from caller mutation; no duplicate start or credential-like
   assert.equal(runs().length,2)
 })
 
-test('refuse linked team storage and stale classic runtime before dispatch', async t=>{
+test('refuse linked team storage and missing destination record before dispatch', async t=>{
   const {send,board,env} = fixture(t)
-  const result = await handleSpaceDelegateRoute({route:'/internal/delegate/capabilities',method:'POST',body:{requireStudio:true},policy:{isStudio:()=>false},ctx:{}})
-  assert.equal(result.body.ok,false)
+  const result = await handleSpaceDelegateRoute({route:'/internal/delegate/capabilities',method:'POST',body:{},policy:{getSpaceRecord:()=>null},ctx:{}})
+  assert.equal(result.status,403);assert.equal(result.body.ok,false)
   board.createTask({subject:'fixture'})
   fs.linkSync(board.filePath,path.join(env.mainHome,'duplicate'))
   await assert.rejects(send({action:'list'}),/链接/)
@@ -223,7 +235,7 @@ test('production transport and delegate route with fake fetch, controller and mo
   t.mock.method(globalThis,'fetch',async (url,init)=>{
     assert.equal(init.headers['x-workspace-token'],'test-only')
     const result = await handleSpaceDelegateRoute({route:new URL(url).pathname.replace('/dsh-isolated-workspaces',''),method:init.method,
-      body:JSON.parse(init.body),policy:{spaceId:id,primaryDir:env.mainHome,isStudio:()=>true},ctx:{get:k=>services[k]},
+      body:JSON.parse(init.body),policy:{spaceId:id,primaryDir:env.mainHome,getSpaceRecord:()=>env.registry.get(id)},ctx:{get:k=>services[k]},
       roles:{applyDefault:async()=>{throw Error('review must not select the default role')}},
       toolGate:{buildTriStateView:()=>({groups:[{groupId:'builtin:subagent',tools:['subagent']}]}),setL3ForSession:(_,v)=>v}})
     return Response.json(result.body,{status:result.status})

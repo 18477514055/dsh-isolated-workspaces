@@ -1,6 +1,8 @@
 # 选管理目标，再决定是否同步
 
-**只操作当前空间**仍用 `workspace_*`。独立桌面大厅运行时，普通模式与隔离模式的完整控制面还提供 15 个 `workspaces_*` 同名入口。工具可见性仍受宿主门控影响。每次跨空间请求都会显示来源 ID、目标和操作，由人选择允许一次或拒绝。超时、身份变化或拒绝不会回退到另一目标。安全模式、精简控制面、已绑定角色的会话不能发起此类请求。
+**只操作当前空间**用 `workspace_*`。普通、隔离空间在完整控制面和跨实例通道可用时，可按权限使用部分 `workspaces_*` 工具。先核对[来源的对外权限、目标的对内权限](./hall-instances.md)和会话工具门控。安全模式、精简控制面或已绑定角色的会话不能发起这类对等请求。
+
+只读查询、单独改名等普通操作不额外触发插件的高影响确认，仍受宿主检查。派发任务、安装代码、更改资源接入、启停实例等操作需在发起对话确认。超时、权限变化或拒绝不会自动改用其他目标。受托会话不能代批或继承发起人的管理权限，跨实例修改请求需回到原对话处理。
 
 | 意图 | 调用示例 |
 |---|---|
@@ -15,7 +17,8 @@
 
 ## 覆盖范围
 
-- 同名入口：目录与资源、新建隔离空间（不复制凭据）、配置更新、生命周期、归档和恢复、快照清单、工作区清单与改名、上下文、门控、台账摘要、轻量工具清单、App 设置、模板清单与摘要、会话。只开放各自声明的动作子集，不转发任意工具、委托、凭据、代审批、强停或软删除。
+- 允许的操作包括查询目录与资源、新建隔离空间（不复制凭据）、配置更新、空闲时停止或归档、查看快照清单、工作区清单与改名、上下文、门控、台账摘要、设置和会话管理。每个入口仅开放声明的动作，不转发任意工具、代审批、强停或软删除。
+- 按权限可用 `workspaces_delegate` 单目标派发，`workspaces_delegate_status` 只跟踪、等待或中止本会话发出的委托。`workspaces_resources` 管理可见接入，`workspaces_pool_install` 维护公共池。受托会话不能写入公共池。实验室有[单独的入口与授权条件](./hall-lab.md)。
 - `main_profile` 支持无密钥 stdio/HTTP(S) MCP，明确可修改的官方显示、语言、输入、并行度等设置和已有插件的普通偏好，单文件技能，轻量 JS 工具，以及 `dsh-main-*` / `dsh-local-*` 的受管三文件本地插件。不是任意文件编辑器。已分配的共享源码、含动态表达式的目标、凭据和权限策略等受保护；插件不支持原地升级。备份仅保留在本机。主端 `setting` 用 `update` 合并 `settingConfig`。
 - `space_extension` 支持 `skill`、`local_tool`、`plugin`、`mcp` 的 `list/install/remove`。单独安装不自动授权。工作空间的在线市场仍只改当前空间。
 
@@ -27,7 +30,7 @@
 
 ## English
 
-Local `workspace_*` tools still target your current space. A connected desktop hall with full control exposes 15 shared `workspaces_*` names in regular, unbound sessions. Each remote read or change needs a separate human decision. Safe mode, minimal control and bound roles cannot initiate peer calls. The main app retains its additional administrative functions.
+Local `workspace_*` tools target the current workspace. Peer operations require a full control plane, a connected management channel and compatible outbound and inbound permissions. Read-only queries and simple renames do not require an extra high-impact review. Delegation, installation and lifecycle changes require confirmation in the originating conversation. Safe mode, minimal control and bound roles cannot initiate peer calls.
 
 Choose `main` with `workspaces_app_settings` and `main_profile` to manage supported desktop MCP entries, settings, skills, JS tools or managed local plugins. Choose a workspace ID with `space_extension` for a running target's private installation. Select `self` from a workspace to request a separate import or sync. No automatic grants or restarts. Existing consumers may observe changes to shared assets. Secrets, security policy edits, forced stops, proxy approvals and arbitrary file edits are not remote operations.
 

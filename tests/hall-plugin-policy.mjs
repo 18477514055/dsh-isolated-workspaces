@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
-import { installToolGateBridge } from '../lib/tool-gate-bridge.js'
+import { installToolGateBridge,loadExternalToolGroupMap } from '../lib/tool-gate-bridge.js'
+import { installFixture,AXIS,HUB } from './companion-fixture.mjs'
 import { DEFAULT_GROUPS, pluginExceptions } from '../lib/group-policy.js'
 import { WorkspaceRegistry, normalizeSpaceRecord } from '../lib/registry.js'
 import { gateView } from '../lib/studio/presets-policy.js'
@@ -13,10 +14,14 @@ import { safeRemoveDir } from '../lib/fs-utils.js'
 import { spaceDiagnostics } from '../lib/hall/doctor-runtime.js'
 
 function fixture(t, groups, legacy=false) {
-  const spaceHome=fs.mkdtempSync(path.join(os.tmpdir(),'plugin-gate-'))
+  const spaceHome=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'plugin-gate-')))
   const rec={plugins:legacy?['dsh-int-tool-visibility-gate']:[],allowedGroups:groups}
   const events=new EventEmitter(), names=new Set(['ledger_read','ledger_write','fresh_extension','survey','Read','PowerShell','ask_user_question','mcp__db__list','workspace_inspect','run_code'])
-  const catalog=path.join(spaceHome,'plugin-data',legacy?'dsh-int-tool-visibility-gate':'dsh-session-hub/gate','catalog.json')
+  if(!legacy){
+    installFixture(spaceHome,'axis')
+    fs.writeFileSync(path.join(spaceHome,'profiles/web/package.json'),JSON.stringify({dsh:{profile:{bundles:[AXIS]}}}))
+  }
+  const catalog=path.join(spaceHome,'plugin-data',legacy?'dsh-int-tool-visibility-gate':`${AXIS}/gate`,'catalog.json')
   fs.mkdirSync(path.dirname(catalog),{recursive:true})
   fs.writeFileSync(catalog,JSON.stringify({plugins:{demo:{tools:['survey','Read','PowerShell','mcp__db__list']}}}))
   const ctx={on(k,fn){events.on(k,fn);return ()=>events.off(k,fn)},tools:{names:scope=>({known:new Set([...names,...(scope?['scope_only']:[])])})}}
@@ -50,6 +55,22 @@ for (const legacy of [true,false]) test(`plugin defaults, native ceiling, late t
   assert.equal(preset().reason('survey'),'space')
   rec.allowedGroups=pluginExceptions([...rec.allowedGroups,'plugin:demo'],['plugin:demo'])
   events.emit('workspace/changed');assert.equal(denied().has('survey'),false)
+})
+
+test('a namesake or a modified owner cannot assign a tool to an allowed plugin',t=>{
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'plugin-gate-unverified-')))
+  t.after(()=>safeRemoveDir(root))
+  const dir=installFixture(root,'axis'),profile=path.join(root,'profiles/web')
+  fs.writeFileSync(path.join(profile,'package.json'),JSON.stringify({dsh:{profile:{bundles:[AXIS,HUB]}}}))
+  const other=path.join(profile,'node_modules',HUB);fs.mkdirSync(other)
+  fs.writeFileSync(path.join(other,'package.json'),JSON.stringify({name:HUB,version:'0.1.0'}))
+  for(const id of [HUB,AXIS]){
+    const gate=path.join(root,'plugin-data',id,'gate');fs.mkdirSync(gate,{recursive:true})
+    fs.writeFileSync(path.join(gate,'catalog.json'),JSON.stringify({plugins:{[id===HUB?'untrusted':'verified']:{tools:['survey']}}}))
+  }
+  assert.equal(loadExternalToolGroupMap(root,'web').survey,'plugin:verified')
+  fs.appendFileSync(path.join(dir,'lib/client.js'),'\n// modified')
+  assert.equal(loadExternalToolGroupMap(root,'web').survey,undefined)
 })
 
 test('stored strict groups, empty lists and creation defaults stay distinct',t=>{

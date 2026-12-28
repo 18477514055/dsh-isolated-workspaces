@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import {safeRemoveDir} from '../lib/fs-utils.js'
-import {readSpaceLedgerSummary,ensureSpaceLedgerInitialized,mountSpaceLedgerBridge} from '../lib/ledger-bridge.js'
+import {readSpaceLedgerSummary,ensureSpaceLedgerInitialized,mountSpaceLedgerBridge,resolveSpaceLedgerRoot} from '../lib/ledger-bridge.js'
+import {installFixture,LEDGER} from './companion-fixture.mjs'
 import {readSpaceSessionHistory,scanSpaceSessionsFromDisk,handleSpaceDelegateRoute} from '../lib/space-delegate.js'
 import {inspectAbilities,changeAbilities,seedAbilities} from '../lib/hall/capabilities.js'
 import {spaceDiagnostics} from '../lib/hall/doctor-runtime.js'
@@ -18,33 +19,58 @@ function setup(t){
   fs.mkdirSync(primaryDir);fs.mkdirSync(spaceHome,{recursive:true})
   return {policy,mainHome,spaceHome,spaceId,primaryDir,space,write}
 }
-test('ledger bridge: private roots reject sibling prefixes, incomplete manifests, linked paths and unsafe previews',async t=>{
+test('external ledger only: workspace never resolves, writes or previews private, malformed, linked or valid projects',t=>{
   const {primaryDir,space,write,mainHome}=setup(t)
+  const reject=()=>{
+    const init=ensureSpaceLedgerInitialized(space)
+    assert.equal(init.ok,false);assert.equal(init.action,'external-only')
+    assert.equal(resolveSpaceLedgerRoot(space),null)
+    const summary=readSpaceLedgerSummary(space)
+    assert.equal(summary.initialized,false);assert.equal(summary.unavailable,true);assert.equal(summary.preview,'')
+    assert.equal(summary.decisionsCount,0);assert.equal(summary.ledgerRoot,undefined)
+  }
   space.ledger={mode:'isolated-subdir',customMemoryRoot:'../project-private'}
-  assert.throws(()=>ensureSpaceLedgerInitialized(space))
+  reject();assert.ok(!fs.existsSync(path.join(mainHome,'project-private')))
   space.ledger={mode:'shared-primary'}
   const f=write('project/.dsh-ledger.json','{')
-  assert.throws(()=>ensureSpaceLedgerInitialized(space));assert.equal(fs.readFileSync(f,'utf8'),'{')
+  reject();assert.equal(fs.readFileSync(f,'utf8'),'{')
   write('outside/text.md','NOT FOR PREVIEW')
   fs.symlinkSync(path.join(mainHome,'outside'),path.join(primaryDir,'link'),'junction')
   for(const active of ['../outside/text.md','link/text.md']) {
-    write('project/.dsh-ledger.json',JSON.stringify({protocolVersion:5,active}))
-    const r=readSpaceLedgerSummary(space);assert.ok(r.unavailable);assert.equal(r.preview,'')
+    const source=JSON.stringify({protocolVersion:5,active})
+    write('project/.dsh-ledger.json',source);reject();assert.equal(fs.readFileSync(f,'utf8'),source)
   }
+  assert.equal(fs.readFileSync(path.join(mainHome,'outside/text.md'),'utf8'),'NOT FOR PREVIEW')
   write('project/.dsh-ledger.json',JSON.stringify({protocolVersion:5,active:'notes.md'}));write('project/notes.md','OK')
   write('project/decisions/D1.md','A');write('project/decisions/INDEX.md','cache')
-  const r=readSpaceLedgerSummary(space);assert.equal(r.protocolVersion,5);assert.equal(r.preview,'OK');assert.equal(r.decisionsCount,1)
+  // Even a perfectly readable manifest does not authorize a sessionless read.
+  const reads=[],open=fs.openSync,read=fs.readFileSync
+  t.mock.method(fs,'openSync',function(file,...args){reads.push(file);return open(file,...args)})
+  t.mock.method(fs,'readFileSync',function(file,...args){reads.push(file);return read(file,...args)})
+  reject();assert.deepEqual(reads,[])
+  assert.equal(read(path.join(primaryDir,'notes.md'),'utf8'),'OK')
+  assert.equal(read(path.join(primaryDir,'decisions/D1.md'),'utf8'),'A')
+  assert.ok(!fs.existsSync(path.join(primaryDir,'.ledger-memory.json')))
 })
 test('ledger authority follows the space profile, not the main manifest or stale plugin selection',async t=>{
-  const {spaceHome,space,write}=setup(t),name='dsh-ledger-memory'
-  write('workspaces/ws-test/profiles/web/package.json',JSON.stringify({dsh:{profile:{bundles:[name]}}}))
-  const ctx={get:()=>null},opts={spaceHome,ctx,getSpaceRecord:()=>space}
-  assert.equal((await mountSpaceLedgerBridge(opts)).mode,'external')
+  const {mainHome,spaceHome,space,primaryDir,write}=setup(t)
+  const pkg=JSON.stringify({dsh:{profile:{bundles:[LEDGER]}}})
+  write('profiles/desktop/package.json',pkg);installFixture(mainHome,'ledger','desktop')
+  write('workspaces/ws-test/profiles/web/package.json',pkg)
+  space.plugins=[LEDGER];space.ledger.autoInit=true
+  const entry={options:{name:LEDGER},fiber:{uid:1,state:2}}
+  const ctx={get:key=>key==='loader'?{entries:()=>[entry]}:null},opts={spaceHome,ctx,getSpaceRecord:()=>space,selection:'external'}
+  const observer=await mountSpaceLedgerBridge(opts);t.after(()=>observer.dispose())
+  assert.equal(observer.status,'missing','main, loader name and space bundle are insufficient')
+  installFixture(spaceHome,'ledger');space.plugins=[]
+  assert.equal(observer.mode,'external');assert.equal(observer.status,'ready');assert.equal(observer.id,LEDGER)
   assert.equal((await mountSpaceLedgerBridge({...opts,safeMode:true})).mode,'safe-mode')
-  space.plugins=[name];ctx.get=key=>key==='loader'?{entries:()=>[{options:{name,disabled:true}}]}:null
-  assert.equal((await mountSpaceLedgerBridge(opts)).mode,'disabled')
-  ctx.get=()=>null;write('workspaces/ws-test/profiles/web/package.json','{}')
-  const fallback=await mountSpaceLedgerBridge(opts);t.after(()=>fallback.dispose());assert.equal(fallback.mode,'builtin-vendor')
+  entry.options.disabled=true;space.plugins=[LEDGER];assert.equal(observer.status,'disabled');assert.equal(observer.available,false)
+  entry.options.disabled=false;entry.fiber.state=3;assert.equal(observer.status,'error')
+  entry.fiber.state=2;write('workspaces/ws-test/profiles/web/package.json','{}')
+  assert.equal(observer.status,'missing');assert.equal(observer.resolveProjectRoot,undefined)
+  assert.equal((await mountSpaceLedgerBridge({...opts,selection:'builtin'})).status,'missing')
+  assert.deepEqual(fs.readdirSync(primaryDir),[])
 })
 test('disk history ignores injected input, other event roles and non-text blocks and rejects linked files',t=>{
   const {mainHome,spaceId,write}=setup(t),opts={mainHome,spaceId,sessionId:'sid'}

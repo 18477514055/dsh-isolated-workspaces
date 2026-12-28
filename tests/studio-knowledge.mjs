@@ -19,6 +19,7 @@ function rig(t) {
     spaceHome:home,spaceId:rec.id, roles:{getRolePolicy:()=>({id:'role-a'})}, isAdvanced:()=>true,toolGate:{computeDenySet:()=>new Set()}}
   services.agents = {get:id=>id===agent.session.id?agent:undefined}
   services.tools = {get:name=>({name}),execute:async ({calls:[call]})=>{
+    if(call.name==='ledger_status')return {results:[{callId:call.id,result:{isError:false,value:{ok:true,initialized:true,projectRoot:services.ledgerRoot||root}}}]}
     const arg = JSON.parse(call.arguments); calls.push({name:call.name,...arg})
     return {results:[{callId:call.id,result:{isError:false,value:{ok:true,id:'E1',proposalId:'p-123',events:[
       {seq:1,type:'user/message',text:'public\napi_key=fixture'}, {seq:2,type:'assistant/message',text:'private'}]}}}]}
@@ -171,12 +172,13 @@ test('React manual workflow: enable, priority, estimate, save, human review, EN 
 })
 
 test('moving the primary root suspends lookup and invalidates old ledger drafts',async t=>{
-  const {send,env,save,root,home}=rig(t)
+  const {send,env,save,root,home,services}=rig(t)
   fs.writeFileSync(path.join(root,'terms.txt'),'topic: initial')
   await save({references:[{path:'terms.txt'}]})
   const p=await send({action:'propose',revision:1,title:'Test',text:'Use examples',source:'example:4',kind:'principle'})
   const moved=path.join(home,'moved'); fs.mkdirSync(moved); fs.writeFileSync(path.join(moved,'terms.txt'),'topic: new')
   env.getSpaceRecord().primaryDir=moved
+  services.ledgerRoot=moved
   const state=await send(); assert.equal(state.relocated,true)
   assert.deepEqual((await send({action:'search',query:'topic'})).hits,[])
   await assert.rejects(send({action:'review',id:p.id,decision:'approve',confirm:true,revision:p.revision}),/Ledger moved/)
@@ -187,7 +189,8 @@ test('moving the primary root suspends lookup and invalidates old ledger drafts'
 test('ambiguous ledger execution is never retried automatically',async t=>{
   const {services,send}=rig(t)
   let attempts=0
-  services.tools.execute=async()=>{attempts++;throw Error('private-service-message')}
+  const execute=services.tools.execute
+  services.tools.execute=async batch=>{if(batch.calls[0].name==='ledger_status')return execute(batch);attempts++;throw Error('private-service-message')}
   const p=await send({action:'propose',revision:0,title:'Test',text:'Use examples',source:'example:4',kind:'experience'})
   const args={action:'review',id:p.id,decision:'approve',confirm:true,revision:p.revision}
   await assert.rejects(send(args),e=>/Check the ledger/.test(e.message)&&!e.message.includes('private-service-message'))

@@ -82,6 +82,11 @@ function setup(t) {
     },
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'demo-plugin-a', 'dsh-opencode-pool'] } },
   })
+  // Isolated copies must be made from an actual package, not just a dependency name.
+  for(const name of ['demo-plugin-a','dsh-opencode-pool']) {
+    put(path.join(desktop,'node_modules',name,'package.json'),{name,version:'1.0.0',main:'index.js'})
+    put(path.join(desktop,'node_modules',name,'index.js'),'module.exports = {}\n')
+  }
   put(mainPatch, mainPatchYaml)
   put(path.join(mainHome, '.credentials.yaml'), 'version: 1\nrefs:\n  MAIN_FIXTURE_KEY: main-only-fixture\n')
   put(path.join(mainHome, 'AGENTS.md'), '# Main global instructions\nMAIN-GLOBAL-V1\n')
@@ -153,6 +158,8 @@ test('registry: instancePolicy 只对带字段的新记录保留，旧记录无�
 
   registry.saveTemplate('keep-policy', { plugins: [], context: { spacePrompt: 'tpl' } })
   const applied = registry.applyTemplateToSpace(modern.id, 'keep-policy')
+  assert.equal(applied.requiresPreview, true)
+  assert.equal(registry.get(modern.id).context.spacePrompt, '')
   assert.equal(applied.space.instancePolicy.outbound, 'self')
   assert.equal(applied.space.creationMode, 'custom')
 })
@@ -185,7 +192,8 @@ test('quick 创建：空白账号/模型/第三方扩展，仅复制官方设置
   assert.deepEqual(space.allowedLocalTools, [])
   assert.deepEqual(space.sharedPluginData, [])
   assert.deepEqual(space.env, {})
-  assert.equal(space.instancePolicy.outbound, 'collab')
+  assert.equal(space.instancePolicy.outbound, 'manage')
+  assert.equal(space.instancePolicy.inboundOrigin, 'default')
   assert.equal(space.instancePolicy.inbound, 'open')
   assert.equal(space.instancePolicy.features.guide, true)
   assert.equal(space.instancePolicy.features.context, false)
@@ -293,6 +301,7 @@ test('copy 创建：复制可创建字段现值、重选目录、继承策略、
     instancePolicy: {
       outbound: 'collab',
       inbound: 'protected',
+      outboundActions: { pool:false }, showStatus:false,
       features: { guide: true, context: true, gate: 'builtin', ledger: 'off', hub: 'off', preset: 'off', roles: true, knowledge: false, flows: false, preferences: true },
     },
   }
@@ -324,9 +333,12 @@ test('copy 创建：复制可创建字段现值、重选目录、继承策略、
   assert.equal(prepared.isolationMode, 'isolated')
   assert.equal(prepared.isolationOptions.initialCredentialsSnapshot, false)
   assert.equal(prepared.isolationOptions.credentialsPolicy, 'isolated-snapshot')
-  assert.equal(prepared.isolationOptions.physicalCopyAssets, false)
+  assert.equal(prepared.isolationOptions.physicalCopyAssets, true)
+  assert.deepEqual(prepared.sharedPluginData, [])
   assert.equal(prepared.instancePolicy.outbound, 'collab')
   assert.equal(prepared.instancePolicy.inbound, 'protected')
+  assert.equal(prepared.instancePolicy.outboundActions.pool, false)
+  assert.equal(prepared.instancePolicy.showStatus, false)
   assert.equal(prepared.instancePolicy.features.context, true)
   assert.equal(prepared.instancePolicy.features.preferences, true)
   assert.deepEqual(prepared.models.allowed, ['mainprov/main-model'])
@@ -339,7 +351,7 @@ test('copy 创建：复制可创建字段现值、重选目录、继承策略、
   assert.equal(prepared.context.spacePrompt, 'source prompt')
   assert.equal(prepared.ledger.mode, 'isolated-subdir')
   assert.equal(prepared.ledger.protocol, 'v4')
-  assert.equal(prepared.ledger.autoInit, true)
+  assert.equal(prepared.ledger.autoInit, false)
   assert.equal(prepared.ledger.customMemoryRoot, null)
   assert.equal(prepared.templateRef, null)
   assert.equal(prepared.experienceMode, 'studio')
@@ -368,7 +380,7 @@ test('copy 创建：复制可创建字段现值、重选目录、继承策略、
   assert.equal(fs.existsSync(path.join(copied.home, 'plugin-data', 'dsh-opencode-pool', 'private.txt')), false)
   assert.ok(read(path.join(source.home, '.credentials.local.yaml')).includes('source-private-fixture'))
 
-  // 明确确认账号引用后才复制 Provider 定义并以只读方式回退主凭据，不搬运私有凭据。
+  // 旧“复用账号”开关不能使隔离空间读取主端或把来源私钥带入新家。
   const confirmedBody = {
     name: 'Copied With Account',
     primaryDir: project3,
@@ -377,19 +389,26 @@ test('copy 创建：复制可创建字段现值、重选目录、继承策略、
     confirmAccountReuse: true,
   }
   const confirmedPrepared = prepareCreation({ registry, mainHome, input: confirmedBody, installAnchor })
-  assert.equal(confirmedPrepared.reuseMainAccount, true)
+  assert.equal(confirmedPrepared.reuseMainAccount, false)
   assert.equal(confirmedPrepared.isolationOptions.initialCredentialsSnapshot, false)
-  assert.equal(confirmedPrepared.isolationOptions.credentialsPolicy, 'layered-ro')
-  assert.equal(Array.isArray(confirmedPrepared.models.customProviders), true)
-  assert.equal(confirmedPrepared.models.customProviders[0].id, 'mainprov')
+  assert.equal(confirmedPrepared.isolationOptions.credentialsPolicy, 'isolated-snapshot')
+  assert.equal(confirmedPrepared.models.customProviders, undefined)
+  assert.equal(confirmedPrepared.models.defaultModel, 'mainprov/main-model')
   const confirmed = createWith(confirmedBody)
-  assert.equal(allowsMainCredentialFallback(confirmed.space), true)
+  assert.equal(allowsMainCredentialFallback(confirmed.space), false)
   const confirmedText = read(confirmed.patch)
-  assert.ok(confirmedText.includes('isolatedLocalOnly: false'))
-  assert.match(confirmedText, /mainPath: .*\.credentials\.yaml/)
+  assert.ok(confirmedText.includes('isolatedLocalOnly: true'))
+  assert.match(confirmedText, /mainPath: ''/)
+  assert.doesNotMatch(confirmedText, /source-private-fixture|main-only-fixture|MAIN_FIXTURE_KEY/)
   assert.ok(confirmedText.includes('mainprov'))
   assert.equal(fs.existsSync(path.join(confirmed.home, '.credentials.local.yaml')), false)
   assert.equal(confirmedText.includes('source-secret-value'), false)
+  const normal=createWith({...confirmedBody, name:'Referenced account',isolationMode:'normal',sharedPluginData:[]})
+  assert.equal(normal.prepared.reuseMainAccount,true)
+  assert.equal(normal.prepared.models.customProviders[0].id,'mainprov')
+  assert.equal(allowsMainCredentialFallback(normal.space),true)
+  assert.match(read(normal.patch),/mainPath: .*\.credentials\.yaml/)
+  assert.equal(fs.existsSync(path.join(normal.home,'.credentials.local.yaml')),false)
   // 显式覆盖可创建字段也受支持。
   const overridePrepared = prepareCreation({
     registry,
@@ -420,7 +439,7 @@ test('template 创建 + 新入口创建后回读本实例 Provider，重启不�
   const body = { name: 'From Template', primaryDir: project, creationMode: 'template', templateRef: 'cfg-template', allowedSkills: ['overridden-skill'] }
   const created = createWith(body)
   assert.equal(created.space.creationMode, 'template')
-  assert.equal(created.space.instancePolicy.outbound, 'collab')
+  assert.equal(created.space.instancePolicy.outbound, 'manage')
   assert.equal(created.space.instancePolicy.inbound, 'open')
   assert.equal(created.space.instancePolicy.features.guide, true)
   assert.equal(created.space.instancePolicy.features.context, false)

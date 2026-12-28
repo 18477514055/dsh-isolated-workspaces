@@ -9,6 +9,8 @@ import {
 } from '../lib/generator.js'
 import { resolveSpaceHome } from '../lib/paths.js'
 import { safeRemoveDir } from '../lib/fs-utils.js'
+import { WorkspaceRegistry } from '../lib/registry.js'
+import { createIsolationPlans } from '../lib/isolation-plan.js'
 
 const connectors = '@deepseek-ai/dsh-client-ui-connectors'
 const market = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
@@ -95,8 +97,8 @@ test('默认连接器和市场手动关闭跨多次冷启、模式切换和安�
 })
 
 for (const mode of ['normal', 'isolated']) {
-  test(`${mode} 主端读取异常不能清掉本地直连；有效空目录应移除托管项`, t => {
-    const { source, boot, servers, customize } = fixture(t, mode)
+  test(`${mode} 主端读取异常不清除直连；来源移除仅影响普通镜像，不删除隔离副本`, t => {
+    const { source, boot, servers, customize,options } = fixture(t, mode)
     customize('demo')
     customize('private')
     const before = servers()
@@ -118,12 +120,22 @@ for (const mode of ['normal', 'isolated']) {
     boot()
     assert.deepEqual(servers(), before)
     fs.writeFileSync(source, mode === 'normal' ? '[]\n' : '- id: locale\n  config: { preference: fr }\n')
+    if(mode==='isolated') {
+      // Q87/102: removing the upstream connection is not a request to delete
+      // a local, independently edited copy. Explicit local revocation still is.
+      assert.deepEqual(boot().manifest.managedWhitelistMcpServers,['demo'])
+      assert.deepEqual(servers(),before)
+      fs.writeFileSync(source,mainYaml.replace('command: desktop','command: new-source'))
+      boot();assert.deepEqual(servers(),before)
+      options.space.allowedGroups=[]
+      assert.deepEqual(syncWhitelistedMcpRowsToSpace({...options,updateManifest:true}).removed,['demo'])
+    }
     assert.deepEqual(boot().manifest.managedWhitelistMcpServers, [])
     assert.deepEqual(servers(), { private: before.private })
   })
 }
 
-test('主端损坏时仍尊重空间主动取消白名单；恢复后普通与隔离切换正常', t => {
+test('主端损坏时仍尊重空间主动取消白名单；缺少原共享证据时不因同名重新借用', t => {
   const { source, servers, options, boot, switchTo, customize } = fixture(t)
   customize('private')
   fs.writeFileSync(source, '- insert: [\n')
@@ -138,6 +150,40 @@ test('主端损坏时仍尊重空间主动取消白名单；恢复后普通与�
   switchTo('isolated')
   assert.equal(servers().demo.disabled, false)
   switchTo('normal')
-  assert.equal(servers().demo.disabled, true)
+  // The low-level generator has no reviewed origin record or content hash.
+  assert.equal(servers().demo.disabled, false)
+  assert.equal(servers().demo.command,'desktop')
   assert.equal(servers().private.command, 'custom')
+})
+
+for(const change of ['none','local','source','removed'])test(`Q169 有来源记录的 MCP 经真实切换计划回普通；变更=${change}`,async t=>{
+  const {options,servers,customize,source}=fixture(t)
+  const {mainHome,installAnchor,space}=options,spaceId=space.id
+  const registry=new WorkspaceRegistry({mainHome})
+  const rec=registry.create({...space,name:'Origin verification'})
+  assert.equal(rec.id,spaceId)
+  const hostManager={getStatus:()=>({state:'stopped'}),inspectSpaceActivity:async()=>({unknown:false,hasBlockingWork:false})}
+  const plans=createIsolationPlans({registry,mainHome,installAnchor,hostManager})
+  t.after(()=>plans.dispose())
+  const run=args=>plans.run({spaceId,...args},{id:'main',human:true,hall:true})
+  const move=async isolationMode=>{
+    const p=await run({action:'preview',isolationMode});assert.equal(p.state,'preview',JSON.stringify(p))
+    const r=await run({action:'commit',planId:p.planId});assert.equal(r.state,'done',JSON.stringify(r))
+    assert.equal(registry.get(spaceId).isolationMode,isolationMode)
+    return r
+  }
+  assert.equal(servers().demo.disabled,true)
+  await move('isolated')
+  assert.equal(servers().demo.disabled,false);assert.equal(servers().demo.command,'desktop')
+  if(change==='local')customize('demo')
+  if(change==='source')fs.writeFileSync(source,mainYaml.replace('command: desktop','command: replacement'))
+  if(change==='removed')fs.writeFileSync(source,'[]\n')
+  const before=servers().demo
+  const result=await move('normal')
+  assert.equal(result.conflicts.includes('mcp:demo'),change!=='none')
+  if(change==='none')assert.deepEqual(servers().demo,{...before,disabled:true})
+  else assert.deepEqual(servers().demo,before,'冲突时保留本地，不换用同名来源')
+  const snapshot=servers().demo
+  generateSpaceProfile({...options,space:registry.get(spaceId)})
+  assert.deepEqual(servers().demo,snapshot,'冷启动延续已复核的恢复/保留决定')
 })

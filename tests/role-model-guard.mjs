@@ -12,7 +12,7 @@ const C = { provider: 'c', model: 'c/nested' }
 const route = { from: 'a/same', to: 'b/same' }
 const role = { modelPreference: 'b/same', routes: [] }
 
-function fixture() {
+function fixture({legacy=true}={}) {
   const events = new EventEmitter()
   const ctx = {
     on(name, fn) {
@@ -24,7 +24,7 @@ function fixture() {
   const roles = new Map([['editor', role]])
   const guard = installModelGuard({
     ctx, getSpaceRecord: () => ({ models }),
-    getRolePolicy: id => roles.get(id) ?? null,
+    ...(legacy?{getRolePolicy: id => roles.get(id) ?? null}:{}),
   })
   const calls = []
   const fire = (selection, sessionId = 'editor') => {
@@ -37,6 +37,25 @@ function fixture() {
     model: { current: A, select(next) { this.current = next } },
   }
   return { events, agent, models, roles, guard, calls, fire }
+}
+
+// 2.0 no longer connects the role resolver to the model guard. Keep the legacy
+// adapter tests below for callers still using this low-level compatibility seam.
+{
+  const {events,agent,guard,models,roles,fire,calls}=fixture({legacy:false})
+  roles.set('editor',{modelPreference:'b/same',routes:[route]})
+  agent.model.current=undefined
+  events.emit('agent/created',{agent,source:'startup'})
+  assert.equal(agent.model.current,undefined)
+  assert.equal(events.listenerCount('agent/pre-step'),0)
+  agent.model.select(A);fire(A)
+  models.allowed=['c/c/nested'];models.defaultModel='c/c/nested'
+  events.emit('workspace/changed')
+  assert.deepEqual(agent.model.current,C)
+  fire(agent.model.current)
+  assert.deepEqual(calls,[['a','same'],['c','c/nested']])
+  assert.deepEqual(guard.getFallbackNotices().map(x=>x.type),['model-fallback'])
+  guard.dispose();assert.equal(events.eventNames().length,0)
 }
 
 {
@@ -104,7 +123,7 @@ function fixture() {
   assert.deepEqual(calls, [['b', 'same'], ['b', 'same']])
   guard.dispose()
 }
-console.log('PASS: role preferences, exact routes, blocked calls, legacy fallback, disposal')
+console.log('PASS: 2.0 workspace-only decisions, legacy opt-in routes, blocked calls, fallback and disposal')
 
 if (process.argv[2]) {
   const load = pkg => import(pathToFileURL(join(process.argv[2], pkg, 'lib', 'index.js')))

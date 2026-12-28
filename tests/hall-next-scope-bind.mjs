@@ -15,6 +15,7 @@ import { resolveDshInstall } from '../lib/paths.js'
 import { createResourceCenter, resourceCenterStateFile } from '../lib/resource-center.js'
 import { createCenterActions } from '../lib/center-actions.js'
 import { connectorAction } from '../lib/connector-actions.js'
+import { readSpaceDirectMcpServers } from '../lib/generator.js'
 
 let ANCHOR = null
 try { ANCHOR = resolveDshInstall({}).installAnchor || null } catch { ANCHOR = null }
@@ -84,6 +85,10 @@ test('池自有 MCP scoped：仅真声明可发布，scopeConfig 仅存绑定且
   const fixture = path.join(root, 'scope-bind-fixture.mjs')
   const logFile = path.join(root, 'probe.log')
   write(fixture, fixtureSource(logFile))
+  const isolatedProfile=path.join(root,'workspaces','ws-iso','profiles','web')
+  write(path.join(isolatedProfile,'cordis.patch.yml'),'[]\n')
+  write(path.join(isolatedProfile,'package.json'),JSON.stringify({dependencies:{},dsh:{profile:{bundles:[]}}}))
+  write(path.join(isolatedProfile,'manifest.json'),JSON.stringify({spaceId:'ws-iso',managedWhitelistMcpServers:[]}))
 
   const registry = makeRegistry()
   const center = createResourceCenter({ registry, mainHome: root, installAnchor: ANCHOR })
@@ -187,11 +192,37 @@ test('池自有 MCP scoped：仅真声明可发布，scopeConfig 仅存绑定且
   assert.equal(bm.effect, 'scoped-main-pending-client')
   assert.equal(bm.awaitingClient, 'scoped-consumer')
 
-  const bi = await actions.run({ action: 'bind', id, targetId: 'ws-iso', mode: 'scoped', confirmed: true, scopeConfig: { tenant: 'tenant-iso' } }, ACTOR)
-  assert.equal(bi.ok, true, bi.error || JSON.stringify(bi))
-  assert.equal(bi.mode, 'scoped')
-  assert.equal(bi.status, 'pending')
-  assert.equal(bi.effect, 'scoped-isolated-pending-client')
+  // Q102: even a real v1 handshake and a Hall confirmation cannot make a
+  // shared process an independent one. Check all three write boundaries.
+  const isoQuery={mainHome:root,spaceId:'ws-iso',installAnchor:ANCHOR}
+  const refuseSharing=async()=>{
+    const before=fs.readFileSync(resourceCenterStateFile(root),'utf8')
+    const patch=fs.readFileSync(path.join(isolatedProfile,'cordis.patch.yml'),'utf8')
+    const groups=[...registry.get('ws-iso').allowedGroups]
+    for(const mode of ['shared','scoped']) {
+      const request={action:'bind',id,targetId:'ws-iso',mode,confirmed:true,...(mode==='scoped'?{scopeConfig:{tenant:'tenant-iso'}}:{})}
+      const rejected=await actions.run(request,ACTOR)
+      assert.equal(rejected.ok,false);assert.equal(rejected.code,'unsupported-mode')
+      const persisted=center.apply(request)
+      assert.equal(persisted.ok,false);assert.equal(persisted.code,'unsupported-mode')
+      const direct=await connectorAction(connectorEnv,{action:'bind',row:center.get(id,{human:true}),targetId:'ws-iso',mode,confirmed:true})
+      assert.equal(direct.ok,false);assert.equal(direct.code,'UNSUPPORTED_MODE')
+    }
+    assert.deepEqual(registry.get('ws-iso').allowedGroups,groups)
+    assert.equal(fs.readFileSync(path.join(isolatedProfile,'cordis.patch.yml'),'utf8'),patch)
+    assert.equal(fs.readFileSync(resourceCenterStateFile(root),'utf8'),before)
+  }
+  await refuseSharing()
+  assert.equal(center.internal.bindingDecision({id,spaceId:'ws-iso'}).state,'none')
+  const bi=await actions.run({action:'bind',id,targetId:'ws-iso',mode:'independent',confirmed:true},ACTOR)
+  assert.equal(bi.ok,true,bi.error || JSON.stringify(bi))
+  assert.equal(bi.mode,'independent')
+  assert.equal(bi.effect,'space-independent-imported')
+  const local=readSpaceDirectMcpServers(isoQuery)['scoped-mcp']
+  assert.equal(local.command,process.execPath)
+  assert.deepEqual(local.args,[fixture,'declared'])
+  assert.equal(Object.hasOwn(local,'scopeConfig'),false)
+  await refuseSharing()
   assert.equal(registry.get('ws-iso').allowedGroups.includes('mcp:scoped-mcp'), true)
 
   let d = center.internal.bindingDecision({ id, spaceId: 'ws-normal' })
@@ -212,8 +243,9 @@ test('池自有 MCP scoped：仅真声明可发布，scopeConfig 仅存绑定且
   assert.equal(dm.mode, 'scoped')
   assert.equal(Object.hasOwn(dm, 'scopeConfig'), false, 'omitted optional config stays absent')
   let di = center.internal.bindingDecision({ id, spaceId: 'ws-iso' })
-  assert.equal(di.mode, 'scoped')
-  assert.equal(di.scopeConfig.tenant, 'tenant-iso')
+  assert.equal(di.mode, 'independent')
+  assert.equal(di.enabled,true)
+  assert.equal(Object.hasOwn(di,'scopeConfig'),false)
 
   // 6. Invalid scope dictionaries are rejected without changing the stored binding.
   const badConfigs = [
@@ -297,7 +329,8 @@ test('池自有 MCP scoped：仅真声明可发布，scopeConfig 仅存绑定且
   const bindings = disk.bindings[id]
   assert.equal(bindings['ws-second'].scopeConfig.tenant, 'tenant-beta')
   assert.equal(bindings['ws-second'].scopeConfig.profile, 'beta-profile')
-  assert.equal(bindings['ws-iso'].scopeConfig.tenant, 'tenant-iso')
+  assert.equal(bindings['ws-iso'].mode,'independent')
+  assert.equal(Object.hasOwn(bindings['ws-iso'],'scopeConfig'),false)
   assert.equal(Object.hasOwn(bindings.main, 'scopeConfig'), false)
   assert.equal(Object.hasOwn(bindings['ws-normal'], 'scopeConfig'), false)
   assert.equal(Object.hasOwn(disk.entries, 'pool:mcp:wrong-ver'), false)
@@ -315,4 +348,5 @@ test('池自有 MCP scoped：仅真声明可发布，scopeConfig 仅存绑定且
   assert.equal(released.ok, true, released.error || JSON.stringify(released))
   const afterUpdate = center.get(id, { human: true })
   assert.equal(afterUpdate.modes.includes('scoped'), false, 'changed release config requires a fresh verification')
+  assert.deepEqual(readSpaceDirectMcpServers(isoQuery)['scoped-mcp'],local,'independent connector survives pool release changes')
 })

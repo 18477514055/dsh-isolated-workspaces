@@ -5,12 +5,12 @@
  * 不连接真实用户档案、不驱动真实桌面进程、不调用模型、不联网安装。
  *
  * 覆盖：
- *  - 真实 HTTP 创建 quick / copy（含参数与一次性复制语义、copy 缺目录拒绝）；
+ *  - 真实 HTTP 创建 quick / custom / template / copy 和旧 clone 入口（含重选目录与来源权限）；
  *  - 官方 cordis.patch.yml 等价写入 → 通过 /spaces/reload 真重启 → 官方设置与插件配置仍生效；
  *  - 资源中心 GET / 发布 / 可见性 / 移除，以及空间侧越权拒绝；
  *  - 现代实例（带 instancePolicy）内标准 Agent 可见并真实调用 workspaces_resources、
  *    workspaces_delegate_status，且本空间 workspace_inspect 可用；
- *  - 权限拒绝：空间档位不能管理主端、非委托发起者不能查他人委托、无会话/跨站/越权 HTTP 被拒。
+ *  - 权限拒绝：对外动作收紧后不能管理主端、非委托发起者不能查他人委托、无会话/跨站/越权 HTTP 被拒。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -41,6 +41,8 @@ async function exercise(ctx, config) {
   const report = {
     marker: config?.marker ?? null,
     workspaceId: process.env.DSH_WORKSPACE_ID || '',
+    mode: process.env.DSH_WORKSPACES_ISOLATION,
+    pid: process.pid,
     cwd,
     startedAt: Date.now(),
   }
@@ -48,7 +50,7 @@ async function exercise(ctx, config) {
     const { sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard' })
     const agent = ctx.agents.get(sessionId)
     report.sessionId = sessionId
-    const need = ['workspace_inspect', 'workspaces_resources', 'workspaces_delegate', 'workspaces_delegate_status']
+    const need = ['workspace_inspect', 'workspace_extensions', 'workspaces_resources', 'workspaces_delegate', 'workspaces_delegate_status']
     let visible = new Set()
     for (let i = 0; i < 120; i++) {
       visible = ctx.tools.visible(agent)
@@ -75,10 +77,10 @@ async function exercise(ctx, config) {
       }
     }
     report.inspect = await call('workspace_inspect', { section: 'overview' })
+    report.extensions = await call('workspace_extensions', {scope:'space',kind:'skill',action:'list'})
     report.resources = await call('workspaces_resources', { action: 'list' })
     report.roster = await call('workspaces_delegate_status', { action: 'roster' })
-    // Write/control actions against main are denied by the outbound tier before any
-    // desktop call; read-only status remains allowed for a collab instance.
+    // Collaboration does not imply that a manually disabled main action is granted.
     report.mainDenied = await call('workspace_inspect', { section: 'main', mainAction: 'stop' })
     report.delegateDenied = await call('workspaces_delegate_status', {
       action: 'status', spaceId: process.env.DSH_WORKSPACE_ID, sessionId: 'live-missing-session',
@@ -169,10 +171,12 @@ async function waitStatus(hostManager, id, check, timeoutMs = 20000) {
   return status
 }
 
-function assertAgentReport(report, { copyId, marker }) {
+function assertAgentReport(report, { copyId, marker, mode }) {
   assert.ok(report, 'fixture Agent report missing')
   assert.ok(!report.error, `fixture Agent error: ${mask(report.error)}`)
   assert.equal(report.workspaceId, copyId, 'fixture ran in the wrong workspace')
+  assert.equal(report.mode,mode,'child must actually start in the requested mode')
+  assert.ok(Number.isSafeInteger(report.pid)&&report.pid>0)
   assert.equal(report.marker, marker, 'fixture plugin official config marker mismatch')
   for (const name of ['workspace_inspect', 'workspace_extensions', 'workspaces_resources', 'workspaces_delegate', 'workspaces_delegate_status']) {
     assert.ok(report.visible.includes(name), `Agent missing visible tool ${name}; visible=${report.visible.join(',')}`)
@@ -181,6 +185,11 @@ function assertAgentReport(report, { copyId, marker }) {
   assert.equal(inspect.overview?.spaceId, copyId, 'workspace_inspect returned another space')
   assert.equal(inspect.overview?.spaceName, 'Live Copy', 'workspace_inspect name')
   assert.equal(inspect.overview?.mandatorySkill, 'dsh-workspace-guide', 'guide skill missing from overview')
+  assert.equal(inspect.overview.credentials?.isolatedLocalOnly,true,'copies never borrow an account by default')
+  assert.equal(inspect.overview.credentials.mainRefCount,0)
+  assert.ok(!inspect.overview.credentials.localRefKeys.includes('SOURCE_TEST_ONLY'))
+  const own=payloadOf(report.extensions,'workspace_extensions list')
+  assert.equal(own.scope,'space'); assert.equal(own.kind,'skill'); assert.ok(Array.isArray(own.items))
 
   const resources = payloadOf(report.resources, 'workspaces_resources list')
   assert.ok(Array.isArray(resources.rows), 'workspaces_resources rows not array')
@@ -191,8 +200,8 @@ function assertAgentReport(report, { copyId, marker }) {
   const roster = payloadOf(report.roster, 'workspaces_delegate_status roster')
   assert.ok(Array.isArray(roster.roster), 'delegate roster not array')
 
-  assert.equal(report.mainDenied?.ok, false, 'collab space must not manage main')
-  assert.match(String(report.mainDenied?.error || ''), /档位|tier|管理主端/i, 'main denial reason')
+  assert.equal(report.mainDenied?.ok, false, 'an explicit main:false must deny management in the calling workspace')
+  assert.match(String(report.mainDenied?.error || ''), /不允许管理主端|Main management unavailable/i, 'main denial reason')
   assert.equal(report.delegateDenied?.ok, false, 'non-owner delegate status must be denied')
   assert.match(String(report.delegateDenied?.error || ''), /委托|delegation|NOT_DELEGATION_OWNER/i, 'delegate denial reason')
 
@@ -201,7 +210,7 @@ function assertAgentReport(report, { copyId, marker }) {
 }
 
 for (const mode of ['normal', 'isolated']) {
-  test(`live ${mode}: HTTP quick/copy, official restart, resource center, modern Agent tools and denials`, { skip: !process.env[GATE] }, async t => {
+  test(`live ${mode}: HTTP quick/custom/template/copy/legacy clone, official restart, resource center, Agent tools and denials`, { skip: !process.env[GATE] }, async t => {
     const install = resolveDshInstall()
     assert.ok(install.executablePath && install.installAnchor && install.dshBinPath, 'DSH install could not be resolved')
     const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), `peers-live-${mode}-`))
@@ -213,7 +222,7 @@ for (const mode of ['normal', 'isolated']) {
     }
     const saved = Object.fromEntries(Object.keys(homeEnv).map(k => [k, process.env[k]]))
     Object.assign(process.env, homeEnv)
-    const approvals = []
+    const approvals = [],mainCalls=[]
     const childStderr = []
     let hall
     let handle
@@ -233,6 +242,8 @@ for (const mode of ['normal', 'isolated']) {
     const dirs = {
       quick: path.join(root, 'projects', 'quick'),
       source: path.join(root, 'projects', 'source'),
+      template: path.join(root, 'projects', 'template'),
+      legacy: path.join(root, 'projects', 'legacy'),
       copy: path.join(root, 'projects', 'copy'),
     }
     for (const dir of Object.values(dirs)) fs.mkdirSync(dir, { recursive: true })
@@ -269,8 +280,8 @@ for (const mode of ['normal', 'isolated']) {
       mainHome,
       installAnchor: install.installAnchor,
       executablePath: install.executablePath,
-      onMain: () => { throw new Error('live test must not control a real desktop') },
-      approvePeer: async (id, detail) => { approvals.push({ id, detail: String(detail || '') }); return true },
+      onMain: action => { mainCalls.push(action);throw new Error('live test must not control a real desktop') },
+      approvePeer: async id => { approvals.push(id);return false },
     }, connect)
     const origin = hall.origin
     const ticket = hall.url.split('#')[1]
@@ -306,19 +317,21 @@ for (const mode of ['normal', 'isolated']) {
     hallSession = (await login.json()).session
     assert.ok(hallSession, 'hall session missing')
 
-    // ── 1. 实际 HTTP 创建 quick / custom(source) / copy ─────────────────────
+    // ── 1. Quick has only name and folder. Exercise both isolation modes on the editable paths below.
     const quickRes = await hallJson('/spaces/create', {
-      method: 'POST', body: { creationMode: 'quick', name: 'Live Quick', primaryDir: dirs.quick, isolationMode: mode },
+      method: 'POST', body: { creationMode: 'quick', name: 'Live Quick', primaryDir: dirs.quick },
     })
     const quick = quickRes.space
     assert.ok(quick?.id, 'quick creation returned no space')
     assert.equal(quickRes.ok, true)
     assert.equal(quick.creationMode, 'quick')
-    assert.equal(quick.isolationMode, mode)
+    assert.equal(quick.isolationMode, 'normal')
     assert.deepEqual(quick.plugins, [], 'quick must not copy third-party plugins')
     assert.deepEqual(quick.models?.allowed || [], [], 'quick must start with blank models')
     assert.equal(quick.reuseMainAccount, false, 'quick must not reuse main account')
-    assert.equal(quick.instancePolicy?.outbound, 'collab')
+    assert.equal(quick.instancePolicy?.outbound, 'manage')
+    assert.equal(quick.instancePolicy?.inboundOrigin,'default')
+    assert.equal(quick.instancePolicy?.showStatus,true)
     assert.equal(quick.instancePolicy?.inbound, 'open')
     assert.equal(quick.instancePolicy?.features?.guide, true)
     assert.equal(quick.instancePolicy?.features?.context, false)
@@ -338,19 +351,58 @@ for (const mode of ['normal', 'isolated']) {
         creationMode: 'custom', name: 'Live Source', primaryDir: dirs.source, isolationMode: mode,
         plugins: [PROBE], guideSkillExtra: 'LIVE-GUIDE-EXTRA',
         context: { spacePrompt: 'LIVE-SPACE-PROMPT', mandatoryBlocks: [], sourceOverrides: {} },
-        instancePolicy: { outbound: 'collab', inbound: 'protected', features: { guide: true } },
+        instancePolicy: { outbound: 'collab', outboundActions:{main:false}, inbound: 'protected', showStatus:false, features: { guide: true } },
       },
     })
     const source = srcRes.space
     assert.ok(source?.id && source.id !== quick.id, 'source creation failed')
     assert.equal(source.creationMode, 'custom')
+    assert.equal(source.isolationMode,mode)
     assert.equal(source.instancePolicy?.inbound, 'protected')
+    assert.equal(source.instancePolicy.inboundOrigin,'manual')
+    assert.equal(source.instancePolicy.outboundActions.main,false)
+    assert.equal(source.instancePolicy.outboundActions.collab,true)
     assert.ok(source.plugins.includes(PROBE), 'source did not keep fixture plugin')
     assert.equal(source.guideSkillExtra, 'LIVE-GUIDE-EXTRA')
     assert.equal(source.context?.spacePrompt, 'LIVE-SPACE-PROMPT')
     const srcHome = path.join(mainHome, 'workspaces', source.id)
     fs.mkdirSync(path.join(srcHome, 'sessions', 'fixture'), { recursive: true })
     fs.writeFileSync(path.join(srcHome, 'sessions', 'fixture', 'session.jsonl'), '{"type":"fixture"}\n')
+    fs.writeFileSync(path.join(srcHome,'.credentials.local.yaml'),'version: 1\nrefs:\n  SOURCE_TEST_ONLY: fixture-not-portable\n')
+    const draft=await hallJson('/spaces/copy-source?id='+encodeURIComponent(source.id))
+    assert.equal(draft.source.primaryDir,undefined);assert.equal(draft.source.extraDirs,undefined)
+    assert.deepEqual(draft.source.instancePolicy,source.instancePolicy)
+    assert.doesNotMatch(JSON.stringify(draft),/SOURCE_TEST_ONLY|fixture-not-portable/)
+
+    // This template deliberately has an unavailable model and a missing pool item.
+    // The selected runtime mode sets the inbound defaults; neither reference should
+    // prompt a replacement, auto-start a host or bind a same-name Main plugin.
+    const tplName='Live template '+mode, unavailable='absent-provider/not-installed'
+    await hallJson('/templates/save',{method:'POST',body:{name:tplName,template:{isolationMode:mode,
+      models:{allowed:[unavailable],defaultModel:unavailable},poolBindings:[{id:`pool:plugin:${PROBE}`,mode:'shared'}],
+      context:{spacePrompt:'preset only'}}}})
+    const templateRes=await hallJson('/spaces/create',{method:'POST',body:{creationMode:'template',templateRef:tplName,
+      primaryDir:dirs.template,name:'Live Template',context:{spacePrompt:'edited for this instance'}}})
+    const fromTemplate=templateRes.space
+    assert.equal(fromTemplate.creationMode,'template');assert.equal(fromTemplate.isolationMode,mode)
+    assert.equal(fromTemplate.instancePolicy.outbound,'manage')
+    assert.equal(fromTemplate.instancePolicy.inbound,mode==='isolated'?'hidden':'open')
+    assert.equal(fromTemplate.instancePolicy.showStatus,mode!=='isolated')
+    assert.equal(fromTemplate.instancePolicy.inboundOrigin,'default')
+    assert.equal(fromTemplate.models.defaultModel,unavailable)
+    assert.equal(fromTemplate.context.spacePrompt,'edited for this instance')
+    assert.equal(registry.getTemplate(tplName).context.spacePrompt,'preset only')
+    assert.ok(!fromTemplate.plugins.includes(PROBE))
+    assert.equal(templateRes.appSettingsApplied.poolBindings.skipped[0].reason,'missing_from_pool')
+
+    // The old /spaces/clone API projects into the same safe copy path.
+    const legacyRes=await hallJson('/spaces/clone',{method:'POST',body:{sourceId:source.id,overrides:{name:'Legacy clone',primaryDir:dirs.legacy}}})
+    const legacy=legacyRes.space
+    assert.equal(legacy.creationMode,'copy');assert.equal(legacy.copyFrom,source.id)
+    assert.equal(legacy.isolationMode,mode);assert.equal(legacy.primaryDir,dirs.legacy)
+    assert.deepEqual(legacy.instancePolicy,source.instancePolicy)
+    assert.equal(legacy.reuseMainAccount,false)
+    assert.ok(!fs.existsSync(path.join(mainHome,'workspaces',legacy.id,'.credentials.local.yaml')))
 
     const copyRes = await hallJson('/spaces/create', {
       method: 'POST', body: { creationMode: 'copy', copyFrom: source.id, name: 'Live Copy', primaryDir: dirs.copy },
@@ -363,6 +415,7 @@ for (const mode of ['normal', 'isolated']) {
     assert.equal(copy.instancePolicy?.outbound, 'collab', 'copy inherits outbound tier')
     assert.equal(copy.instancePolicy?.inbound, 'protected', 'copy inherits inbound protection')
     assert.equal(copy.instancePolicy?.features?.guide, true)
+    assert.deepEqual(copy.instancePolicy,source.instancePolicy)
     assert.ok(copy.plugins.includes(PROBE), 'copy must inherit source plugins')
     assert.equal(copy.guideSkillExtra, 'LIVE-GUIDE-EXTRA', 'copy must inherit guide extra')
     assert.equal(copy.context?.spacePrompt, 'LIVE-SPACE-PROMPT', 'copy must inherit context')
@@ -371,6 +424,12 @@ for (const mode of ['normal', 'isolated']) {
     const copyHome = path.join(mainHome, 'workspaces', copy.id)
     assert.ok(!fs.existsSync(path.join(copyHome, 'sessions', 'fixture', 'session.jsonl')), 'copy must not carry source sessions')
     assert.equal(copy.reuseMainAccount, false, 'copy must not silently reuse main account')
+    assert.ok(!fs.existsSync(path.join(copyHome,'.credentials.local.yaml')))
+    const copyPatch=fs.readFileSync(path.join(copyHome,'profiles','web','cordis.patch.yml'),'utf8')
+    assert.match(copyPatch,/isolatedLocalOnly:\s*true/);assert.match(copyPatch,/mainPath:\s*''/)
+    const installed=path.join(copyHome,'profiles','web','node_modules',PROBE)
+    const expected=mode==='isolated'?path.join(copyHome,'profiles','web','isolated-plugins',PROBE):path.join(mainHome,'profiles','desktop','node_modules',PROBE)
+    assert.equal(fs.realpathSync.native(installed),fs.realpathSync.native(expected))
 
     const badCopy = await hallRaw('/spaces/create', {
       method: 'POST', body: { creationMode: 'copy', copyFrom: source.id, name: 'Bad Copy' },
@@ -379,7 +438,15 @@ for (const mode of ['normal', 'isolated']) {
     assert.equal(badCopy.data?.ok, false)
     assert.match(String(badCopy.data?.error || ''), /主工作目录|primary directory|Reselect/i)
     const diskRegistry = new WorkspaceRegistry({ mainHome })
-    assert.equal(diskRegistry.list({ includeArchived: true }).length, 3, 'failed copy must not create a record')
+    const created=[quick,source,fromTemplate,legacy,copy]
+    assert.equal(diskRegistry.list({ includeArchived: true }).length, created.length, 'failed copy must not create a record')
+    const events=diskRegistry.getEventHistory().filter(e=>e.category==='workspace-created')
+    for(const instance of created){
+      assert.equal(events.filter(e=>e.spaceId===instance.id).length,1)
+      assert.equal(handle.hostManager.getStatus(instance.id).state,'stopped','creation must not auto-start')
+    }
+    const warning=events.find(e=>e.spaceId===fromTemplate.id)
+    assert.equal(warning.severity,'warning');assert.match(warning.message,/1 skipped/);assert.match(warning.message,/Model not verified/)
 
     // ── 2. 资源中心：大厅列出 / 发布主端插件 / 可见性 / 空间侧越权拒绝 ───────
     const rc0 = await hallJson('/resource-center')
@@ -438,10 +505,9 @@ for (const mode of ['normal', 'isolated']) {
     const reportFile = path.join(dirs.copy, 'report.json')
     const report1 = await waitReport(reportFile, 60000)
     assert.ok(report1, `Agent probe did not finish on first boot (stderr: ${mask(Buffer.concat(childStderr).toString('utf8').slice(-800))})`)
-    assertAgentReport(report1, { copyId: copy.id, marker: null })
-    assert.ok(approvals.length >= 2 && approvals.every(a => a.id === copy.id), `peer approvals wrong: ${JSON.stringify(approvals.map(a => a.id))}`)
-    assert.ok(approvals.some(a => /资源中心|Resource center/.test(a.detail)), 'no approval record for workspaces_resources')
-    assert.ok(approvals.some(a => /委托状态|Delegation/.test(a.detail)), 'no approval record for workspaces_delegate_status')
+    assertAgentReport(report1, { copyId: copy.id, marker: null, mode })
+    assert.deepEqual(approvals,[],'read-only calls must not ask the retired Hall approval callback')
+    assert.deepEqual(mainCalls,[],'main:false must block before any desktop request')
 
     // ── 4. 空间内 HTTP：策略读取、官方配置、越权拒绝 ───────────────────────
     async function loginSpace(status) {
@@ -475,6 +541,8 @@ for (const mode of ['normal', 'isolated']) {
     assert.equal(policy1.data?.ok, true)
     assert.equal(policy1.data.policy?.inbound, 'protected')
     assert.equal(policy1.data.policy?.outbound, 'collab')
+    assert.equal(policy1.data.policy.outboundActions.main,false)
+    assert.equal(policy1.data.policy.showStatus,false)
     assert.equal(policy1.data.policy?.features?.guide, true)
     assert.equal(policy1.data.needsReload, false)
 
@@ -525,7 +593,10 @@ for (const mode of ['normal', 'isolated']) {
     assert.ok(/maxParallelToolCalls:\s*37/.test(afterPatch), `official agent-loop override was removed by restart regeneration (appended row likely swallowed by the managed:end marker); tail=${tail}`)
     const report2 = await waitReport(reportFile, 60000)
     assert.ok(report2, `Agent probe did not finish after restart (stderr: ${mask(Buffer.concat(childStderr).toString('utf8').slice(-800))})`)
-    assertAgentReport(report2, { copyId: copy.id, marker: 'official-local-v1' })
+    assertAgentReport(report2, { copyId: copy.id, marker: 'official-local-v1', mode })
+    assert.notEqual(report2.pid,report1.pid,'restart must produce a report from a new Host process')
+    assert.notEqual(report2.sessionId,report1.sessionId)
+    assert.deepEqual(approvals,[]);assert.deepEqual(mainCalls,[])
 
     const cookie2 = await loginSpace(status2)
     const capAfter = await spaceReq(status2, cookie2, '/hall/capabilities', {

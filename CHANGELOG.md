@@ -2,6 +2,28 @@
 
 All notable changes to **`dsh-isolated-workspaces`** are documented in this file.
 
+## [2.0.0] - 2026-12-29
+
+### 中文
+
+**从 1.8 升级前请注意：** 会话中枢、项目台账和旧版工具门控不再随工作空间插件捆绑发布。要继续使用配套功能，请单独安装并核对 `dsh-session-axis`、`dsh-ledger-memory`，在需要的实例里启用。不要按旧包名安装同名第三方包。更新工作空间插件不会替你安装配套插件。建议升级前备份工作空间设置，待在途任务结束后再重启。
+
+- **实验室**：从大厅首页创建桌面副本、最小运行环境或空白工程，也可以登记已有工程。支持多间独立启停、任务与文件队列、快照、验收报告和 CLI 交付。主界面与获准空间可通过 `workspaces_lab` 操作；外部应用按身份与实验室单独授权。桌面副本需要受支持的 Windows 解包安装。实验室不是虚拟机，验收结论只覆盖实际测试的行为。
+- **大厅与设置**：在同一处查看各实例运行情况、会话提醒和异常，侧栏快捷列表可点整行。快速创建、详细定制、套用模板和复制已有空间共用一套设置；向已有空间应用模板时先预览增量，不覆盖目录、权限或运行方式。
+- **协作与权限**：分别控制一个空间可以向外发起什么操作、允许别人对它做什么。普通和隔离模式与协作权限分开。角色、知识、工作流等逐项启用，续聊保留角色，新建和分叉默认不带角色。
+- **资源中心**：按资源类型与来源查找插件、MCP 和技能，区分共享接入与独立副本。改进连接器重连、改名识别、共享设置同步、稳定端口复用、更新预览与版本回退。自动更新默认关闭。
+- **监测与恢复**：按实例汇总故障、审批和配置冲突；区分操作已执行与恢复已验证。增加运行趋势、依赖与模块健康检查、脱敏报告，以及桌面增强状态检查和经确认的维护入口。
+
+### English
+
+**Upgrading from 1.8:** Session Hub, the project ledger and the old tool gate are no longer bundled. For companion features, install verified copies of `dsh-session-axis` and `dsh-ledger-memory` separately and enable them for the instances that need them. Do not install an unrelated package under the former name. Back up workspace settings and let running tasks finish before restarting.
+
+- **Labs:** Start from a desktop replica, minimal runtime or blank project, or attach an existing project. Run labs independently, submit tasks, process file queues, take snapshots, inspect verification reports and package a CLI. Main and permitted workspaces use `workspaces_lab`; external apps require per-app, per-lab grants. Desktop replicas require a supported unpacked Windows installation. Labs are not VMs, and reports cover only the behavior tested.
+- **Hall and settings:** See runtime status, conversation reminders and incidents together. The whole sidebar shortcut row is clickable. Create from scratch, customize, apply a template or copy another workspace. Preview incremental changes to existing workspaces without replacing their directories, permissions or runtime mode.
+- **Collaboration:** Set inbound and outbound permissions independently of runtime isolation. Enable features individually. Continuing a conversation preserves its role; new conversations and forks start without one by default.
+- **Resource Center:** Filter plugins, MCP servers and skills by type and origin. Distinguish shared connections from independent copies. Improved reconnection, rename handling, settings propagation, port reuse and rollback. Automatic updates are off by default.
+- **Monitoring and recovery:** Review incidents, approvals and configuration conflicts by instance. Track runtime trends, check dependency and module health, export redacted reports and confirm desktop maintenance. Completing an action is distinct from verifying recovery.
+
 ## [1.8.0] - 2026-12-25
 
 ### 中文
@@ -178,8 +200,7 @@ All notable changes to **`dsh-isolated-workspaces`** are documented in this file
 - **无安装锚点环境**：模型目录与预设 / 门控兼容路径在缺少 DSH 安装锚点时仍可工作（含 `yaml` 回退与纯 Node 测试夹具）。
 
 ### Tests
-- 发版前复跑（本次发布会话）：`npm test` 全部通过（exit 0，stderr 空；含 `main-orchestrator` 6/6、`isolated-mode` 9/9、`team-orchestration` 13/13），`npm run test:panels` 21/21 通过。
-- 代码贡献会话的完整回归（`_backup/qa1538-verified.log`）：44 项语法、95 项去重功能、31 项 Electron 复测；无安装锚点环境下离线套件 61 + 21 项亦全部通过。
+- 1.3.0 发布前验证：`npm test` 通过，`npm run test:panels` 21/21 通过。另在无安装锚点的环境中验证了离线套件。
 
 ### Docs
 - `README.md`：版本徽章升至 `1.3.0`，新增「1.3.0 新增」章节（双模式、20 工具、跨空间团队、内置预设切换器、空间凭据与 App 设置、修复清单），并将大厅卡片、未发布标注更新为已发布口径。

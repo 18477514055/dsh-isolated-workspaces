@@ -11,9 +11,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import React from 'react'
 import { act, create } from 'react-test-renderer'
+import { tokenizer } from 'acorn'
 
 const h = React.createElement
-const SOURCE = readFileSync(new URL('../tools/resource-panel.inc', import.meta.url), 'utf8')
+const client=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8')
+const SOURCE=client.slice(client.indexOf('function ResourceCenterPanel(props)'),client.indexOf('/* Legacy explicit shared-plugin migration panel'))
 const HAN = /\p{Script=Han}/u
 const ROUTE = '/resource-center'
 
@@ -40,7 +42,7 @@ function syncRowStatus(row) {
   for (const binding of row.bindings || []) {
     const on = binding.enabled === true
     binding.enabled = on
-    binding.status = on ? (row.enabled ? 'active' : 'offline') : (row.enabled ? 'paused' : 'offline')
+    binding.status = binding.mode==='independent' ? (on?'active':'paused') : on ? (row.enabled ? 'active' : 'offline') : (row.enabled ? 'paused' : 'offline')
   }
 }
 
@@ -104,7 +106,7 @@ function localApply(rows, body) {
       if (b) b.enabled = body.enabled === true
     } else {
       row.enabled = body.enabled === true
-      if (!row.enabled) for (const binding of row.bindings) binding.enabled = false
+      if (!row.enabled) for (const binding of row.bindings) if (binding.mode!=='independent') binding.enabled = false
     }
     syncRowStatus(row)
   } else if (body.action === 'visibility') {
@@ -112,7 +114,7 @@ function localApply(rows, body) {
   } else if (body.action === 'source') {
     row.enabled = body.enabled === true
     syncRowStatus(row)
-  } else if (body.action === 'remove') {
+  } else if (body.action === 'remove' || body.action === 'remove-all') {
     next.splice(index, 1)
   }
   return next
@@ -229,7 +231,7 @@ async function mount(t, options = {}) {
   const rowRole = (id, role) => nodeText(rowNode(id, role))
   const bindingText = (id, target) => {
     assert.ok(article(id), 'Missing row: ' + id)
-    const node = host('div', 'data-rc-binding', String(target))
+    const node = article(id).findAllByProps({'data-rc-binding':String(target)})[0]
     assert.ok(node, 'Missing binding ' + target + ' in row ' + id)
     return nodeText(node)
   }
@@ -241,7 +243,7 @@ async function mount(t, options = {}) {
   return {
     server, view, base, host, all, button, click, startClick, inputValue, chooseMode, chooseView,
     setLang, settle, article, rowIds, rowText, rowNode, rowRole, bindingText, feedback, confirmNode, editorNode, el,
-    text: () => JSON.stringify(view.toJSON()),
+    text: () => nodeText(view.root),
     async setProps(partial) { Object.assign(base, partial); await act(async () => { view.update(render()) }) },
     async unmount() { const old = view; view = null; await act(async () => { old.unmount() }) },
   }
@@ -269,6 +271,9 @@ test('three views, separate state badges, filters, source grouping and bilingual
   assert.equal(app.server.gets().length, 1)
   assert.equal(app.server.calls[0].route, ROUTE)
   assert.equal(app.server.calls[0].body, undefined, 'GET must not send a body argument')
+  assert.equal(app.el().props['data-view'],'pool')
+  assert.deepEqual(app.rowIds(),[ALPHA.id])
+  await app.chooseView('all')
   assert.deepEqual(app.rowIds(), rows.map(r => r.id))
   assert.equal(app.el().props['data-view'], 'all')
   assert.equal(nodeText(app.host('button', 'data-rc-view', 'all')), 'All resources (4)')
@@ -310,7 +315,10 @@ test('three views, separate state badges, filters, source grouping and bilingual
   assert.doesNotMatch(app.text(), HAN)
 
   await app.chooseView('pool')
-  assert.deepEqual(app.rowIds(), ['main:plugin:alpha', 'pool:model:small'])
+  assert.deepEqual(app.rowIds(), ['main:plugin:alpha'])
+  assert.match(nodeText(app.host('button','data-origin-filter','local')),/Local \(1\)/)
+  await act(async()=>app.host('button','data-pool-kind','model').props.onClick())
+  assert.deepEqual(app.rowIds(), ['pool:model:small'])
   assert.equal(app.host('button', 'data-rc-view', 'pool').props['aria-pressed'], true)
   assert.equal(app.host('button', 'data-rc-view', 'all').props['aria-pressed'], false)
   assert.deepEqual(optionValues(app.host('select', 'data-rc-filter', 'source')), ['all', 'pool', 'main', 'work', 'lab'])
@@ -363,14 +371,14 @@ test('attach in a workspace: honest plugin compatibility tiers, independent defa
   assert.doesNotMatch(app.text(), /Hall view/)
   assert.equal(app.button('visibility', { id: ALPHA.id }), undefined, 'main rows cannot be made private')
   assert.match(app.rowNode(ALPHA.id, 'visibility').props.title || '', /Main resources are always shared/)
-  assert.ok(app.button('publish-to-pool', { id: ALPHA.id }), 'public source rows can be published to the pool')
+  assert.equal(app.button('publish-to-pool', { id: ALPHA.id }),undefined, 'a workspace cannot publish main resources')
 
   await app.click('open-bind', { id: ALPHA.id })
   assert.ok(app.editorNode(ALPHA.id))
   assert.match(nodeText(app.editorNode(ALPHA.id)), /Attach resource: alpha-plugin/)
   const target = app.host('select', 'data-rc-editor-target', ALPHA.id)
   assert.equal(target.props.value, 'work', 'current workspace is the default target')
-  assert.deepEqual(optionValues(target), ['work', 'lab'], 'own source and archived workspaces are not attach targets')
+  assert.deepEqual(optionValues(target), ['work'], 'workspace UI only offers its own target')
   assert.match(nodeText(target), /Work · This workspace/)
   const scopedInput = app.host('input', 'data-rc-mode-input', 'scoped')
   assert.equal(scopedInput.props.disabled, true, 'plugin scoped is never offered as true in-runtime isolation')
@@ -396,7 +404,7 @@ test('attach in a workspace: honest plugin compatibility tiers, independent defa
   assert.deepEqual(app.server.trace(), ['GET', 'POST:bind', 'GET'])
   assert.ok(app.feedback('status'))
   assert.match(nodeText(app.feedback('status')), /Attached alpha-plugin to Work/)
-  assert.match(nodeText(app.feedback('status')), /take effect after reloading/)
+  assert.doesNotMatch(nodeText(app.feedback('status')), /reload/i)
   assert.equal(app.feedback('status').props['data-rc-needs-reload'], 'true')
   assert.equal(app.editorNode(ALPHA.id), undefined)
   assert.ok(app.host('div', 'data-rc-binding', 'work'))
@@ -405,8 +413,11 @@ test('attach in a workspace: honest plugin compatibility tiers, independent defa
   assert.match(app.bindingText(ALPHA.id, 'work'), /Active/)
   assert.equal(app.rowRole(ALPHA.id, 'status'), 'Available')
 
+  await app.setProps({spaceId:''})
+  assert.ok(app.button('publish-to-pool',{id:ALPHA.id}),'the Hall can publish Main resources')
   await app.click('open-bind', { id: ALPHA.id })
   assert.equal(app.host('select', 'data-rc-editor-target', ALPHA.id).props.value, 'work')
+  assert.deepEqual(optionValues(app.host('select','data-rc-editor-target',ALPHA.id)),['work','lab'])
   assert.equal(app.host('input', 'data-rc-mode-input', 'independent').props.checked, true)
   await app.inputValue('select', 'data-rc-editor-target', ALPHA.id, 'lab')
   assert.equal(app.host('input', 'data-rc-mode-input', 'independent').props.checked, true)
@@ -415,7 +426,7 @@ test('attach in a workspace: honest plugin compatibility tiers, independent defa
   const compatImpact = nodeText(app.host('div', 'data-rc-impact', ALPHA.id))
   assert.match(compatImpact, /target instance allowlist of "Lab"/)
   assert.match(compatImpact, /not same-runtime full sharing/)
-  assert.match(compatImpact, /1 other instance\(s\) are already attached/)
+  assert.doesNotMatch(compatImpact, /other instance\(s\) are already attached|\bWork\b/)
   assert.ok(app.host('div', 'data-rc-mode-warning', ALPHA.id))
   assert.match(nodeText(app.host('div', 'data-rc-mode-warning', ALPHA.id)), /Compatibility import warning/)
   await app.click('submit-bind', { id: ALPHA.id })
@@ -445,7 +456,7 @@ test('attach in a workspace: honest plugin compatibility tiers, independent defa
   assert.deepEqual(app.server.postCalls()[1], { action: 'bind', id: ALPHA.id, targetId: 'lab', mode: 'shared', confirmed: true })
   assert.equal(Object.hasOwn(app.server.postCalls()[1], 'enabled'), false)
   assert.equal(Object.hasOwn(app.server.postCalls()[1], 'scopeConfig'), false)
-  assert.deepEqual(app.server.trace(), ['GET', 'POST:bind', 'GET', 'POST:bind', 'GET'])
+  assert.deepEqual(app.server.trace(), ['GET', 'POST:bind', 'GET', 'GET', 'POST:bind', 'GET'])
   assert.match(nodeText(app.feedback('status')), /Compatibility import saved for Lab/)
   assert.ok(app.host('span', 'data-rc-role', 'degraded-warning'), 'compatibility import warning is surfaced after success')
   assert.match(nodeText(app.host('span', 'data-rc-role', 'degraded-warning')), /not same-runtime sharing or isolated configuration/)
@@ -475,14 +486,16 @@ test('private resources explain why they cannot attach, then work after being sh
     visibility: 'private', enabled: true, modes: ['scoped', 'independent'], status: 'available', bindings: [],
   }
   const app = await mount(t, { rows: [priv], spaces: SPACES, spaceId: 'work' })
+  assert.equal(app.article(priv.id),undefined,'private resource is absent from public pool')
+  await app.chooseView('all')
   assert.match(app.text(), /Current workspace: Work/)
   assert.match(app.rowText(priv.id), /Source: Work/)
   assert.equal(app.button('publish-to-pool', { id: priv.id }), undefined, 'private resources are not offered to the pool')
   assert.ok(app.button('visibility', { id: priv.id }))
   await app.click('open-bind', { id: priv.id })
   const privateTarget = app.host('select', 'data-rc-editor-target', priv.id)
-  assert.equal(privateTarget.props.value, 'main', 'a work-owned row cannot use Work as its own target')
-  assert.deepEqual(optionValues(privateTarget), ['main', 'lab'])
+  assert.equal(privateTarget.props.value, '', 'a work-owned row cannot use Work as its own target')
+  assert.deepEqual(optionValues(privateTarget), [])
   const impact = nodeText(app.host('div', 'data-rc-impact', priv.id))
   assert.match(impact, /This resource is private\. Share it publicly before attaching\./)
   assert.equal(app.button('submit-bind', { id: priv.id }).props.disabled, true)
@@ -495,18 +508,20 @@ test('private resources explain why they cannot attach, then work after being sh
   assert.equal(app.rowRole(priv.id, 'visibility'), 'Public')
   assert.ok(app.button('publish-to-pool', { id: priv.id }), 'now public, the source row can be published to the pool')
 
+  await app.setProps({spaceId:''})
   await app.click('open-bind', { id: priv.id })
+  assert.deepEqual(optionValues(app.host('select','data-rc-editor-target',priv.id)),['lab'],'Hall excludes the source and unsupported Main plugin target')
   assert.equal(app.button('submit-bind', { id: priv.id }).props.disabled, false)
   assert.equal(app.host('input', 'data-rc-mode-input', 'independent').props.checked, true)
   assert.equal(app.host('input', 'data-rc-mode-input', 'scoped').props.disabled, true)
   await app.click('submit-bind', { id: priv.id })
-  assert.deepEqual(app.server.postCalls()[1], { action: 'bind', id: priv.id, targetId: 'main', mode: 'independent', confirmed: true })
-  assert.match(app.bindingText(priv.id, 'main'), /Separate copy/)
-  assert.match(app.bindingText(priv.id, 'main'), /Enabled/)
-  assert.match(app.bindingText(priv.id, 'main'), /Active/)
+  assert.deepEqual(app.server.postCalls()[1], { action: 'bind', id: priv.id, targetId: 'lab', mode: 'independent', confirmed: true })
+  assert.match(app.bindingText(priv.id, 'lab'), /Separate copy/)
+  assert.match(app.bindingText(priv.id, 'lab'), /Enabled/)
+  assert.match(app.bindingText(priv.id, 'lab'), /Active/)
 })
 
-test('hall attachment excludes the own source; a published pool entry can then be attached to Main', async t => {
+test('hall attachment excludes the own source and unsupported plugin targets; published entries retain their identity', async t => {
   const app = await mount(t, { rows: [clone(ALPHA)], spaces: SPACES })
   assert.match(app.text(), /Hall view/)
   await app.click('open-bind', { id: ALPHA.id })
@@ -545,22 +560,23 @@ test('hall attachment excludes the own source; a published pool entry can then b
 
   await app.click('open-bind', { id: 'pool:plugin:alpha-plugin' })
   const poolTarget = app.host('select', 'data-rc-editor-target', 'pool:plugin:alpha-plugin')
-  assert.equal(poolTarget.props.value, 'main', 'pool entries default to Main in the hall')
-  assert.deepEqual(optionValues(poolTarget), ['main', 'work', 'lab'])
+  assert.equal(poolTarget.props.value, 'work', 'pool plugin must not target Main')
+  assert.deepEqual(optionValues(poolTarget), ['work', 'lab'])
+  await app.inputValue('select','data-rc-editor-target','pool:plugin:alpha-plugin','lab')
   await app.chooseMode('shared')
-  app.server.state.onPost = () => ({ ok: true, message: 'Pool entry assigned to Main', needsReload: true })
+  app.server.state.onPost = () => ({ ok: true, message: 'Pool entry assigned to Lab', needsReload: true })
   await app.click('submit-bind', { id: 'pool:plugin:alpha-plugin' })
   await app.click('confirm', { id: 'pool:plugin:alpha-plugin' })
-  assert.deepEqual(app.server.postCalls()[2], { action: 'bind', id: 'pool:plugin:alpha-plugin', targetId: 'main', mode: 'shared', confirmed: true })
-  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'main'), /Compatibility import \(target allowlist\)/)
-  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'main'), /Not same-runtime/)
-  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'main'), /Enabled/)
-  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'main'), /Active/)
-  assert.match(nodeText(app.feedback('status')), /Pool entry assigned to Main/)
+  assert.deepEqual(app.server.postCalls()[2], { action: 'bind', id: 'pool:plugin:alpha-plugin', targetId: 'lab', mode: 'shared', confirmed: true })
+  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'lab'), /Compatibility import \(target allowlist\)/)
+  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'lab'), /Not same-runtime/)
+  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'lab'), /Enabled/)
+  assert.match(app.bindingText('pool:plugin:alpha-plugin', 'lab'), /Active/)
+  assert.match(nodeText(app.feedback('status')), /Pool entry assigned to Lab/)
   assert.equal(app.feedback('status').props['data-rc-needs-reload'], 'true')
 })
 
-test('binding actions: disable/enable and disconnect confirmations use backend-aligned payloads; row sync only guides to the sync panel', async t => {
+test('MCP binding actions: direct idle switches, scoped interruption and cancel; row sync only guides to the sync panel', async t => {
   const beta = {
     id: 'main:mcp:beta', kind: 'mcp', name: 'beta-mcp', sourceId: 'main', version: '2.0.0', visibility: 'public',
     enabled: true, modes: ['shared', 'scoped', 'independent'], status: 'available',
@@ -572,38 +588,41 @@ test('binding actions: disable/enable and disconnect confirmations use backend-a
   const app = await mount(t, { rows: [beta], spaces: SPACES })
   assert.match(app.bindingText(beta.id, 'work'), /Active/)
 
+  const busy = {ok:false,code:'mcp-in-flight',needsConfirmation:true,inFlight:2}
+  app.server.state.onPost=body=>body.targetId==='work' && !body.interrupt ? busy : {ok:true}
+  assert.match(nodeText(app.button('binding-enable',{id:beta.id,target:'work'})),/Disable for Work/)
   await app.click('binding-enable', { id: beta.id, target: 'work' })
-  assert.equal(app.server.postCalls().length, 0)
+  assert.deepEqual(app.server.postCalls()[0],{action:'enable',id:beta.id,targetId:'work',enabled:false})
   assert.ok(app.confirmNode(beta.id))
-  assert.match(nodeText(app.confirmNode(beta.id)), /Disable "beta-mcp" for "Work"/)
-  assert.match(nodeText(app.confirmNode(beta.id)), /may be affected/)
+  assert.match(nodeText(app.confirmNode(beta.id)), /beta-mcp · Work · Disable now/)
+  assert.match(nodeText(app.confirmNode(beta.id)), /interrupt 2 running call/)
   await app.click('cancel-confirm', { id: beta.id })
   assert.equal(app.confirmNode(beta.id), undefined)
-  assert.equal(app.server.postCalls().length, 0)
+  assert.equal(app.server.postCalls().length, 1)
+  assert.match(app.bindingText(beta.id,'work'),/Active/)
 
   await app.click('binding-enable', { id: beta.id, target: 'work' })
   await app.click('confirm', { id: beta.id })
-  assert.deepEqual(app.server.postCalls()[0], { action: 'enable', id: beta.id, targetId: 'work', enabled: false, confirmed: true })
-  assert.deepEqual(app.server.trace(), ['GET', 'POST:enable', 'GET'])
+  assert.deepEqual(app.server.postCalls()[2], { action: 'enable', id: beta.id, targetId: 'work', enabled: false, interrupt: true })
+  assert.deepEqual(app.server.trace(), ['GET', 'POST:enable','POST:enable','POST:enable','GET'])
   assert.match(app.bindingText(beta.id, 'work'), /Disabled/)
   assert.match(app.bindingText(beta.id, 'work'), /Paused/)
 
+  app.server.state.onPost=null
   await app.click('binding-enable', { id: beta.id, target: 'work' })
-  assert.equal(app.server.postCalls().length, 2)
-  assert.deepEqual(app.server.postCalls()[1], { action: 'enable', id: beta.id, targetId: 'work', enabled: true })
+  assert.equal(app.server.postCalls().length, 4)
+  assert.deepEqual(app.server.postCalls()[3], { action: 'enable', id: beta.id, targetId: 'work', enabled: true })
   assert.match(app.bindingText(beta.id, 'work'), /Enabled/)
   assert.match(app.bindingText(beta.id, 'work'), /Active/)
 
   await app.click('binding-enable', { id: beta.id, target: 'lab' })
-  assert.ok(app.confirmNode(beta.id))
-  assert.match(nodeText(app.confirmNode(beta.id)), /for "Lab"/)
-  await app.click('confirm', { id: beta.id })
-  assert.deepEqual(app.server.postCalls()[2], { action: 'enable', id: beta.id, targetId: 'lab', enabled: false, confirmed: true })
+  assert.equal(app.confirmNode(beta.id),undefined,'idle local action needs no confirmation')
+  assert.deepEqual(app.server.postCalls()[4], { action: 'enable', id: beta.id, targetId: 'lab', enabled: false })
   assert.match(app.bindingText(beta.id, 'lab'), /Paused/)
 
   const getsBeforeSync = app.server.gets().length
   await app.click('sync', { id: beta.id, target: 'work' })
-  assert.equal(app.server.postCalls().length, 3, 'row sync must not post an unsupported action')
+  assert.equal(app.server.postCalls().length, 5, 'row sync must not post an unsupported action')
   assert.equal(app.server.gets().length, getsBeforeSync, 'guidance does not refetch')
   assert.equal(app.confirmNode(beta.id), undefined, 'row sync is guidance, not a confirmation')
   assert.ok(app.feedback('status'))
@@ -612,24 +631,61 @@ test('binding actions: disable/enable and disconnect confirmations use backend-a
   assert.match(nodeText(app.feedback('status')), /never submit overwrites/)
   assert.equal(app.server.postCalls().some(body => body.action === 'sync'), false)
 
+  app.server.state.onPost=body=>body.interrupt ? {ok:true} : busy
+  assert.match(nodeText(app.button('unbind',{id:beta.id,target:'work'})),/Detach only Work/)
   await app.click('unbind', { id: beta.id, target: 'work' })
-  assert.equal(app.server.postCalls().length, 3)
-  assert.match(nodeText(app.confirmNode(beta.id)), /Disconnect "beta-mcp" from "Work"/)
-  assert.match(nodeText(app.confirmNode(beta.id)), /will not be deleted/)
+  assert.equal(app.server.postCalls().length,6)
+  assert.match(nodeText(app.confirmNode(beta.id)), /beta-mcp · Work · Detach only/)
+  assert.match(nodeText(app.confirmNode(beta.id)), /without replay/)
   await app.click('cancel-confirm', { id: beta.id })
-  assert.equal(app.server.postCalls().length, 3)
+  assert.equal(app.server.postCalls().length,6)
+  assert.match(app.bindingText(beta.id,'work'),/Active/)
 
   await app.click('unbind', { id: beta.id, target: 'work' })
   await app.click('confirm', { id: beta.id })
-  assert.deepEqual(app.server.postCalls()[3], { action: 'unbind', id: beta.id, targetId: 'work', confirmed: true })
+  assert.deepEqual(app.server.postCalls()[7], { action: 'unbind', id: beta.id, targetId: 'work',mode:'scoped',interrupt:true })
   assert.equal(app.host('div', 'data-rc-binding', 'work'), undefined)
   assert.ok(app.host('div', 'data-rc-binding', 'lab'))
   assert.match(app.rowText(beta.id), /Attached instances/)
   assert.ok(app.host('span', 'data-rc-role', 'binding-mode'))
 })
 
+test('MCP stop retains Main and workspace attachments; deletion requires authority, origin and current revision',async t=>{
+  const id='pool:mcp:library', originId='main:mcp:records'
+  const row={id,kind:'mcp',name:'library',sourceId:'pool',visibility:'public',enabled:true,status:'available',modes:['shared','independent'],
+    mcpControl:{originId,sourceId:'main',revision:'rev-a',canStop:true,canDelete:false},
+    bindings:[{spaceId:'main',mode:'shared',enabled:true,status:'active'},{spaceId:'work',mode:'shared',enabled:true,status:'active'},
+      {spaceId:'lab',mode:'independent',enabled:true,status:'active'}]}
+  const app=await mount(t,{rows:[row],spaces:SPACES})
+  const del=()=>app.button('remove-all',{id})
+  assert.equal(del().props.disabled,true)
+  assert.match(del().props.title,/Permission to delete the original connector is missing/)
+  assert.match(nodeText(del()),/delete original connector in Main/)
+  assert.equal(app.server.postCalls().length,0)
+  await app.click('row-enable',{id})
+  assert.deepEqual(app.server.postCalls(),[{action:'enable',id,enabled:false}])
+  assert.equal(app.confirmNode(id),undefined)
+  for(const target of ['main','work']) assert.match(app.bindingText(id,target),/Offline/)
+  assert.match(app.bindingText(id,'lab'),/Active/)
+  await app.click('row-enable',{id})
+  for(const target of ['main','work']) assert.match(app.bindingText(id,target),/Paused/)
+  app.server.state.rows[0].mcpControl.canDelete=true
+  await app.click('refresh')
+  app.server.state.onPost=body=>body.interrupt ? {ok:true} : {ok:false,code:'mcp-in-flight',needsConfirmation:true,inFlight:1}
+  const expected={action:'remove-all',id,originId,revision:'rev-a'}
+  await app.click('remove-all',{id})
+  assert.deepEqual(app.server.postCalls().at(-1),expected)
+  assert.match(nodeText(app.confirmNode(id)),/entire shared service.*delete original connector in Main.*interrupt 1 running call/)
+  await app.click('cancel-confirm',{id})
+  assert.equal(app.server.postCalls().length,3);assert.ok(app.article(id))
+  await app.click('remove-all',{id});await app.click('confirm',{id})
+  assert.deepEqual(app.server.postCalls().at(-1),{...expected,interrupt:true})
+  assert.equal(app.article(id),undefined)
+})
+
 test('pool rows: visibility, pause-bindings enablement, unbind before removal and no config sync', async t => {
   const app = await mount(t, { rows: [clone(POOL_GAMMA)], spaces: SPACES })
+  await app.chooseView('all')
   assert.equal(app.button('visibility', { id: POOL_GAMMA.id }).props.disabled, false)
   assert.equal(app.button('sync', { id: POOL_GAMMA.id, target: 'work' }), undefined, 'a pool entry has no upstream source config to sync')
   assert.equal(app.button('remove', { id: POOL_GAMMA.id }).props.disabled, true)
@@ -649,7 +705,7 @@ test('pool rows: visibility, pause-bindings enablement, unbind before removal an
 
   await app.click('row-enable', { id: POOL_GAMMA.id })
   assert.equal(app.server.postCalls().length, 1)
-  assert.match(nodeText(app.confirmNode(POOL_GAMMA.id)), /Disable "gamma-plugin"\? 1 instance\(s\) are attached/)
+  assert.match(nodeText(app.confirmNode(POOL_GAMMA.id)), /Disable "gamma-plugin"\? Shared attachments pause; independent copies stay unchanged/)
   await app.click('confirm', { id: POOL_GAMMA.id })
   assert.deepEqual(app.server.postCalls()[1], { action: 'enable', id: POOL_GAMMA.id, enabled: false, confirmed: true })
   assert.equal(app.rowRole(POOL_GAMMA.id, 'enabled'), 'Disabled')
@@ -704,7 +760,7 @@ test('test and reconnect post directly; failures stay local and pending actions 
   assert.deepEqual(app.server.postCalls()[1], { action: 'reconnect', id: eps.id })
   assert.equal(app.server.gets().length, 2)
   assert.match(nodeText(app.feedback('status')), /Reconnect scheduled/)
-  assert.match(nodeText(app.feedback('status')), /take effect after reloading/)
+  assert.doesNotMatch(nodeText(app.feedback('status')), /reload/i)
   assert.equal(app.feedback('status').props['data-rc-needs-reload'], 'true')
 
   app.server.state.onPost = () => ({ ok: true })
@@ -763,6 +819,10 @@ test('standalone MCP publishing validates real config, explicit unsupported-fiel
 
   await app.inputValue('input', 'data-rc-add', 'name', 'My MCP')
   await app.click('add-submit')
+  assert.equal(app.server.postCalls().length,0)
+  assert.match(nodeText(app.host('p','data-rc-add-error',true)),/letters, digits/)
+  await app.inputValue('input','data-rc-add','name','My-MCP')
+  await app.click('add-submit')
   assert.equal(app.server.postCalls().length, 0)
   assert.match(nodeText(app.host('p', 'data-rc-add-error', true)), /Enter a version\./)
   assert.equal(app.host('input', 'data-rc-add', 'version').props['aria-invalid'], true)
@@ -786,18 +846,21 @@ test('standalone MCP publishing validates real config, explicit unsupported-fiel
   assert.deepEqual(app.server.postCalls()[0], {
     action: 'publish',
     resource: {
-      kind: 'mcp', name: 'My MCP', version: '1.2.0', visibility: 'private',
+      kind: 'mcp', name: 'My-MCP', version: '1.2.0', visibility: 'private',
       mcpConfig: { command: 'node', args: ['server.js', '--stdio'] },
       description: 'Notes for the pool',
     },
+    confirmed:true,
   })
-  assert.equal(Object.hasOwn(app.server.postCalls()[0], 'confirmed'), false)
+  assert.equal(app.server.postCalls()[0].confirmed,true,'explicit acknowledgement reaches the credential-free definition guard')
   assert.equal(app.host('section', 'data-rc-add-form', true), undefined)
   assert.match(nodeText(app.feedback('status')), /MCP server added to the Resource Center\./)
-  assert.deepEqual(app.rowIds(), ['pool:mcp:My MCP'])
-  assert.equal(app.rowRole('pool:mcp:My MCP', 'visibility'), 'Private')
-  assert.match(app.rowText('pool:mcp:My MCP'), /Source: Public pool/)
-  assert.match(app.rowText('pool:mcp:My MCP'), /Available/)
+  assert.deepEqual(app.rowIds(),[],'private item not visible in default public pool')
+  await app.chooseView('all')
+  assert.deepEqual(app.rowIds(), ['pool:mcp:My-MCP'])
+  assert.equal(app.rowRole('pool:mcp:My-MCP', 'visibility'), 'Private')
+  assert.match(app.rowText('pool:mcp:My-MCP'), /Source: Public pool/)
+  assert.match(app.rowText('pool:mcp:My-MCP'), /Available/)
   await app.chooseView('pool')
   assert.deepEqual(app.rowIds(), [], 'private standalone entries stay out of the public pool view')
   assert.match(app.text(), /The public pool has no shared resources yet/)
@@ -810,7 +873,7 @@ test('standalone MCP publishing validates real config, explicit unsupported-fiel
   await app.inputValue('select', 'data-rc-add', 'transport', 'url')
   assert.equal(app.host('input', 'data-rc-add', 'command'), undefined)
   assert.ok(app.host('input', 'data-rc-add', 'url'))
-  await app.inputValue('input', 'data-rc-add', 'name', 'Public One')
+  await app.inputValue('input', 'data-rc-add', 'name', 'Public-One')
   await app.inputValue('input', 'data-rc-add', 'version', '3.0.0')
   await app.inputValue('input', 'data-rc-add', 'url', 'ftp://not-http')
   await app.inputValue('input', 'data-rc-add', 'ack', true)
@@ -822,22 +885,22 @@ test('standalone MCP publishing validates real config, explicit unsupported-fiel
   await app.click('add-submit')
   assert.equal(app.server.postCalls().length, 1, 'public publish waits for confirmation')
   assert.ok(app.confirmNode('add'))
-  assert.match(nodeText(app.confirmNode('add')), /Publish standalone MCP server "Public One v3\.0\.0" \(URL\)/)
+  assert.match(nodeText(app.confirmNode('add')), /Publish standalone MCP server "Public-One v3\.0\.0" \(URL\)/)
   assert.match(nodeText(app.confirmNode('add')), /Only command\/args or url are supported; env, headers, accounts and credentials are not\./)
-  await app.inputValue('input', 'data-rc-add', 'name', 'Public Two')
+  await app.inputValue('input', 'data-rc-add', 'name', 'Public-Two')
   assert.equal(app.confirmNode('add'), undefined, 'changing the draft voids consent')
   await app.click('add-submit')
-  assert.match(nodeText(app.confirmNode('add')), /"Public Two v3\.0\.0"/)
+  assert.match(nodeText(app.confirmNode('add')), /"Public-Two v3\.0\.0"/)
   await app.click('confirm', { id: 'add' })
   assert.deepEqual(app.server.postCalls()[1], {
     action: 'publish',
-    resource: { kind: 'mcp', name: 'Public Two', version: '3.0.0', visibility: 'public', mcpConfig: { url: 'https://example.com/mcp' } },
+    resource: { kind: 'mcp', name: 'Public-Two', version: '3.0.0', visibility: 'public', mcpConfig: { url: 'https://example.com/mcp' } },
     confirmed: true,
   })
   assert.equal(app.host('section', 'data-rc-add-form', true), undefined)
-  assert.ok(app.host('article', 'data-rc-row', 'pool:mcp:Public Two'))
+  assert.ok(app.host('article', 'data-rc-row', 'pool:mcp:Public-Two'))
   await app.chooseView('pool')
-  assert.deepEqual(app.rowIds(), ['pool:mcp:Public Two'])
+  assert.deepEqual(app.rowIds(), ['pool:mcp:Public-Two'])
   await app.chooseView('all')
 
   await app.click('open-add')
@@ -865,6 +928,7 @@ test('standalone MCP publishing validates real config, explicit unsupported-fiel
   assert.deepEqual(app.server.postCalls()[3], {
     action: 'publish',
     resource: { kind: 'mcp', name: 'flaky-mcp', version: '0.1.0', visibility: 'private', mcpConfig: { command: 'npx', args: ['flaky-server'] } },
+    confirmed:true,
   })
   assert.equal(app.host('section', 'data-rc-add-form', true), undefined)
   assert.match(nodeText(app.feedback('status')), /MCP server added after retry/)
@@ -878,17 +942,18 @@ test('MCP scopedProtocol is explicit opt-in, defaults off, changes payload and r
   assert.equal(app.host('input', 'data-rc-add', 'scopedProtocol').props.checked, false, 'scopedProtocol defaults off')
   assert.match(nodeText(app.host('section', 'data-rc-add-form', true)), /declares dsh\/instance-scope protocol version 1/)
 
-  await app.inputValue('input', 'data-rc-add', 'name', 'Plain MCP')
+  await app.inputValue('input', 'data-rc-add', 'name', 'Plain-MCP')
   await app.inputValue('input', 'data-rc-add', 'version', '1.0.0')
   await app.inputValue('input', 'data-rc-add', 'command', 'node')
   await app.inputValue('textarea', 'data-rc-add', 'args', 'plain.js')
   await app.inputValue('input', 'data-rc-add', 'ack', true)
   await app.click('add-submit')
   assert.equal(app.server.postCalls().length, 1)
-  assert.equal(app.server.postCalls()[0].resource.name, 'Plain MCP')
+  assert.equal(app.server.postCalls()[0].resource.name, 'Plain-MCP')
   assert.equal(Object.hasOwn(app.server.postCalls()[0].resource, 'scopedProtocol'), false, 'ordinary MCP payload is unchanged')
 
-  const plainId = 'pool:mcp:Plain MCP'
+  await app.chooseView('all')
+  const plainId = 'pool:mcp:Plain-MCP'
   await app.click('open-bind', { id: plainId })
   assert.equal(app.host('input', 'data-rc-mode-input', 'scoped').props.disabled, true, 'unmarked MCP does not gain scoped')
   assert.equal(app.host('textarea', 'data-rc-scope-config', plainId), undefined)
@@ -896,7 +961,7 @@ test('MCP scopedProtocol is explicit opt-in, defaults off, changes payload and r
 
   await app.click('open-add')
   assert.equal(app.host('input', 'data-rc-add', 'scopedProtocol').props.checked, false, 'draft resets opt-in after success')
-  await app.inputValue('input', 'data-rc-add', 'name', 'Scoped MCP')
+  await app.inputValue('input', 'data-rc-add', 'name', 'Scoped-MCP')
   await app.inputValue('input', 'data-rc-add', 'version', '1.0.0')
   await app.inputValue('input', 'data-rc-add', 'command', 'node')
   await app.inputValue('input', 'data-rc-add', 'ack', true)
@@ -926,11 +991,11 @@ test('MCP scopedProtocol is explicit opt-in, defaults off, changes payload and r
   await app.click('add-submit')
   await app.click('confirm', { id: 'add' })
   assert.equal(app.server.postCalls().length, 3)
-  assert.equal(app.server.postCalls()[2].resource.name, 'Scoped MCP')
+  assert.equal(app.server.postCalls()[2].resource.name, 'Scoped-MCP')
   assert.equal(app.server.postCalls()[2].resource.scopedProtocol, true)
   assert.equal(app.server.postCalls()[2].resource.visibility, 'public')
 
-  const scopedId = 'pool:mcp:Scoped MCP'
+  const scopedId = 'pool:mcp:Scoped-MCP'
   assert.ok(app.article(scopedId))
   await app.click('open-add')
   assert.equal(app.host('input', 'data-rc-add', 'scopedProtocol').props.checked, false)
@@ -1053,7 +1118,8 @@ test('load failures and invalid responses are recoverable; stale rows stay visib
 
 test('fragment is classic script only: no imports/exports, no globals, no host APIs and no top-level variables', () => {
   assert.doesNotMatch(SOURCE, /^(?:import|export)[ \t]/m)
-  assert.doesNotMatch(SOURCE, /\b(?:window|document|globalThis|process|require|fetch|localStorage|sessionStorage)\b/)
+  const names=Array.from(tokenizer(SOURCE,{ecmaVersion:'latest'})).filter(t=>t.type.label==='name').map(t=>t.value)
+  for (const name of ['window','document','globalThis','process','require','fetch','localStorage','sessionStorage']) assert.ok(!names.includes(name),`unexpected host API identifier ${name}`)
   assert.doesNotMatch(SOURCE, /^(?:var|let|const)[ \t]/m, 'the fragment only declares factory-scoped functions')
   const before = new Set(Object.keys(globalThis))
   const Panel = buildPanel({ lang: 'zh' })

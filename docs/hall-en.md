@@ -1,96 +1,93 @@
-# Workspaces for DeepSeek Harness (`dsh-isolated-workspaces`)
+# Workspaces for DeepSeek Harness · 2.0.0
 
-[简体中文](../README.md) · English · [npm](https://www.npmjs.com/package/dsh-isolated-workspaces) · [Changelog](../CHANGELOG.md)
+[简体中文](../README.md) · English · [npm](https://www.npmjs.com/package/dsh-isolated-workspaces) · [Changelog](../CHANGELOG.md) · [Report an issue](https://github.com/18477514055/dsh-isolated-workspaces/issues)
 
-> **v1.8.0** — Direct Public Resource Pool install & standalone hosting (6 kinds, 4 entry paths, canonical lineage, `0600` isolated secrets & interactive OAuth 2.1), Desktop Adapter v6 (single-line tail hook + in-memory `acorn` AST weaving + zero-touch `preload-app.cjs` & `package.json` + multi-patch coexistence), unified unpatched UI, peer workspaces, bundled Session Hub 1.3.0, and Monitoring Center Main App Rescue.
+`dsh-isolated-workspaces` gives each project its own conversations, folders, models and tools in DeepSeek Harness (DSH). For example, connect build tools to a development workspace and give a documentation workspace just the resources it needs for writing. Both can work at once. **Workspace Hall** shows which conversations need your input and where something went wrong.
 
-Run projects in separate DeepSeek Harness (DSH) workspaces with independent chat histories, multi-root directory sandboxes, resource policies and optional enhancements. Switch between **English** and **Simplified Chinese** at any time in **Workspace Hall** or **Workspace Settings**.
+- **Working on a project?** Create a workspace and choose which resources to share and which to copy.
+- **Repeating a workflow?** Use templates for settings and personal roles for working methods. Set collaboration permissions separately.
+- **Trying a plugin or a model workflow?** Run a project or a desktop replica in Labs before changing your everyday setup.
 
----
+## Install and start your first conversation
 
-## Highlights
+The [package manifest](../package.json) declares DSH `>=0.3.0-rc.1 <0.4.0-0` and Node.js `>=20.0.0`. The desktop adapter and desktop replicas have additional Windows requirements.
 
-### Peer Instances, Four Creation Paths & Opt-in Enhancements
+1. In the **main DSH app**, use the plugin manager to install and enable the npm package `dsh-isolated-workspaces`. Reload or restart if prompted. You do not need to install it in every project.
+2. In the sidebar, choose **Workspaces → Open Workspace Hall → Create Workspace**. Select **Quick create**, enter a name and pick an existing project folder. This creates a Normal workspace with no accounts or models selected. Choose **Custom setup** to set isolation, permissions or resources before creating it.
+3. The Hall highlights the new workspace. Select **Open** to start it. Inside the workspace, open **Workspace settings → Models & accounts**, authorize your account as needed, select an available model and save. Restart that workspace if the notice says the change applies on next start.
+4. Start a conversation and try: “Look at the top level of this project without making changes. Which three files would you read first, and why?” Check that the files belong to the project you selected before adding more tools or folders.
 
-- **Four creation paths:** **Quick** (blank models/accounts, copies supported official preferences once), **Custom** (merge matching plugins, skills, JS tools and model names from one or more workspaces without copying credentials or grants), **Template**, and **Copy existing workspace** (reselect project folder; no private credentials or chats copied).
-- **Independent experience and runtime modes:**
-  - **Classic (default)** keeps the standard DSH interface; **Studio** enables roles, a customizable home page, native preset recipes, workflows and context/knowledge controls per workspace.
-  - **Normal (default)** reuses selected main-app plugins and the shared MCP pool with local-first credential fallback; **Isolated** uses separate asset copies, credential snapshots and dedicated ports (`18800+`) with zero shared proxy bridges. Migrate between Normal and Isolated in either direction.
-- **Per-instance policies:** Configure outbound collaboration (three tiers) and inbound protection/stealth independently. Disabling an enhancement preserves its data. Official settings added in a workspace survive restarts and profile regeneration. See [Instances and Resource Center](hall-instances.md).
+**Optional Windows desktop adapter:** You can open the Hall from the sidebar and switch workspaces without a patch. To start in the standalone Hall, use tray controls or quit Main separately, refresh **Workspace plugin settings → Desktop patch diagnostics**. If Install or Update is available, review the changes and confirm. When you see “Restart required”, quit fully from the tray and reopen DSH. See [Desktop integration and recovery](hall-desktop.md).
 
-### Public Resource Pool Direct Install, Per-Resource Settings & Online Extensions
+## Upgrading from 1.8
 
-- **Direct Pool Install & Standalone Hosting (new in v1.8.0):** Install all 6 resource kinds (**plugins, MCP servers, skills, JS tools, presets, prompts**) directly into the public Resource Pool with zero workspace bindings and standalone storage outside any workspace. Supports **4 entry paths**: online install (DSH community / npm / MCP Registry / GitHub), local import (physical copy with opt-in `--ignore-scripts` dependency install, read-only `devLink`, or paste), manual definition, and dedicated AI tool `workspaces_pool_install` (`collab`+ normal and isolated spaces with mandatory one-time native approval).
-- **Lineage Fingerprint, `0600` Secrets & Interactive OAuth 2.1:** Canonical lineage distinguishes same-origin version upgrades from same-name collisions (`LINEAGE_CONFLICT`, hard-refused without overwriting). Pool MCP `env`/`headers` live in `0600` `resource-pool/mcp-secrets.json` (blind `secretHandle` only for AI); interactive OAuth 2.1 grants live in `0600` `resource-pool/mcp-oauth.json` with loopback callback, PKCE/DCR/custom options, background refresh, and zero token copying to `independent` spaces. Pool stdio MCP defaults `cwd` to `resource-pool/runtime/<safeName>`; shared pool plugins link via `dshPoolPlugins` with fail-closed tamper checks (`POOL_PLUGIN_CORRUPT`); deleting/archiving a space purges its pool bindings; templates/copies replay `poolBindings`; Doctor audits pool health and exports redacted manifests.
-- **Resource Center:** Browse **All resources**, **Shared pool**, and **Instance resources** from Workspace Hall. Separate publication, attachment, enabled state, online status and session grants. Migrate legacy shared plugin links with verifiable backups and conflict-aware rollback. Compatible pool MCP servers declaring `capabilities.experimental["dsh/instance-scope"].version = 1` support per-instance configuration over one shared process.
-- **Separate settings pages:** Plugins, MCP servers, skills, JavaScript tools and models & providers each have dedicated wide pages (up to 1504px), with main allowlists above and workspace-only items below.
-- **Online installs:** Browse and install from the DSH community index, npm, MCP Registry and public GitHub repositories directly into a workspace (including multi-file skill folders and isolated dependencies), with digest-verified offline rollback to the previous version. See [Online extensions](hall-online.md#english).
-- **Selective plugin settings sync:** Copy one, several or all supported plugin settings from the main app in either runtime mode without copying chat histories or clobbering existing private directories.
+Save your work and back up important settings. Update the same package in Main's plugin manager. If you use **Check for updates** in the standalone Hall instead, review the version and interruption notice first: installation starts or restarts Main. Do not run both update methods at once. Fully quit and reopen the desktop app, then check three things:
 
-### Desktop Adapter v6 (Single-Line Tail Hook + AST Weaving), Coexistence & Main App Rescue
+- **Access & features:** Individual switches replace the Classic/Studio choice. Review outbound and inbound permissions, roles, context, knowledge and workflows in each workspace. Existing workspaces may retain earlier access settings. Check inbound access in isolated workspaces in particular.
+- **Companion plugins:** [Session Axis](https://www.npmjs.com/package/dsh-session-axis) and the [project ledger](https://github.com/18477514055/dsh-ledger-memory) now install separately. If needed, follow the distribution link in the feature panel. Once the source is verified, check that the feature is enabled for the intended instance and save. A detected installation does not mean the plugin has loaded.
+- **Desktop adapter:** If you used the adapter, refresh patch diagnostics. Update only when offered. If a conflict appears, check the diagnostics rather than overwriting files. See [Updates and rollback](hall-update.md).
 
-Unpatched and patched desktop views now share the same unified hall launcher and sidebar chooser. With the optional [Windows desktop integration (v6 / rev.6)](hall-desktop.md):
+## Choose what to share and who can collaborate
 
-- **Single-line tail hook + in-memory AST weaving + zero-touch `preload-app.cjs` (v1.8.0):** Reduces disk edits from 31 fragments across 2 files to a single self-contained bootstrap hook at the end of `lib/main.js`. Both `package.json` and `lib/preload-app.cjs` remain completely untouched (`preload-bridge.cjs` loads via Electron 44 `session.registerPreloadScript` under `sandbox: true`). Full weaving logic lives inside the plugin (`v6-weaver.js` + `v6-boot.js` with `acorn` AST semantic matching and source-hash caching), so plugin upgrades never require repatching DSH, newer compatible DSH versions work without version locks, and unpacked installations coexist cleanly with other heavy desktop patches without false conflicts (supporting lossless rev.1–rev.5 migration and one-click rebase).
-- **Zero-disk-write single-plugin fallback:** If `dsh-isolated-workspaces` is damaged, missing, or fails to boot the standalone hall (or when launched with `--dsh-official-start` / `DSH_HALL_OFF=1`), the built-in tail hook injects a self-contained in-memory Node 24 loader hook that bypasses **only** `dsh-isolated-workspaces` through official `skippedBundles`. It never edits `profiles/desktop/package.json` on disk and keeps all other third-party plugins intact.
-- **Monitoring Center & AI-free Main App Rescue:** Formerly Approvals & History, **Monitoring Center** surfaces main-app startup/runtime failures and profile corruption alongside cross-workspace events. Its built-in **Main App Rescue** tab works without any AI model: inspect redacted desktop crash reports and `pnpm.log`, disable or re-enable individual third-party plugins (official `@deepseek-ai/*` bundles are protected, with automatic pre-change backups), restore profile/lockfile backups reversibly, and retry launching the main app.
-- **Workspaces survive main-profile corruption:** Even if the main `profiles/desktop/package.json` or `cordis.patch.yml` is corrupted, existing Normal and Isolated workspaces fall back to booting directly from their last valid `profiles/web/` profile without overwriting snapshots or losing plugins.
-- **Independent lifecycle:** Choose **Workspace Hall first** or **Main app first**, quit the main app while keeping running workspaces alive (with automatic temporary shared MCP fallback via [the standalone owner](hall-owner.md) and [shared services](hall-services.md)), and manage workspaces from the system tray.
+| Mode | Choose it for | Defaults for new workspaces |
+|---|---|---|
+| Normal | Reusing selected resources from Main or shared MCP servers | Manage outbound, Allow management inbound, status visible |
+| Isolated | Independent resource copies and local accounts, without Main's shared MCP pool | Manage outbound, Closed inbound, status hidden |
 
-### Reusable Roles, Bundled Session Hub 1.3.0 & Studio
+**Isolation does not turn off collaboration in both directions.** In **Details → Access & features**, choose what the workspace may initiate and what it accepts. For example, to send a review from Development to Documentation, Development must allow outbound collaboration and Documentation must accept it. To work alone, choose “Self only” outbound and “Closed” inbound. Advanced permissions can narrow a tier, not expand it. Status visibility is separate.
 
-- **Reusable roles:** Full-page wizard and editor (no modal dialogs), live catalog pull from the main app or any workspace, multi-workspace assignments and per-workspace overrides. Selecting a role in an existing chat affects only subsequent model requests and never rewrites history, model or preset. Preference matching uses explicit rules, not embeddings. See [Roles](hall-role.md).
-- **Bundled Session Hub 1.3.0:** Tool gate, prompt palette, preset switcher, subagent router (with per-delegation reasoning effort), model search and optional unified composer entry. Yields automatically to an external `dsh-session-hub` enabled in **that specific instance**.
-- **Studio & cross-workspace tools:** Customizable [Home](studio-dashboard.md), [Presets & Toolbox](studio-presets.md), [Flows & Skills](studio-flows.md), [Context & Knowledge](studio-knowledge.md), [Team Board & Blind Reviews](studio-teams.md), [Settings Subscriptions](studio-subscriptions.md), and [Selective Migration](studio-portable.md).
+Open the **Cross-workspace team board** to see delegations, shared tasks and reviews. Delegated conversations cannot approve requests or pass on privileges. Handle changes across instances in the originating conversation. The target's tool restrictions and host approvals still apply. Two workspaces pointing at the same folder edit the same files. Use separate working copies for independent edits.
 
-### AI Orchestration, Peer Controls, Large-History Search & Security
+**Reuse settings:** A template prefills an editable form. Copying a workspace requires a new folder and leaves private credentials and chats behind. When you **Apply template** to an existing workspace, review New attachments, Turn on, Turn off and Skipped. A template can turn off a local resource that is already on, but it does not replace the runtime mode, permissions, existing parameters or shared sources. Save before leaving settings. Discarding a draft does not undo completed installations or authorizations.
 
-- **23 main orchestration tools + 8 workspace tools:** Full lifecycle control, direct public pool install (`workspaces_pool_install`), Resource Center (`workspaces_resources`), template overwrite, custom provider discovery and official model hot-sync, parallel delegation (`workspaces_delegate` with model/effort/preset/plan/team controls, `steer`, `fork`, `wait_any`/`wait_all`).
-- **One-time human-approved peer controls:** When the desktop hall is running, workspaces with full control plane can request 15 main-equivalent tools targeting `main`, `self`, or another workspace ID, each gated by a native hall confirmation dialog. See [Peer controls & history search](hall-peer.md#english).
-- **Streaming large-history search:** Off-thread multi-frame Zstd reader supporting bare UUID lookup across workspaces, pagination and corrupt-archive detection.
-- **Masked secret vault & fail-closed approvals:** Collect API keys and tokens via native Windows masked dialogs without exposing plaintext to models or logs (`secretHandle`, zeroed on use or TTL expiry). Writing extensions to the main profile requires explicit one-time approval.
-- **Workspace Diagnostics:** Read-only facts, skipped-check reporting, fault IDs and sanitized exports without silent auto-repairs. See [Diagnostics](hall-doctor.md).
+## Resources, roles and monitoring
 
----
+| Goal | Where to start | What to check |
+|---|---|---|
+| Add an MCP server or skill | In **Resource Center → Public pool**, choose a resource and attach it to the target instance. | Visibility, attachment, enablement, live status and permission to call a tool in this chat are separate. Independent copies start without source settings, data or credentials. |
+| Pause or update a resource | Check attachments and update options on the resource row. | Disabling one attachment affects only that instance. Stopping a shared service affects others. Automatic updates start off. Check monitoring history for results. |
+| Reuse a review method | In **Personal roles**, add a name and instructions. Enable roles in the workspace's **Access & features**, then select the role in a chat. | Try “List findings with file locations before suggesting changes.” It applies on the next send, without changing models, tools or permissions. Main chats do not use roles. New chats and forks start without one; continuing a chat keeps its choice. |
+| Find work that needs attention | Look for Needs input, Unread, Failed and Working in the Hall. | Counts refer to conversations. Select an indicator to locate the workspace. Check process status separately; missing metrics do not mean idle. |
+| Investigate a missing tool or startup failure | Check incidents, approvals and configuration conflicts in **Monitoring Center**. **Tools** distinguishes disabled tools and permission limits from connection failures. | Tool diagnostics query running instances only. A successful action is not a verified recovery. Use [Workspace Diagnostics](hall-doctor.md) to check again and export a sanitized report. |
 
-## Install
+## Labs: run a check you can verify
 
-Back up `~/.dsh/profiles/desktop` and plugin data, fully quit DSH, then install `dsh-isolated-workspaces` from the DSH plugin manager or run in `~/.dsh/profiles/desktop`:
+In the local Hall, open **Labs → New lab**. Choose **Minimal kernel**, give it a name, create it and start it. Expand **Tasks and file queue**, enter `你好` and select **Run task**. Look for `"count": 2` in the tool result. Then choose **Verify current instance → Read report**. The example uses an offline character counter. `offline-demo` does not mean a model is connected.
+
+Choose a different starting point as needed:
+
+- **Blank project:** Supply your own entry point and configuration to connect a model or design a task workflow. There is no bundled example or desktop window.
+- **Desktop replica:** Requires a compatible unpacked Windows desktop installation, its runtime and more than 2 GiB of free space before creation. You can include the workspace plugin, a session bridge, supported installed plugins and selected interface settings. Accounts, chats and projects are not copied. Open the running replica's window from the standalone Hall. After closing it, refresh and select Stop. The workspace plugin check covers creating, starting and stopping a workspace in the replica, not the native tray, updater or entire desktop shell.
+- **External project:** A read-only reference runs from a temporary copy. In-place development may change the originals. Removing the registration leaves the external project on disk.
+
+**Who can manage labs:** Direct conversations in Main and in workspaces with full management access and lab permissions can use `workspaces_lab`. Management is not tied to the conversation that created the lab. Delegated chats, subagents and automated tasks do not use this entry point. External applications require separate interactive authorization per app and lab. Review or revoke it under **External grants**. Exports, short-command registration and permanent cleanup still require confirmation where applicable.
+
+**What a check proves:** Stop a managed lab, take a snapshot, edit, start it and repeat the same check. Back up external projects separately. Reports cover only the behaviors listed. Source comparisons cover only selected items. Snapshots cover eligible text files, and archived labs still take up disk space. A lab is not a VM or an operating-system sandbox. Run only trusted projects and plugins, and keep production secrets out.
+
+See [Labs and local CLI](hall-lab.md) and [Local model examples](hall-lab-model.md).
+
+## Further reading (Chinese)
+
+- [Instances and resources](hall-instances.md) · [Shared services](hall-services.md) · [Online extensions](hall-online.md) · [Lifecycle](hall-owner.md)
+- [Peer control](hall-peer.md) · [Roles](hall-role.md) · [Team reviews](studio-teams.md) · [Settings subscriptions](studio-subscriptions.md) · [Migration](studio-portable.md)
+- [Dashboard](studio-dashboard.md) · [Presets](studio-presets.md) · [Flows](studio-flows.md) · [Context and knowledge](studio-knowledge.md) · [Design](../DESIGN_SYSTEM.md)
+
+## Run offline tests from source
+
+For contributors only. From the repository root, use a network connection to install dependencies and download and verify the public test fixtures:
 
 ```sh
-pnpm add dsh-isolated-workspaces
+npm install --ignore-scripts --legacy-peer-deps --no-package-lock
+npm run test:fixtures
 ```
 
-Verify that `dsh.profile.bundles` includes `dsh-isolated-workspaces`, then restart DSH.
+The fixtures are for tests only and do not ship with the plugin. Once setup is complete, run these suites offline:
 
-For a local source link:
-
-```powershell
-git clone https://github.com/18477514055/dsh-isolated-workspaces.git
-cd dsh-isolated-workspaces
-npm install --legacy-peer-deps --ignore-scripts
-node tools/install-to-desktop.mjs
+```sh
+npm test
+npm run test:panels
 ```
 
-### Optional Windows Desktop Integration (v6 / rev.6)
+Full desktop regression tests require a suitable local installation. Historical regression tests also require archived versions. Neither suite is part of public CI.
 
-The plugin works without modifying DSH. To enable native `WebContentsView`, Workspace Hall first startup, tray controls and v6 single-line bootstrap with multi-patch coexistence, fully close DSH and run in the plugin directory:
-
-```powershell
-node tools/patch-desktop.mjs --status
-node tools/patch-desktop.mjs
-# Revert cleanly (restores stock app.asar or marker-strips unpacked main.js):
-node tools/unpatch-desktop.mjs
-```
-
-Emergency official startup (skips this plugin while keeping all other plugins): launch `"DeepSeek Harness.exe" --dsh-official-start` or set `DSH_HALL_OFF=1`.
-
----
-
-## Compatibility & Testing
-
-- **DSH:** `>=0.3.0-rc.1 <0.4.0-0` (verified on Windows `0.3.0-rc.4` and `0.3.0-rc.5` for both `app.asar` and unpacked `resources/app` layouts).
-- **Node.js:** `>=20.0.0` (Node 24 recommended for development and full test runs).
-- **Tests:** Run `npm test`, `npm run test:roles`, `npm run test:studio`, `npm run test:hall`, `npm run test:panels`, or `npm run test:desktop` on Windows. All tests run inside temporary directories without touching `~/.dsh`.
-
-[MIT License](../LICENSE)
+[MIT license](../LICENSE)

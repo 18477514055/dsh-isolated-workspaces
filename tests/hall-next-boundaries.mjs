@@ -9,6 +9,7 @@ import path from 'node:path'
 import { safeRemoveDir } from '../lib/fs-utils.js'
 import { newPolicy } from '../lib/instance-policy.js'
 import { WorkspaceRegistry } from '../lib/registry.js'
+import { TeamBoardStore } from '../lib/team-board.js'
 import {
   guardedExecution, evaluateAccess, isDelegated, delegationRecord, markDelegated,
   recordHandoff, listHandoffs, scrubPayload,
@@ -127,12 +128,12 @@ test('delegation store: >800 markers are never evicted; lock timeout or corrupt 
   assert.deepEqual(listHandoffs(mainHome), [])
 })
 
-test('Q47 & Q115: manage local session may request main changes; delegated self-management stays local, cross/public/main still handed back', async t => {
+test('Q115, Q153 & Q159: local collaboration and management can request main changes; self-only, revoked and delegated cannot', async t => {
   const { mainHome, registry } = buildSpaces(t)
   const evalFor = (sourceId, sessionId, tool, args) => evaluateAccess({ registry, mainHome, sourceId, sessionId, tool, args })
   const mainProfileUpdate = {
     spaceId: 'main', action: 'main_profile',
-    profile: { kind: 'setting', action: 'update', name: 'locale', settingConfig: { mode: 'dark' } },
+    profile: { kind: 'setting', action: 'update', name: 'locale', settingConfig: { preference: 'en' } },
   }
 
   // Q47: ordinary (non-delegated) local session with manage tier may apply to change main.
@@ -140,11 +141,20 @@ test('Q47 & Q115: manage local session may request main changes; delegated self-
   assert.equal(localManage.allow, true)
   assert.equal(localManage.write, true)
   assert.equal(localManage.delegated, false)
-  // collab / self tiers still cannot touch main.
+  // Collaboration may apply to change main, not an ordinary workspace. The
+  // individual main switch and self-only tier still deny before any callback.
+  const localCollab=evalFor('ws-open','local-ordinary','workspaces_app_settings',mainProfileUpdate)
+  assert.equal(localCollab.allow,true);assert.equal(localCollab.write,true);assert.equal(localCollab.delegated,false)
+  assert.equal(evalFor('ws-open','local-ordinary','workspaces_update',{spaceId:'ws-team',name:'change'}).allow,false)
+  registry.update('ws-open',{instancePolicy:{outboundActions:{main:false}}})
   for (const source of ['ws-open', 'ws-self']) {
     const denied = evalFor(source, 'local-ordinary', 'workspaces_app_settings', mainProfileUpdate)
     assert.equal(denied.allow, false, source)
     assert.match(denied.error, /^MAIN_LOCAL_ONLY/, source)
+    const spy=spyResult()
+    const res=await guardedExecution({registry,mainHome,sourceId:source,sessionId:'local-ordinary',
+      tool:'workspaces_app_settings',args:{...mainProfileUpdate,userApproved:true,directMain:true},execute:spy.execute})
+    assert.equal(res.ok,false);assert.equal(spy.calls.length,0)
   }
 
   markDelegated(mainHome, 'ws-mgr', 'delegated-mgr', {
@@ -216,6 +226,58 @@ test('Q47 & Q115: manage local session may request main changes; delegated self-
   assert.match(approval.error, /^APPROVAL_FORBIDDEN/)
 })
 
+test('delegated local preferences do not authorize tool grants, policy changes or updates to another conversation',async t=>{
+  const {mainHome,registry}=buildSpaces(t)
+  const origin={spaceId:'ws-open',sessionId:'origin'}
+  assert.ok(markDelegated(mainHome,'ws-team','worker',{origin}))
+  const ctx={mainHome,registry,sourceId:'ws-team',sessionId:'worker'}
+  const own=spyResult()
+  const result=await guardedExecution({...ctx,tool:'workspaces_sessions',args:{spaceId:'self',sessionId:'worker',action:'rename',title:'Draft'},execute:own.execute})
+  assert.equal(result.ok,true);assert.equal(own.calls.length,1)
+  for(const [tool,args] of [
+    ['workspaces_sessions',{sessionId:'other',action:'rename',title:'Other'}],
+    ['workspaces_sessions',{sessionId:'worker',action:'configure',permissionPreset:'workspace-write'}],
+    ['workspaces_update',{instancePolicy:{outbound:'manage'}}],
+    ['workspaces_update',{addGroups:['builtin:shell']}],
+    ['workspaces_update',{name:'Draft',isolationOptions:{controlPlaneScope:'full'}}],
+    ['workspaces_app_settings',{action:'sync_batch',spaceIds:['self','ws-open']}],
+    ['workspaces_app_settings',{action:'patch_space_setting',settingId:'permission',settingConfig:{}}],
+    ['workspaces_tool_gate',{action:'set_l3',sessionId:'worker',l3:{reset:true}}],
+    ['workspaces_context',{action:'save_session',sessionId:'other',sessionPrompt:'unrelated'}],
+  ]) {
+    const spy=spyResult()
+    const denied=await guardedExecution({...ctx,tool,args:{spaceId:'self',...args},execute:spy.execute})
+    assert.equal(denied.code,'DELEGATED_HANDOFF',tool);assert.equal(spy.calls.length,0)
+  }
+})
+
+test('self-only scope cuts whole foreign or unowned history receipts, preserves local search and handles mid-flight downgrade',async t=>{
+  const {mainHome,registry}=buildSpaces(t)
+  const ctx={mainHome,registry,sourceId:'ws-self',sessionId:'source',tool:'workspaces_sessions'}
+  const foreign={spaceId:'ws-open',sessionId:'foreign-uuid',title:'private-title',cwd:'/private-path',recentMessages:[{text:'private-body'}]}
+  const own={spaceId:'ws-self',sessionId:'own-uuid',title:'local-title',recentMessages:[{text:'local-body'}]}
+  const read=(result,extra={})=>guardedExecution({...ctx,args:{action:'read',sessionId:'foreign-uuid'},execute:()=>result,...extra})
+  for(const bad of [resultFrom(foreign,'private-summary'),resultFrom({...foreign,spaceId:undefined}),{ok:true,text:'private-body',data:'malformed'}]) {
+    const denied=await read(bad)
+    assert.equal(denied.ok,false);assert.equal(denied.code,'HIDDEN_TARGET')
+    assert.doesNotMatch(JSON.stringify(denied),/private-|foreign-uuid|ws-open/)
+  }
+  const good=await read(resultFrom(own),{args:{action:'read',sessionId:own.sessionId}})
+  assert.equal(good.ok,true);assert.match(good.text,/local-body/)
+  const failed=await read({ok:false,error:'AMBIGUOUS_ID ws-open private-path',data:JSON.stringify(foreign)})
+  assert.equal(failed.error,'AMBIGUOUS_ID');assert.doesNotMatch(JSON.stringify(failed),/private-|foreign-uuid|ws-open/)
+  const thrown=await read(null,{execute(){throw Error('private-title')}})
+  assert.equal(thrown.ok,false);assert.doesNotMatch(JSON.stringify(thrown),/private-title/)
+  const aggregate=await guardedExecution({...ctx,args:{action:'search',query:'body'},execute:()=>resultFrom({sessions:[own,foreign,{title:'private-orphan'}],warnings:[{spaceId:'ws-open',code:'private-warning'}],nextCursor:'private-cursor'},'private-summary')})
+  assert.equal(aggregate.ok,true);assert.deepEqual(JSON.parse(aggregate.data).sessions,[own])
+  assert.doesNotMatch(JSON.stringify(aggregate),/private-|foreign-uuid|ws-open/)
+  const revoked=await read(null,{sourceId:'ws-prot',execute:()=>{
+    registry.update('ws-prot',{instancePolicy:{outbound:'self'}})
+    return resultFrom(foreign)
+  }})
+  assert.equal(revoked.ok,false);assert.doesNotMatch(JSON.stringify(revoked),/private-|foreign-uuid/)
+})
+
 test('hidden boundary: bare-UUID read, aggregate rows/maps, and mid-execution hiding never return hidden content', async t => {
   const { mainHome, registry } = buildSpaces(t)
   const put = (spaceId, sid, content) => {
@@ -244,6 +306,13 @@ test('hidden boundary: bare-UUID read, aggregate rows/maps, and mid-execution hi
   assert.equal(readRes.code, 'HIDDEN_TARGET')
   assert.ok(!JSON.stringify(readRes).includes('HIDDEN_CANARY_UUID'))
   assert.ok(!JSON.stringify(readRes).includes(hiddenUuid))
+  const openPage=await historyAsync({mainHome,spaces,action:'read',sessionId:openUuid})
+  assert.equal(openPage.spaceId,'ws-open')
+  const allowed=await guardedExecution({registry,mainHome,sourceId:'ws-prot',sessionId:'local-s',tool:'workspaces_sessions',
+    args:{action:'read',sessionId:openUuid},execute:()=>resultFrom(openPage)})
+  assert.equal(allowed.ok,true,allowed.error)
+  assert.match(allowed.text,/OPEN_CANARY_UUID/);assert.match(allowed.data,/OPEN_CANARY_UUID/)
+  assert.doesNotMatch(JSON.stringify(allowed),/HIDDEN_CANARY_UUID/)
 
   // Direct scrubPayload also wipes the single-target read payload in place.
   const directRead = { ok: true, summary: 'x', spaceId: 'ws-hid', spaceName: 'ws-hid', recentMessages: [{ role: 'user', text: 'HIDDEN_CANARY_DIRECT' }], title: 'secret' }
@@ -281,18 +350,48 @@ test('hidden boundary: bare-UUID read, aggregate rows/maps, and mid-execution hi
   assert.deepEqual(Object.keys(parsedSettings.settings.perSpace), ['ws-open'])
   assert.ok(!settingsRes.text.includes('ws-hid') && !settingsRes.data.includes('ws-hid'))
 
-  // Delegate roster aggregate omits hidden targets.
+  // A plain main ID is not proof of a human-initiated request. Both the
+  // persisted alias binding and the delegation owner must match the current
+  // session. An owned but hidden destination is still suppressed.
+  const board=new TeamBoardStore(mainHome)
+  const owner={spaceId:'main',sessionId:'main-s'}
+  for(const [alias,spaceId,sessionId,origin] of [
+    ['hidden-a','ws-hid','x',owner],['open-b','ws-open','y',owner],
+    ['foreign-c','ws-open','z',{spaceId:'main',sessionId:'someone-else'}],
+  ]) {
+    assert.ok(markDelegated(mainHome,spaceId,sessionId,{origin}))
+    board.upsertAlias({alias,spaceId,sessionId,lastReplySnippet:alias==='open-b'?'OPEN_ROSTER':'PRIVATE_ROSTER'})
+  }
+  const rows=board.listAliases()
+  assert.equal(rows.length,3)
   const rosterRes = await guardedExecution({
     registry, mainHome, sourceId: 'main', sessionId: 'main-s', tool: 'workspaces_delegate_status',
     args: { action: 'roster' },
-    execute: async () => OK({ roster: [
-      { alias: 'hidden-a', spaceId: 'ws-hid', sessionId: 'x' },
-      { alias: 'open-b', spaceId: 'ws-open', sessionId: 'y' },
-    ] }),
+    execute: async () => resultFrom({roster:[...rows,
+      {alias:'foreign-c',spaceId:'ws-open',sessionId:'y',lastReplySnippet:'MISMATCHED_ROSTER'},
+      {alias:'not-registered',spaceId:'ws-open',sessionId:'y',lastReplySnippet:'UNKNOWN_ROSTER'},
+    ]}),
   })
   assert.equal(rosterRes.ok, true, rosterRes.error)
   assert.deepEqual(JSON.parse(rosterRes.data).roster.map(x => x.alias), ['open-b'])
-  assert.ok(!rosterRes.text.includes('ws-hid'))
+  for(const output of [rosterRes.data,rosterRes.text]) {
+    assert.match(output,/OPEN_ROSTER/)
+    assert.doesNotMatch(output,/ws-hid|hidden-a|foreign-c|PRIVATE_ROSTER|MISMATCHED_ROSTER|UNKNOWN_ROSTER/)
+  }
+  const other=await guardedExecution({registry,mainHome,sourceId:'main',sessionId:'unrelated',tool:'workspaces_delegate_status',
+    args:{action:'roster',directMain:true},execute:()=>resultFrom({roster:rows})})
+  assert.equal(other.ok,true);assert.deepEqual(JSON.parse(other.data).roster,[])
+  assert.doesNotMatch(JSON.stringify(other),/OPEN_ROSTER|PRIVATE_ROSTER/)
+  const direct=await guardedExecution({registry,mainHome,sourceId:'main',sessionId:'main-s',directMain:true,tool:'workspaces_delegate_status',
+    args:{action:'roster'},execute:()=>resultFrom({roster:rows})})
+  assert.equal(direct.ok,true);assert.deepEqual(JSON.parse(direct.data).roster.map(r=>r.alias).sort(),['foreign-c','hidden-a','open-b'])
+  const changedAlias=await guardedExecution({registry,mainHome,sourceId:'main',sessionId:'main-s',tool:'workspaces_delegate_status',
+    args:{action:'roster'},execute:()=>{
+      board.upsertAlias({alias:'open-b',spaceId:'ws-open',sessionId:'z',expectedBinding:{spaceId:'ws-open',sessionId:'y'}})
+      return resultFrom({roster:rows})
+    }})
+  assert.equal(changedAlias.ok,true);assert.deepEqual(JSON.parse(changedAlias.data).roster,[])
+  assert.doesNotMatch(JSON.stringify(changedAlias),/OPEN_ROSTER|PRIVATE_ROSTER/)
 
   // Mid-execution hiding of an explicit target cuts the return even if execute succeeded.
   const midTarget = await guardedExecution({
@@ -308,13 +407,17 @@ test('hidden boundary: bare-UUID read, aggregate rows/maps, and mid-execution hi
   assert.ok(!JSON.stringify(midTarget).includes('MID_TARGET_CANARY'))
 
   // Mid-execution hiding during an aggregate list re-scrubs with the fresh hidden set.
+  registry.update('ws-open',{instancePolicy:newPolicy({outbound:'collab',inbound:'open'})})
   const midList = await guardedExecution({
     registry, mainHome, sourceId: 'main', sessionId: 'main-s', tool: 'workspaces_list',
     args: {},
-    execute: async () => OK({ spaces: [
-      { id: 'ws-open', name: 'ws-open', primaryDir: 'C:/MID_SECRET_PATH', runtime: { state: 'running' } },
-      { id: 'ws-mgr', name: 'ws-mgr', primaryDir: 'C:/visible' },
-    ] }),
+    execute: async () => {
+      registry.update('ws-open',{instancePolicy:newPolicy({outbound:'collab',inbound:'hidden'})})
+      return resultFrom({ spaces: [
+        { id: 'ws-open', name: 'ws-open', primaryDir: 'C:/MID_SECRET_PATH', runtime: { state: 'running' } },
+        { id: 'ws-mgr', name: 'ws-mgr', primaryDir: 'C:/visible' },
+      ] })
+    },
   })
   assert.equal(midList.ok, true, midList.error)
   const midPayload = JSON.parse(midList.data)

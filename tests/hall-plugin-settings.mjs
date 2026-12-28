@@ -4,10 +4,11 @@ import path from 'node:path'
 import os from 'node:os'
 import fs from 'node:fs'
 import { safeRemoveDir } from '../lib/fs-utils.js'
+import {installFixture,AXIS as hub} from './companion-fixture.mjs'
 import { listSyncableMainPluginConfigs, syncPluginConfigsFromMain, rollbackSpaceSnapshot,
   syncSharedPluginDataJunctions, detachSharedPluginDataJunctions, inspectPluginSharing } from '../lib/generator.js'
 
-const hub='dsh-session-hub', router='dsh-int-model-router', palette='dsh-prompt-palette', demo='@example/hello'
+const router='dsh-int-model-router', palette='dsh-prompt-palette', demo='@example/hello'
 const routes=hub+'/router/routes.json', prompts=hub+'/prompts/prompts.json'
 const tpl=(id,name)=>({id,name,allowedSubagents:null,taskRoutes:[],allowSelfSubagent:true})
 function setup(t,mode='normal') {
@@ -23,7 +24,8 @@ function setup(t,mode='normal') {
   const sync=(pluginIds,other={})=>syncPluginConfigsFromMain({mainHome,space,pluginIds,...other})
   const list=()=>listSyncableMainPluginConfigs({mainHome,space})
   const rollback=id=>rollbackSpaceSnapshot(mainHome,space.id,id)
-  profile(mainHome,[hub,demo]);profile(spaceHome,[demo]);put(settings,'[]\n')
+  installFixture(mainHome,'axis','desktop');installFixture(spaceHome)
+  profile(mainHome,[hub,demo]);profile(spaceHome,[hub,demo]);put(settings,'[]\n')
   return {mainHome,spaceHome,space,put,src,dst,profile,settings,local,read,sync,list,rollback}
 }
 
@@ -47,7 +49,7 @@ for(const mode of ['normal','isolated']) test(mode+' · template-only sync prese
 
 test('standalone to hub, hub to standalone, single selection, repeat and prompt collision',t=>{
   const f=setup(t)
-  f.profile(f.mainHome,[palette,hub]);f.profile(f.spaceHome,[router])
+  f.profile(f.mainHome,[palette,hub]);f.profile(f.spaceHome,[hub,router])
   f.src(prompts,{items:[{n:1,text:'old copy'}]})
   f.src(palette+'/prompts.json',{items:[{n:1,text:'Desktop'},{n:3,text:'Local'}]})
   f.dst(prompts,{version:1,nextId:2,items:[{n:1,text:'Local'}]})

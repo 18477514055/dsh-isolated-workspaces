@@ -7,7 +7,7 @@ import { createRoles, roleEvents } from '../lib/roles.js'
 import { resolveWorkspaceEvent } from '../lib/events-center.js'
 import { installContextEngine } from '../lib/context-engine.js'
 import { resolveSpaceHome } from '../lib/paths.js'
-import { serveHubClient } from '../lib/session-hub-client.js'
+import { companionInventory } from '../lib/companion.js'
 import { installWorkspaceManagementTools } from '../lib/workspace-tools.js'
 import { handleSpaceDelegateRoute } from '../lib/space-delegate.js'
 import { installToolGateBridge } from '../lib/tool-gate-bridge.js'
@@ -22,7 +22,8 @@ function setup(t) {
     getDismissedEventIds:()=>[...dismissed], dismissEvent:id=>dismissed.add(id) }
   const main = createRoles({ mainHome, registry })
   function space(record) {
-    const policy = { spaceId:record.id, mainHome, spaceHome:resolveSpaceHome(mainHome,record.id), getSpaceRecord:()=>record }
+    const policy = { spaceId:record.id, mainHome, spaceHome:resolveSpaceHome(mainHome,record.id), getSpaceRecord:()=>record,
+      updateSpaceRecord:patch=>Object.assign(record,patch) }
     const agents = Object.fromEntries(['s1','s2'].map(k=>[k,{ session:{id:k}, status:'idle', preset:'minimal', model:{current(){return this.val}} }]))
     const svc = { get:id=>agents[id], turnBoundaryOf:()=>({openTurnStartSeq:null}) }
     const ctx = { get:name=>name==='agents'?svc:null }
@@ -41,54 +42,58 @@ test('one library, separate overrides and visible roles; stale writes fail and e
   await A.dispatch({action:'override',revision:1,roleId,patch:{prompt:'only A'}})
   await assert.rejects(B.dispatch({action:'override',revision:1,roleId,patch:{prompt:'stale'}}),/刷新/)
   await assert.rejects(A.dispatch({action:'override',revision:2,spaceId:b.id,roleId,patch:{prompt:'invalid'}}),/其他空间/)
-  await assert.rejects(A.dispatch({action:'save',revision:2,role:{id:roleId,name:'illegal'}}),/本体/)
-  await A.dispatch({action:'save',revision:2,role:{name:'A2'}})
+  await assert.rejects(A.dispatch({action:'save',revision:2,role:{id:roleId,name:'illegal'}}),/大厅/)
+  await assert.rejects(A.dispatch({action:'save',revision:2,role:{name:'A2',prompt:'local'}}),/大厅/)
+  await main.dispatch({action:'create',revision:2,role:{name:'A2',prompt:'local',allSpaces:false,spaceIds:[a.id]}})
   assert.equal((await A.dispatch()).roles.length,2)
   const data=await B.dispatch(); assert.equal(data.roles.length,1); assert(!JSON.stringify(data).includes('only A'))
-  assert.equal((await A.dispatch({action:'preview',roleId})).role.prompt,'通用\n\nonly A')
+  assert.equal((await A.dispatch({action:'preview',roleId})).role.supplement,'only A')
   assert.equal((await main.dispatch()).roles[0].prompt,'通用')
   await A.dispatch({action:'override',revision:3,roleId,patch:{}})
   assert.equal((await A.dispatch({action:'preview',roleId})).role.prompt,'通用')
+  assert.equal((await A.dispatch({action:'preview',roleId})).role.supplement,'')
 })
-test('role import dry run identifies missing dependencies without changing scope or revision',async t=>{
+test('role import dry run retains suggestions only and cannot change scope, grants or revision',async t=>{
   const {main,A,a,b}=setup(t)
-  const role={skills:['unknown'],requiredGroups:['plugin:missing'],presetId:'other',modelPreference:'unknown/X'}
-  const {rows}=await A.dispatch({action:'check-import',role,spaceIds:[b.id]})
-  assert.equal(rows.length,1);assert.equal(rows[0].spaceId,a.id);assert.equal(rows[0].conflicts.length,4)
+  const role={name:'Review',prompt:'Verify',skills:['unknown'],requiredGroups:['plugin:missing'],presetId:'other',modelPreference:'unknown/X'}
+  await assert.rejects(A.dispatch({action:'check-import',role,spaceIds:[b.id]}),/大厅/)
+  const {rows,prompt}=await main.dispatch({action:'check-import',role,spaceIds:[b.id]})
+  assert.deepEqual(rows,[]);assert.match(prompt,/可选技能建议：unknown/);assert.doesNotMatch(prompt,/plugin:missing|other|unknown\/X/)
   assert.equal((await main.dispatch()).revision,0);assert.deepEqual(a.allowedGroups,[])
 })
-test('role preset only at creation; existing model and preset, pinned versions, withdrawal, default and restart',async t=>{
+test('no model or preset changes, live versions, withdrawal, pause and restart',async t=>{
   const {main,A,B,a,b,space}=setup(t)
   const {roleId,role}=await create(main,[a.id,b.id])
-  assert.equal((await A.dispatch({action:'preview',roleId})).effectiveModel,'one/X')
+  assert.equal(Object.hasOwn((await A.dispatch({action:'preview',roleId})).role,'modelPreference'),false)
   A.agents.s1.model.val={provider:'three',model:'Y'}
   await A.select('s1',roleId); await B.select('s1',roleId)
   const get=async()=> (await A.dispatch({action:'list',sessionId:'s1'})).session
-  assert.equal((await get()).effectiveModel,'three/Y'); assert.equal(A.agents.s1.preset,'minimal')
-  await B.select('s2',roleId,{fresh:true}); assert.equal(B.agents.s2.preset,'standard')
-  A.agents.s1.preset='minimal'; assert.equal((await get()).currentPreset,'minimal')
+  assert.deepEqual(A.agents.s1.model.val,{provider:'three',model:'Y'}); assert.equal(A.agents.s1.preset,'minimal')
+  await B.select('s2',roleId,{fresh:true}); assert.equal(B.agents.s2.preset,'minimal')
+  assert.equal((await get()).role.presetId,undefined)
   assert.equal(A.prompt('s2'),''); assert.match(space(a).prompt('session-s1'),/通用/)
-  await main.dispatch({action:'save',revision:1,role:{...role,prompt:'updated',spaceIds:[a.id]}})
-  assert.equal((await get()).updateAvailable,true);assert.match(A.prompt('s1'),/通用/)
-  assert.equal((await B.dispatch({sessionId:'s1'})).session.withdrawn,true)
-  await assert.rejects(B.select('s2',roleId),/未分配/);assert.match(B.prompt('s1'),/通用/)
+  await main.dispatch({action:'save',revision:1,role:{...role,prompt:'updated'}})
+  assert.equal((await get()).version,2);assert.match(A.prompt('s1'),/updated/)
+  await A.dispatch({action:'enable',enabled:false,revision:2});assert.equal(A.prompt('s1'),'');assert.match(B.prompt('s1'),/updated/)
+  await A.dispatch({action:'enable',enabled:true,revision:2});assert.match(A.prompt('s1'),/updated/)
+  await main.dispatch({action:'assign',roleId,revision:2,spaceIds:[a.id]})
+  assert.equal((await B.dispatch({sessionId:'s1'})).withdrawn,true)
+  await assert.rejects(B.select('s2',roleId),/不可见/);assert.equal(B.prompt('s1'),'')
   A.agents.s1.status='running';await assert.rejects(A.select('s1',roleId),/忙碌/)
   A.agents.s1.status='idle';await A.select('s1',roleId);assert.match(A.prompt('s1'),/updated/);assert.equal(A.agents.s1.preset,'minimal')
-  await A.dispatch({action:'enable',enabled:false,revision:2});assert.equal(A.prompt('s1'),'');assert.match(B.prompt('s1'),/通用/)
-  await A.dispatch({action:'enable',enabled:true,revision:3});assert.match(A.prompt('s1'),/updated/)
   await A.select('s1','');assert.equal(A.prompt('s1'),'');assert.equal(A.getRolePolicy('s1'),null)
 })
-test('approval derived only from actual session; duplicate, forged, stale and AI approval cannot grant more',async t=>{
+test('retired role requests, including old or forged approvals, cannot grant access',async t=>{
   const {main,A,a,mainHome,registry}=setup(t)
   const {roleId}=await create(main,[a.id],{requiredGroups:['builtin:shell','mcp:missing']})
-  await A.select('s1',roleId);assert.match(A.prompt('s1'),/关闭/)
-  const {eventId}=await A.dispatch({action:'request',sessionId:'s1'})
+  await A.select('s1',roleId);assert.doesNotMatch(A.prompt('s1'),/builtin:shell|mcp:missing/)
+  await assert.rejects(A.dispatch({action:'request',sessionId:'s1'}),/不再要求资源/)
+  const eventId=`role:${a.id}:legacy`
   const event={mainHome,registry,spaceId:a.id,eventId,actionId:'approve-role-groups',payload:{additions:['*']}}
-  assert.equal(roleEvents(mainHome,a).length,1);assert.deepEqual(a.allowedGroups,[])
+  assert.equal(roleEvents(mainHome,a).length,0);assert.deepEqual(a.allowedGroups,[])
   await assert.rejects(resolveWorkspaceEvent(event),/审批中心/)
-  await assert.rejects(resolveWorkspaceEvent({...event,fromApprovalCenter:true,payload:{groups:['*']}}),/过期/)
-  await resolveWorkspaceEvent({...event,fromApprovalCenter:true,payload:{groups:['builtin:shell']}});assert.deepEqual(a.allowedGroups,['builtin:shell'])
-  await assert.rejects(resolveWorkspaceEvent({...event,fromApprovalCenter:true}),/失效/)
+  for(const groups of [['*'],['builtin:shell'],[]]) await assert.rejects(resolveWorkspaceEvent({...event,fromApprovalCenter:true,payload:{groups}}),/不再申请/)
+  assert.deepEqual(a.allowedGroups,[])
   await A.select('s1','');assert.deepEqual(roleEvents(mainHome,a),[])
 })
 test('real context engine includes role + per-session override, excludes another conversation',async t=>{
@@ -112,11 +117,13 @@ test('real context engine includes role + per-session override, excludes another
   assert(!(await get('s2')).some(c=>c.name==='dsh-workspaces:role'))
   assert(engine.previewContext('s1').blocks.some(b=>b.sourceId==='workspace:role'))
 })
-test('private client module compiles without global loader registration',async()=>{
-  let js='';serveHubClient({writeHead(status){assert.equal(status,200)},end(code){js=code}})
-  const client=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'))
-  assert.equal(typeof client.default,'function')
-  const plugin=client.default(()=>({}));assert.deepEqual(plugin.inject,['slots']);assert.equal(typeof plugin.apply,'function')
+test('role catalog and local selection work without an installed external hub, without bootstrapping one',async t=>{
+  const {mainHome,main,A,a}=setup(t)
+  assert.equal(companionInventory(mainHome).hub.available,false)
+  const {roleId}=await create(main,[a.id]);await A.select('s1',roleId)
+  assert.match(A.prompt('s1'),/通用/)
+  assert.equal(companionInventory(mainHome).hub.available,false)
+  assert.equal(fs.existsSync(path.join(mainHome,'profiles')),false)
 })
 
 test('rc.4 role-bound management calls cannot write to the space, even with misleading session scope',async t=>{

@@ -2,7 +2,7 @@
 
 [English](#english)
 
-在**空间设置**的插件、MCP 服务器、技能或轻量工具页，上方仍是从主界面选择的白名单；下方是该空间独有的扩展。选择「在线搜索」浏览，或点「指定来源」直接填写。原有的「本地添加」不依赖网络。普通、隔离及两种体验模式使用同一套流程。仅打开已安装清单不会自动查更新。
+在**空间设置 → 插件、MCP 服务器、技能或轻量工具**中找到本空间专属扩展，选「在线搜索」或「指定来源」。普通空间与隔离空间都可使用；「本地添加」不依赖网络。仅打开已安装清单不会自动查更新。要让多个实例选用同一资源，请改用[资源管理中心的公共池](./hall-instances.md)。
 
 | 页面 | 可用来源 | 说明 |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ workspace_online_extensions({kind:'skill',action:'preview',source:'anthropics/sk
 
 ## English
 
-Open the workspace-only section of **Plugins**, **MCP servers**, **Skills**, or **JavaScript tools**. Choose **Browse online** or **Enter source**, check the exact version, then confirm. The main-app selector and local editor remain separate. Both runtime modes and both experiences are supported.
+Open the workspace-only section of **Plugins**, **MCP servers**, **Skills**, or **JavaScript tools**. Choose **Browse online** or **Enter source**, check the exact version, then confirm. Normal and isolated workspaces both support local installations. Use the Resource Center pool to distribute a resource across instances.
 
 - Plugins use the DSH community index and npm releases. A public GitHub repository or release tag URL resolves to the matching published npm package, not a source build. Standard DSH bundle, Web entry, patch and platform checks apply. Core components and name collisions are protected.
 - MCP Registry can offer local npm/stdio packages and remote HTTPS endpoints. Pick a bin if necessary. Use only non-secret arguments. No automatic OAuth setup or tool permission grants. Remote endpoints have no local release to update.

@@ -446,7 +446,7 @@ await section('MCP connector wiring, multi-source allowlist and failure rollback
     calls.push({ action: input.action, name: input.row?.name, targetId: input.targetId, enabled: input.enabled })
     if (input.action === 'bind' && input.targetId === 'ws-c') return { ok: false, code: 'UNAVAILABLE', error: 'simulated connector failure' }
     if (input.action === 'test') return { ok: true, action: 'test', connected: true, toolCount: 3, chosenMode: 'shared', probeOnly: 'x', changed: false, needsReload: false, effect: 'mcp-probe' }
-    if (input.action === 'reconnect') return { ok: true, action: 'reconnect', reachable: true, toolCount: 3, reconnected: ['ws-b'], skipped: [{ targetId: 'ws-x', reason: 'not-running' }], manual: ['main'], changed: true, needsReload: false, effect: 'mcp-probe-and-refresh', sensitiveDebug: 'must-not-pass' }
+    if (input.action === 'reconnect') return { ok: true, action: 'reconnect', reachable: true, toolCount: 3, reconnected: input.row.bindings.filter(b=>b.spaceId==='ws-b' && b.enabled).map(b=>b.spaceId), skipped: [{ targetId: 'ws-x', reason: 'not-running' }], manual: ['main'], changed: true, needsReload: false, effect: 'mcp-probe-and-refresh', sensitiveDebug: 'must-not-pass' }
     return { ok: true, action: input.action, rowId: input.row?.id, targetId: input.targetId, mode: input.mode, enabled: input.enabled, changed: true, needsReload: false }
   }
   const flaky = createCenterActions({ registry, mainHome: root, connectorAction: failConnector })
@@ -486,7 +486,7 @@ await section('MCP connector wiring, multi-source allowlist and failure rollback
   assert(findRow(dupId).enabled === false, 'individually disabled row remains off after source restore')
   assert(!calls.some(c => c.name === 'dup-mcp' && c.action === 'enable' && c.enabled === true), 'individual row connector not re-enabled by source restore')
 
-  // Reconnect is the explicit human recovery path for paused attachments.
+  // A service-wide recovery is not consent to override a user's local switch.
   calls.length = 0
   res = await flaky.run({ action: 'bind', id: sharedId, targetId: 'ws-b', mode: 'shared', confirmed: true }, hall)
   equal(res.ok, true, 'flaky shared bind ok')
@@ -496,16 +496,16 @@ await section('MCP connector wiring, multi-source allowlist and failure rollback
   calls.length = 0
   res = await flaky.run({ action: 'reconnect', id: sharedId }, hall)
   equal(res.ok, true, 'reconnect explicit recovery ok')
-  assert(bindingOf(sharedId, 'ws-b').enabled === true, 'reconnect resumed paused binding')
-  assert(calls.some(c => c.action === 'enable' && c.enabled === true), 'connector enable called before reconnect')
-  equal(calls.at(-1).action, 'reconnect', 'connector reconnect called after enable')
+  assert(bindingOf(sharedId, 'ws-b').enabled === false, 'reconnect preserves deliberate local disable')
+  assert(!calls.some(c => c.action === 'enable' && c.targetId==='ws-b'), 'local switch was not touched')
+  equal(calls.at(-1).action, 'reconnect', 'source reconnect still attempted')
   equal(res.reachable, true, 'reconnect reachable retained')
   equal(res.toolCount, 3, 'reconnect toolCount retained')
-  assert(Array.isArray(res.reconnected) && res.reconnected[0] === 'ws-b', 'reconnect reconnected list retained')
+  assert(Array.isArray(res.reconnected) && !res.reconnected.includes('ws-b'), 'disabled target not reported as reconnected')
   assert(Array.isArray(res.skipped) && res.skipped[0].reason === 'not-running', 'reconnect skipped list retained')
   assert(Array.isArray(res.manual) && res.manual[0] === 'main', 'reconnect manual list retained')
   assert(!('sensitiveDebug' in res), 'unknown connector fields stripped')
-  assert(Array.isArray(res.resumed) && res.resumed.includes('ws-b'), 'resumed binding reported')
+  assert(!res.resumed?.includes('ws-b'), 'no false resumption reported')
   res = await flaky.run({ action: 'unbind', id: sharedId, targetId: 'ws-b', confirmed: true }, hall)
   equal(res.ok, true, 'flaky cleanup unbind ok')
 
@@ -521,9 +521,14 @@ await section('MCP connector wiring, multi-source allowlist and failure rollback
   equal(res.ok, true, 'source re-enable with paused attachment ok')
   assert(bindingOf(sharedId, 'ws-b').enabled === false, 'source re-enable keeps attachment paused')
   assert(findRow(dupId).enabled === false, 'individually off row still off after second source restore')
+  calls.length = 0
   res = await flaky.run({ action: 'reconnect', id: sharedId }, hall)
   equal(res.ok, true, 'reconnect resumes source-paused attachment')
   assert(bindingOf(sharedId, 'ws-b').enabled === true, 'attachment active after reconnect')
+  assert(calls.some(c=>c.action==='enable' && c.enabled === true && c.targetId==='ws-b'), 'source-paused attachment actually enabled')
+  equal(calls.at(-1).action, 'reconnect', 'connector reconnect called after enable')
+  assert(Array.isArray(res.reconnected) && res.reconnected[0] === 'ws-b', 'reconnected target reported')
+  assert(Array.isArray(res.resumed) && res.resumed.includes('ws-b'), 'resumed binding reported')
   res = await flaky.run({ action: 'unbind', id: sharedId, targetId: 'ws-b', confirmed: true }, hall)
   equal(res.ok, true, 'source pause cleanup unbind ok')
 })
@@ -548,7 +553,7 @@ await section('row-level enable and source switches for shared assets', async ()
   equal(res.ok, true, 'cleanup choice binding')
   assert(!registry.get('ws-c').allowedSkills.includes('choice-skill'), 'whitelist removed')
 
-  // pool entry disable pauses bindings and removes copy; re-enable does not auto-resume paused binding
+  // Independent copies neither disappear with the source nor follow its switch.
   res = await run({ action: 'publish', id: idOf('main', 'tool', 'spacejs_pool_tool'), confirmed: true })
   equal(res.ok, true, 'publish tool to pool')
   const poolTool = idOf('pool', 'tool', 'spacejs_pool_tool')
@@ -557,15 +562,18 @@ await section('row-level enable and source switches for shared assets', async ()
   assert(exists('workspaces/ws-b/private-tools/spacejs_pool_tool.mjs'), 'private tool installed')
   res = await run({ action: 'enable', id: poolTool, enabled: false })
   equal(res.ok, true, 'disable pool tool')
-  assert(!exists('workspaces/ws-b/private-tools/spacejs_pool_tool.mjs'), 'independent copy withdrawn on disable')
-  assert(bindingOf(poolTool, 'ws-b').enabled === false, 'binding paused by pool disable')
-  res = await run({ action: 'enable', id: poolTool, targetId: 'ws-b', enabled: true })
-  equal(res.ok, false, 'paused binding cannot be resumed while resource is disabled')
+  const localFile=path.join(root,'workspaces/ws-b/private-tools/spacejs_pool_tool.mjs')
+  const original=fs.readFileSync(localFile)
+  assert(bindingOf(poolTool, 'ws-b').enabled === true && bindingOf(poolTool,'ws-b').status==='active', 'independent copy stays available')
+  res = await run({ action: 'enable', id: poolTool, targetId: 'ws-b', enabled: false })
+  equal(res.ok, true, 'local switch works while the source is off')
+  assert(!fs.existsSync(localFile), 'paused tool is outside the loader directory')
   res = await run({ action: 'enable', id: poolTool, enabled: true })
   equal(res.ok, true, 're-enable pool tool')
   assert(!exists('workspaces/ws-b/private-tools/spacejs_pool_tool.mjs'), 'paused binding is not auto-resumed')
   res = await run({ action: 'enable', id: poolTool, targetId: 'ws-b', enabled: true })
   equal(res.ok, true, 'manually resume binding')
+  assert(fs.readFileSync(localFile).equals(original), 'local switch preserved the installed bytes')
   assert(exists('workspaces/ws-b/private-tools/spacejs_pool_tool.mjs'), 'copy restored on binding enable')
   res = await run({ action: 'unbind', id: poolTool, targetId: 'ws-b', confirmed: true })
   equal(res.ok, true, 'cleanup tool binding')

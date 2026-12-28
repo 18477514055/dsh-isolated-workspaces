@@ -19,8 +19,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ensureDir, readJsonSafe, readTextSafe, writeFileAtomic, writeJsonAtomic } from '../lib/fs-utils.js'
-import { ensureSelfLink } from '../lib/hall/self-link.js'
+import { ensureDir, readJsonSafe, readTextSafe } from '../lib/fs-utils.js'
+import { planDesktopLinks } from '../lib/desktop-links.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -72,13 +72,15 @@ if (!uninstall) {
 }
 
 const rawBefore = fs.readFileSync(desktopPkgPath, 'utf8')
-const pkgDoc = JSON.parse(rawBefore)
-pkgDoc.dependencies = pkgDoc.dependencies && typeof pkgDoc.dependencies === 'object' ? pkgDoc.dependencies : {}
-pkgDoc.dsh = pkgDoc.dsh && typeof pkgDoc.dsh === 'object' ? pkgDoc.dsh : {}
-pkgDoc.dsh.profile = pkgDoc.dsh.profile && typeof pkgDoc.dsh.profile === 'object' ? pkgDoc.dsh.profile : {}
-pkgDoc.dsh.profile.bundles = Array.isArray(pkgDoc.dsh.profile.bundles) ? pkgDoc.dsh.profile.bundles : []
+const pkgDoc = JSON.parse(rawBefore.replace(/^\uFEFF/,''))
+pkgDoc.dependencies ??= {}
+pkgDoc.dsh ??= {}
+pkgDoc.dsh.profile ??= {}
+pkgDoc.dsh.profile.bundles ??= []
+if (!Array.isArray(pkgDoc.dsh.profile.bundles)) throw Error('桌面 bundles 格式异常 / Invalid desktop bundles')
 
 const linkSpec = `link:${PLUGIN_ROOT.replace(/\\/g, '/')}`
+const names = [PKG_NAME]
 
 if (uninstall) {
   delete pkgDoc.dependencies[PKG_NAME]
@@ -86,6 +88,7 @@ if (uninstall) {
 } else {
   // 若本机存在早期开发期遗留的旧包名软链指向当前目录，一并平滑清理替换
   if (pkgDoc.dependencies[LEGACY_PKG_NAME] === linkSpec) {
+    names.push(LEGACY_PKG_NAME)
     delete pkgDoc.dependencies[LEGACY_PKG_NAME]
     pkgDoc.dsh.profile.bundles = pkgDoc.dsh.profile.bundles.filter((b) => b !== LEGACY_PKG_NAME)
   }
@@ -95,6 +98,7 @@ if (uninstall) {
   }
 }
 
+const transaction = planDesktopLinks({home:dshHome,before:rawBefore,pkg:pkgDoc,names})
 if (dryRun) {
   console.log(JSON.stringify({
     dryRun: true,
@@ -107,24 +111,20 @@ if (dryRun) {
   process.exit(0)
 }
 
-// 整份备份原 package.json
+// Keep each original lock separately: a valid pair need not be byte-identical.
 const backupDir = path.join(PLUGIN_ROOT, '_backup')
 ensureDir(backupDir)
-const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+if (!fs.lstatSync(backupDir).isDirectory()) throw Error('备份目录异常 / Invalid backup directory')
+const stamp = new Date().toISOString().replace(/[:.]/g, '-') + '-' + process.pid
 const backupPath = path.join(backupDir, `desktop-package.json.${stamp}.bak`)
-writeFileAtomic(backupPath, rawBefore)
-
-// 维护 node_modules/dsh-workspaces junction
-ensureDir(path.dirname(nodeModulesLink))
-if (uninstall) {
-  const st = fs.lstatSync(nodeModulesLink,{throwIfNoEntry:false})
-  if (st && !st.isSymbolicLink()) throw Error('该安装不是开发联接，请使用原安装方式卸载。')
-  if (st) fs.unlinkSync(nodeModulesLink)
-} else {
-  ensureSelfLink(nodeModulesLink,PLUGIN_ROOT)
+const lockBackups = transaction.locks.filter(c => c.before !== null).map((c,i) => ({
+  file:path.join(backupDir,`desktop-${i ? 'installed-' : ''}pnpm-lock.yaml.${stamp}.bak`), before:c.before,
+}))
+for (const {file,before} of [{file:backupPath,before:rawBefore}, ...lockBackups]) {
+  fs.writeFileSync(file,before,{flag:'wx',mode:0o600})
+  if (fs.readFileSync(file,'utf8') !== before) throw Error('备份校验失败 / Backup verification failed')
 }
-
-writeJsonAtomic(desktopPkgPath, pkgDoc)
+transaction.commit()
 
 console.log(JSON.stringify({
   ok: true,
@@ -132,6 +132,7 @@ console.log(JSON.stringify({
   desktopPkgPath,
   nodeModulesLink,
   backupPath,
+  lockBackups: lockBackups.map(b => b.file),
   linkSpec: uninstall ? null : linkSpec,
   bundleCount: pkgDoc.dsh.profile.bundles.length,
 }, null, 2))

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import React from 'react'
 import { act, create } from 'react-test-renderer'
-import Roles from '../lib/hall/roles.client.js'
+import {createRequire} from 'node:module'
 import { templates, instructions } from '../lib/hall/role-plans.js'
 import Doctor from '../lib/hall/doctor.client.js'
 import { createDoctor } from '../lib/hall/doctor.js'
@@ -50,24 +50,34 @@ test('standalone startup follows the saved locale, including the disconnected vi
 
 test('localized built-in templates, validated draft labels, and verbatim user edits',async t=>{
   const before=structuredClone(templates)
-  const api=async args=>args.action==='list'?{roles:[],spaces:[],templates}:{role:args.role,prompt:instructions(args.role)}
-  const app=await mount(t,Roles,api,{page:'create',RoleResources:()=>null,portableRole:role=>({role})})
+  let factory
+  const source=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8')
+  runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/,'return { store, RoleLibrary,'),{
+    window:{__ModuleLoader__:{load:m=>{factory=m.factory}}},console,setTimeout,clearTimeout,
+    fetch:async (url,opts)=>{
+      assert.equal(url,'/dsh-isolated-workspaces/roles')
+      const args=JSON.parse(opts.body)
+      return Response.json(args.action==='list'?{ok:true,roles:[],spaces:[],templates,revision:0}:{ok:true,role:args.role,prompt:instructions(args.role)})
+    }})
+  const {store,RoleLibrary}=factory(createRequire(import.meta.url));store.set({mode:'main',lang:'en'})
+  const app=await mount(t,RoleLibrary,null)
   assert.doesNotMatch(app.text(),han)
-  for(const id of ['editor','reviewer','analyst']) {
-    await app.change(app.field('source'),'t:'+id)
-    assert.ok(app.field('description').props.value)
+  for(const name of ['Editor','Reviewer','Research analyst']) {
+    await app.click(name)
+    assert.equal(app.field('name').props.value,name);assert.ok(app.field('prompt').props.value)
     assert.doesNotMatch(app.text(),han)
+    await app.click('Back')
   }
+  await app.click('Reviewer')
   await app.change(app.field('name'),'编辑')
-  await app.change(app.field('source'),'t:reviewer')
   assert.equal(app.field('name').props.value,'编辑')
-  await app.click('Use steps');await app.click('2. Instructions')
+  await app.change(app.field('method'),'Check facts');await app.change(app.field('outputStyle'),'Concise')
   const prompt='工作方法：用户自填，不作翻译'
-  await app.change(app.field('prompt'),prompt);await app.click('Generate instructions')
+  await app.change(app.field('prompt'),prompt);await app.click('Preview instructions')
   const preview=()=>app.all('pre')[0].children.join('')
   assert.ok(preview().includes(prompt));assert.match(preview(),/Method: /)
   assert.doesNotMatch(preview().replace(prompt,''),han)
-  await app.language('zh');assert.match(preview(),/输出风格：/)
+  await act(async()=>store.set({lang:'zh'}));assert.match(preview(),/输出风格：/);assert.ok(preview().includes(prompt))
   assert.deepEqual(templates,before)
 })
 

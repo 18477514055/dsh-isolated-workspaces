@@ -188,6 +188,13 @@ test('center-mcp 存储：池快照 0600、内部优先、恢复闸门与重连�
   assert.deepEqual(resolvePoolConfig({ row: { id: 'pool:mcp:poolmcp', name: 'poolmcp' }, center, store }).config, internalConfig)
   // 内部接口没有时退回本地快照；两者都没有 → MISSING
   assert.deepEqual(resolvePoolConfig({ row: { id: 'pool:mcp:poolmcp', name: 'poolmcp' }, center: makeCenter([]), store }).config, config)
+  const modern=makeCenter([])
+  modern.internal.linkedMcp=()=>({ok:false})
+  for(const code of ['DISABLED','SOURCE_HIDDEN','CONFIG_UNAVAILABLE']){
+    modern.internal.mcpConfig=()=>({ok:false,code})
+    assert.deepEqual(resolvePoolConfig({row:{id:'pool:mcp:poolmcp',name:'poolmcp'},center:modern,store}),{ok:false,code})
+  }
+  assert.equal(resolvePoolConfig({row:{id:'pool:mcp:other',name:'poolmcp'},center:makeCenter([]),store}).ok,false)
   assert.equal(resolvePoolConfig({ row: { id: 'pool:mcp:none', name: 'none' }, center: makeCenter([]), store }).code, 'MISSING')
   // 来源配置快照只在变化时写入
   assert.equal(captureSourceSnapshot({ mainHome, sourceId: 'ws-b', name: 'shared1', config }).ok, true)

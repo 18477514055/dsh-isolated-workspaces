@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { startHall } from '../lib/hall/standalone.js'
 import { controlMain, mainLink, discovery } from '../lib/hall/link.js'
+import { installPeerClient } from '../lib/peer-control.js'
 import { SpaceHostManager } from '../lib/host-manager.js'
 import { safeRemoveDir } from '../lib/fs-utils.js'
 import { resolveDshInstall } from '../lib/paths.js'
@@ -21,7 +22,7 @@ async function fixture(t) {
     hostManager=new SpaceHostManager({registry})
     for (const [id,name] of [['ws-a','资料整理'],['ws-b','写作与校订']]) {
       const primaryDir=path.join(mainHome,id);fs.mkdirSync(primaryDir)
-      registry.create({id,name,primaryDir,experienceMode:id===spaceId?'classic':'studio',ledger:{autoInit:false}})
+      registry.create({id,name,primaryDir,instancePolicy:{features:{roles:id==='ws-b'}},ledger:{autoInit:false}})
     }
     return {hostManager,close:({all})=>{closed=all},setMainProxyUrl:()=>{}}
   }
@@ -59,6 +60,8 @@ test('cold hall without main: one-time ticket, origin, offline API, no repair or
   assert.equal((await fetch(root+'/hall/settings')).status,401)
   const read=async()=> (await fetch(root+'/hall/settings',{headers})).json()
   const initial=await read(); assert.equal(initial.startup,'hall'); assert.equal(initial.revision,0)
+  assert.equal(initial.patch.ticket,undefined)
+  assert.equal((await post('/hall/settings',{action:'applyDesktopPatch',ticket:'invalid',confirmed:true})).status,403)
   const choice={startup:'main',revision:0}
   assert.equal((await post('/hall/settings',choice)).status,200)
   assert.equal((await post('/hall/settings',choice)).status,409)
@@ -66,7 +69,7 @@ test('cold hall without main: one-time ticket, origin, offline API, no repair or
   assert.equal((await post('/hall/settings',{startup:'hall',revision:1,spaceId:'ws-a'})).status,400)
   assert.equal((await post('/doctor/run',{autoFix:true})).status,400)
   assert.equal((await post('/hall/doctor',{action:'list_reports'})).status,200)
-  assert.equal((await post('/roles',{action:'create',rolePlan:{role:{name:'校对',description:'校对数字'}}})).status,200)
+  assert.equal((await post('/roles',{action:'create',rolePlan:{role:{name:'校对',prompt:'校对数字'}}})).status,200)
   const list=await (await post('/roles',{action:'list'})).json()
   assert.equal(list.roles[0].name,'校对')
   const link=mainLink()
@@ -77,25 +80,53 @@ test('cold hall without main: one-time ticket, origin, offline API, no repair or
 test('only a live non-minimal workspace can control main; replay and stale credentials rejected',async t=>{
   const {origin,history,hall,policy,token,hostManager,registry}=await fixture(t)
   await assert.rejects(controlMain(policy,'stop'))
-  const inst={spaceId:policy.spaceId,state:'running',mcpProxyToken:token}
+  const inst={spaceId:policy.spaceId,state:'running',mcpProxyToken:token,origin:'http://127.0.0.1:1234',safeMode:false,controlPlaneScope:'full',startedAt:1234,pid:44}
   hostManager.instances.set(policy.spaceId,inst)
-  const original=globalThis.fetch;let copy
-  t.mock.method(globalThis,'fetch',(url,init)=>{copy=init;return original(url,init)})
-  assert.equal((await controlMain(policy,'start')).state,'running')
+  const original=globalThis.fetch, reviews=[], phases=[]
+  const exec={agent:{session:{id:'session-operator',header:{id:'session-operator'}}},callId:'start-call'}
+  let copy,decision='denied'
+  // The test owns no real workspace server. Adapt only its loopback callback;
+  // keep the actual hall wire, dispatcher, pending request and approval checks.
+  const services={tools:{register:()=>()=>{}},approval:{request:async q=>{reviews.push(q);return decision}}}
+  const peer=installPeerClient({ctx:{get:k=>services[k]},policy,getRoles:()=>({getRolePolicy:()=>null})})
+  t.after(()=>peer.dispose())
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    if(url===inst.origin+prefix+'/internal/delegate/peer-check'){
+      assert.equal(init.headers['x-workspace-token'],token)
+      const body=JSON.parse(init.body);phases.push(body.phase)
+      return Response.json({ok:true,valid:await peer.check(body)})
+    }
+    if(url===origin+'/__main'||url===origin+'/__peer')copy=init
+    return original(url,init)
+  })
+  await assert.rejects(controlMain(policy,'start'))
+  assert.equal((await controlMain(policy,'status')).state,'stopped')
   assert.ok(!copy.body.includes(token))
   assert.equal((await original(origin+'/__main',copy)).status,403)
-  assert.equal((await controlMain(policy,'restart')).extra,undefined)
-  assert.equal((await controlMain(policy,'stop')).state,'stopped')
-  assert.deepEqual(history.map(x=>x[0]),['start','restart','stop'])
+  await assert.rejects(controlMain(policy,'start',{exec}))
+  assert.ok(history.every(([action])=>action==='status'))
+  assert.deepEqual(phases,['prepare','confirm'])
+  decision='allowed-once'
+  for(const action of ['start','restart','stop']){
+    exec.callId='approved-'+action
+    const result=await controlMain(policy,action,{exec})
+    assert.equal(result.state,action==='stop'?'stopped':'running');assert.equal(result.extra,undefined)
+    assert.deepEqual(phases.slice(-3),['prepare','confirm','commit'])
+    assert.equal(reviews.at(-1).agent,exec.agent);assert.equal(reviews.at(-1).callId,exec.callId)
+    assert.equal((await original(origin+'/__peer',copy)).status,403)
+  }
+  assert.equal(reviews.length,4)
+  const writes=()=>history.map(x=>x[0]).filter(x=>x!=='status')
+  assert.deepEqual(writes(),['start','restart','stop'])
   assert.ok(history.every(x=>x[1].background && !x[1].show))
-  inst.safeMode=true;await assert.rejects(controlMain(policy,'start'));inst.safeMode=false
-  process.env.DSH_HALL_TOKEN='stale';await assert.rejects(controlMain(policy,'start'))
+  inst.safeMode=true;await assert.rejects(controlMain(policy,'start',{exec}));inst.safeMode=false
+  process.env.DSH_HALL_TOKEN='stale';await assert.rejects(controlMain(policy,'start',{exec}));process.env.DSH_HALL_TOKEN=token
   registry.update(policy.spaceId,{isolationMode:'isolated',isolationOptions:{controlPlaneScope:'minimal'}})
-  assert.throws(()=>controlMain(policy,'stop'))
-  assert.equal(history.length,3);assert.equal((await hall.list()).find(x=>x.id===policy.spaceId).allowMainControl,false)
+  await assert.rejects(controlMain(policy,'stop',{exec}));assert.equal(reviews.length,4)
+  assert.deepEqual(writes(),['start','restart','stop']);assert.equal((await hall.list()).find(x=>x.id===policy.spaceId).allowMainControl,false)
 })
 
-test('independent React entry, launcher, twelve cards, wizard, updates, no unsolicited main launch', {skip:!process.env.DSH_TEST_BROWSER}, async t=>{
+test('independent React entry, stable instance rows, one role library, editor, updates, no unsolicited main launch', {skip:!process.env.DSH_TEST_BROWSER}, async t=>{
   const {hall,origin}=await fixture(t)
   const {chromium}=createRequire(import.meta.url)(process.env.DSH_TEST_BROWSER)
   const browser=await chromium.launch({executablePath:process.env.DSH_TEST_CHROME || undefined})
@@ -112,10 +143,12 @@ test('independent React entry, launcher, twelve cards, wizard, updates, no unsol
     const shot=async name=>{if(process.env.DSH_TEST_SHOTS)await page.screenshot({path:path.join(process.env.DSH_TEST_SHOTS,name+'.png'),animations:'disabled'})}
     try {
       await page.goto(hall.url)
-      await page.waitForFunction(()=>window.hallReady && document.querySelectorAll('.dshws-launch button').length===3)
+      await page.waitForFunction(()=>window.hallReady && document.querySelectorAll('.ws-entry-name').length===3)
       assert.equal(page.url(),origin+'/')
-      assert.equal(await page.locator('.dshws-card').count(),12)
-      assert.equal(await page.locator('[data-hall-role]').count(),4)
+      assert.equal(await page.locator('.dshws-card').count(),10)
+      assert.equal(await page.locator('[data-hall-role]').count(),1)
+      assert.equal(await page.locator('[data-entry-id]').first().getAttribute('data-entry-id'),'main')
+      assert.equal(await page.locator('[data-entry-chooser]').count(),0)
       assert.equal(await page.locator('.dshws-topbar').getByText(/审批/).count(),0)
       assert.equal(await page.locator('.dshws-card').filter({hasText:/监测中心/}).count(),1)
       await page.setViewportSize({width:1440,height:1150})
@@ -129,11 +162,13 @@ test('independent React entry, launcher, twelve cards, wizard, updates, no unsol
       await page.waitForFunction(()=>matchMedia('(prefers-color-scheme: light)').matches)
       await shot('settings-light')
       await page.getByRole('button',{name:'返回大厅'}).first().click()
-      await page.locator('[data-hall-role=create]').click();await page.getByRole('button',{name:'快速创建'}).waitFor()
+      await page.locator('[data-hall-role=manage]').click();await page.getByRole('button',{name:'新建角色'}).click()
+      await page.getByRole('button',{name:'创建角色',exact:true}).waitFor()
       await shot('independent-create')
+      await page.getByRole('button',{name:'返回',exact:true}).click()
       await page.getByRole('button',{name:'返回大厅'}).first().click()
       await page.getByRole('button',{name:'检查更新'}).click()
-      await page.waitForFunction(()=>document.querySelector('.dshws-next')?.innerText.includes('npm'))
+      await page.waitForFunction(()=>document.querySelector('.ws-entry-body')?.innerText.includes('npm'))
       assert.ok((await page.evaluate(()=>window.hallHistory)).every(x=>x==='status'))
       assert.deepEqual(errors,[])
     } catch(e){await shot('independent-error');console.error(errors);throw e}
@@ -156,21 +191,23 @@ test('English / Chinese round trip on a live independent hall with user names', 
   await toggle.click();await page.getByText('Create Workspace',{exact:true}).first().waitFor()
   assert.equal(await page.locator('html').getAttribute('lang'),'en')
   assert.equal(await page.evaluate(()=>localStorage.getItem('dsh-workspaces/lang')),'en')
-  const cards=page.locator('.dshws-card');assert.equal(await cards.count(),12)
+  const cards=page.locator('.dshws-card');assert.equal(await cards.count(),10)
   assert.doesNotMatch((await cards.allInnerTexts()).join(' '),/\p{Script=Han}/u)
-  await shot('hall');await page.locator('[data-hall-role=create]').click()
-  await page.locator('[name=source]').selectOption('t:editor')
+  await shot('hall');await page.locator('[data-hall-role=manage]').click()
+  await page.getByText('Start from a template or draft',{exact:true}).click()
+  await page.getByRole('button',{name:'Editor',exact:true}).click()
   assert.equal(await page.locator('[name=name]').inputValue(),'Editor')
   await page.locator('[name=name]').fill('保留中文名称')
-  await page.getByRole('button',{name:'Use steps',exact:true}).click()
+  await page.getByText('Responsibilities, method and style',{exact:true}).click()
   assert.equal(await page.locator('[name=name]').inputValue(),'保留中文名称')
-  await page.getByRole('button',{name:'3. Models',exact:true}).click()
-  await page.locator('select[name=modelPreference]').waitFor()
+  await page.getByText('Experience, references and suggestions',{exact:true}).click()
+  await page.locator('[name=skills]').waitFor()
+  assert.equal(await page.locator('[name=modelPreference],[name=routes],[name=presetId]').count(),0)
   assert.doesNotMatch(await page.locator('.dshws-role-page').first().innerText(),/\p{Script=Han}/u)
   await shot('role-steps')
 })
 
-test('role pages: local profile → defaults → editable selections → saved role and override, no dialogs', {skip:!process.env.DSH_TEST_BROWSER}, async t=>{
+test('role pages: offline profile cannot set role resources; suggestions, edit guard, visibility and notes, no dialogs', {skip:!process.env.DSH_TEST_BROWSER}, async t=>{
   const {hall,origin,mainHome,registry,history}=await fixture(t)
   const dir=path.join(mainHome,'profiles','desktop');fs.mkdirSync(dir,{recursive:true})
   const models=[{id:'writer',name:'写作',reasoningEfforts:['low','high']},{id:'reader',name:'校订'}]
@@ -205,45 +242,42 @@ test('role pages: local profile → defaults → editable selections → saved r
   }
   try {
     await page.goto(hall.url)
-    const response=page.waitForResponse(r=>r.url().endsWith('/hall/role-catalog'))
-    await page.locator('[data-hall-role=create]').click()
-    const catalog=await (await response).json()
-    assert.equal(catalog.source,'offline');assert.doesNotMatch(JSON.stringify(catalog),/NOT_FOR_EXPORT/)
-    assert.deepEqual(catalog.defaults,{modelPreference:'sample/writer',reasoningEffort:'high',presetId:'standard'})
-    await field('name').fill('长篇校订');await field('source').selectOption('t:editor')
-    assert.equal(await field('name').inputValue(),'长篇校订')
-    await field('resourceSource').selectOption('ws-b')
-    assert.equal(await field('resourceSource:modelPreference').inputValue(),'sample/reader')
-    await field('resourceSource').selectOption('');await page.locator('[data-use-main]').click()
+    const calls=[]
+    page.on('request',r=>calls.push(new URL(r.url()).pathname))
+    await page.locator('[data-hall-role=manage]').click()
+    await button('新建角色').click()
+    await field('name').fill('长篇校订');assert.equal(await button('创建角色').isDisabled(),true)
+    await field('prompt').fill('核对人名和时间线。')
+    assert.equal(await page.locator('[name=modelPreference],[name=resourceSource],[data-use-main],[name=presetId],[name=reasoningEffort]').count(),0)
     for(const [width,colorScheme] of [[1920,'light'],[768,'dark'],[375,'light'],[1440,'light']]) {
       await page.setViewportSize({width,height:1080});await page.emulateMedia({colorScheme})
       const used=await checkPage();console.log('Role page',width,colorScheme,used)
       if(width>=1440)assert.ok(used>=width*.72)
       await shot('create-'+width)
     }
-    await button('分步填写').click();await button('3. 模型与路由').click()
-    assert.equal(await field('modelPreference').inputValue(),'sample/writer');assert.equal(await field('reasoningEffort').inputValue(),'high')
-    await field('reasoningEffort').selectOption('low');await button('添加备用路由').click()
-    await field('routes:0:from').selectOption('sample/writer');await field('routes:0:to').selectOption('sample/reader')
-    await page.emulateMedia({colorScheme:'dark'});await shot('models');await checkPage()
-    await button('4. 预设与依赖').click();assert.equal(await field('presetId').inputValue(),'standard')
-    await field('skills:search').fill('proof');await page.locator('[name="skills:pick"][value=proofreading]').check();await shot('dependencies')
-    await button('6. 空间与默认').click();await page.locator('input[value=ws-b]').check()
+    await page.getByText('职责、方法与风格',{exact:true}).click();await field('method').fill('比对章节。')
+    await page.emulateMedia({colorScheme:'dark'});await shot('method');await checkPage()
+    await page.getByText('经验、参考索引与建议',{exact:true}).click();await field('skills').fill('proofreading，proofreading')
+    await field('flows').fill('read-back');await shot('suggestions')
+    await button('预览工作说明').click();await page.locator('[data-role-detail] pre').filter({hasText:'proofreading'}).waitFor()
+    assert.equal(await field('name').inputValue(),'长篇校订')
     const creating=page.waitForResponse(r=>r.url().endsWith('/roles') && r.request().postDataJSON()?.action==='create')
     await button('创建角色').click();const result=await (await creating).json();assert.ok(result.ok,result.error)
-    assert.deepEqual(result.role.routes,[{from:'sample/writer',to:'sample/reader'}]);assert.deepEqual(result.role.spaceIds,['ws-b'])
-    await button('管理角色').click();await button('编辑角色本体').click();await checkPage('[data-role-detail]')
-    assert.equal(await field('reasoningEffort').inputValue(),'low');assert.equal(await page.locator('[name="skills:pick"][value=proofreading]').isChecked(),true)
+    assert.deepEqual(result.role.skills,['proofreading']);assert.deepEqual(result.role.flows,['read-back']);assert.deepEqual(result.role.spaceIds,['ws-b'])
+    assert.doesNotMatch(JSON.stringify(result),/NOT_FOR_EXPORT|sample\/writer|sample\/reader|modelPreference|presetId|reasoningEffort|routes/)
+    await button('编辑角色').click();await checkPage('[data-role-detail]')
+    assert.equal(await field('method').inputValue(),'比对章节。');assert.equal(await field('skills').inputValue(),'proofreading')
     await field('name').fill('未保存');await button('返回').click();await button('继续编辑').click();assert.equal(await field('name').inputValue(),'未保存')
     await button('返回').click();await button('放弃修改').click()
-    await button('预览生效配置').click();await checkPage('[data-role-detail]');await button('返回').click()
+    await button('角色详情').click();await checkPage('[data-role-detail]');await button('返回').click()
     await page.getByText('更多操作',{exact:true}).first().click();await button('导出本体').click();await checkPage('[data-role-detail]');await button('返回').click()
     await button('导入角色').click();await checkPage('[data-role-detail]');await button('返回').click()
-    await page.getByRole('button',{name:/返回大厅/}).first().click();await page.locator('[data-hall-role=assign]').click()
+    await page.getByText('可见范围与排序',{exact:true}).click();await button('调整可见范围').click()
     await button('预览生效配置').click();await button('返回分配').waitFor();await checkPage();await button('返回分配').click()
-    await button('编辑本空间配置').click();await checkPage('[data-role-detail]');await field('resourceSource').selectOption('ws-b')
-    await page.locator('[data-use-space]').click();assert.equal(await field('modelPreference').inputValue(),'sample/reader')
+    await button('编辑本空间配置').click();await checkPage('[data-role-detail]');await field('prompt').fill('仅本空间测试')
+    assert.equal(await page.locator('[data-use-space],[name=modelPreference]').count(),0)
     await button('返回').click();await button('放弃修改').click();await button('编辑本空间配置').waitFor()
+    assert.ok(!calls.some(path=>path.endsWith('/hall/role-catalog')))
     assert.deepEqual(errors,[]);assert.ok(history.every(([action])=>action==='status'))
   } catch(e){await shot('broken');console.error(errors,(await page.locator('body').innerText()).slice(0,850));throw e}
 })

@@ -191,7 +191,8 @@ try {
 
     try {
       const callMain = async (name, args) => {
-        const res = await mainTools.get(name).execute(args, {})
+        const id='session-vault-main-fixture'
+        const res = await mainTools.get(name).execute(args,{agent:{session:{id,header:{id,origin:'user'}}}})
         return { ...res, parsed: res.data ? JSON.parse(res.data) : null }
       }
 

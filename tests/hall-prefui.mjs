@@ -12,7 +12,7 @@ import RolesPanel from '../lib/hall/roles.client.js'
 
 test('Manage roles opens the selected role through the same-origin /roles transport',async t=>{
   const source=fs.readFileSync(new URL('../lib/client.js',import.meta.url),'utf8')
-  const requests=[],roles=['first','second'].map(id=>({id,name:id,spaceIds:[],version:1}))
+  const requests=[],roles=['first','second'].map(id=>({id,name:id,prompt:'Review',spaceIds:[],version:1}))
   let factory,view
   const env={window:{__ModuleLoader__:{load:m=>{factory=m.factory}}},console,
     setTimeout:(...args)=>setTimeout(...args).unref(),clearTimeout,
@@ -24,7 +24,7 @@ test('Manage roles opens the selected role through the same-origin /roles transp
       return Response.json(body.action==='list'?{ok:true,roles,revision:8,spaces:[]}:{ok:true,entries:[],revision:0})
     }}
   runInNewContext(source.replace(/return \{\s+name: PLUGIN_ID,/,'return { store, WorkspaceHallMain,')
-    .replace("import(API+'/hall/'+moduleName+'.mjs')","loadPanel(API+'/hall/'+moduleName+'.mjs')"),env)
+    .replace("import(API+'/hall/roles.mjs')","loadPanel(API+'/hall/roles.mjs')"),env)
   const {store,WorkspaceHallMain}=factory(createRequire(import.meta.url))
   store.set({mode:'main',hallSubView:'role-manage',lang:'zh'})
   t.after(()=>act(async()=>view?.unmount()))
@@ -33,7 +33,8 @@ test('Manage roles opens the selected role through the same-origin /roles transp
   assert.equal(entries.length,2)
   await act(async()=>entries[1].props.onClick())
   assert.deepEqual(requests.at(-1),{action:'preferences',roleId:'second',preferencePlan:{op:'list'}})
-  assert.match(JSON.stringify(view.toJSON()),/长期偏好与经验/)
+  assert.match(JSON.stringify(view.toJSON()),/偏好与经验/)
+  assert.match(JSON.stringify(view.toJSON()),/待确认.*已生效/)
 })
 
 // Use the same two requests as the hall: list the catalog, then read the role's own revision.
@@ -46,7 +47,7 @@ async function fixture(t,lang='zh') {
     await act(async()=>view?.unmount());roles.dispose()
     fs.rmSync(mainHome,{recursive:true,force:true})
   })
-  const {roleId}=await roles.dispatch({action:'create',revision:0,role:{name:'编辑',description:'校对文稿',spaceIds:[space.id]}})
+  const {roleId}=await roles.dispatch({action:'create',revision:0,role:{name:'编辑',prompt:'校对文稿'}})
   const calls=[],api=args=>{calls.push(args);return roles.dispatch(args)}
   await act(async()=>{view=create(React.createElement(RolesPanel,{React,h:React.createElement,lang,api,page:'preferences',editId:roleId}))})
   const field=name=>view.root.findByProps({name}).props
@@ -72,7 +73,7 @@ test('hall preferences: review, exact matches, exclusions, withdrawal and restor
   await click('精确匹配预览');assert.equal(field('preview-terms').autoComplete,'off')
   await set('preview-spaceId',space.id);await set('preview-workspace',space.primaryDir+'-child');await set('preview-terms','PROOFREAD mock-only')
   await click('查看匹配结果');assert.match(text(),/没有匹配的已确认条目/)
-  await set('preview-workspace',space.primaryDir);await click('查看匹配结果');assert.match(result(),/经验：保留原有分段/)
+  await set('preview-workspace',space.primaryDir);await click('查看匹配结果');assert.match(result(),/经验：\[本空间补充，仅填空白\] 保留原有分段/)
   await set('preview-terms','校对并重写');assert.equal(result(),undefined)
   await click('查看匹配结果');assert.match(text(),/没有匹配的已确认条目/)
   await click('返回条目');assert.doesNotMatch(text(),/mock-only|校对并重写/)

@@ -50,12 +50,13 @@ test('scoped management cannot override space, cwd, status or update an existing
   save({text:'通用',status:'confirmed'})
   save({text:'乙专属',status:'confirmed',spaceId:'ws-b'})
   save({text:'另一个项目',status:'confirmed',workspace:'D:/Work/two',spaceId:'ws-a'})
-  const candidate = save({text:'甲项目',workspace:'d:/work/'},scope)
-  const [,entry] = candidate.entries
-  assert.deepEqual(candidate.entries.map(e=>e.text),['通用','甲项目'])
+  const candidate = save({text:'甲项目',spaceId:'ws-a',workspace:'d:/work/'},scope)
+  const entry = act().entries.find(e=>e.text==='甲项目')
+  assert.deepEqual(candidate.entries.map(e=>e.text),['通用'])
   assert.equal(entry.spaceId,'ws-a')
   assert.equal(entry.status,'candidate')
   assert.doesNotMatch(prompt(scope),/乙专属|另一个项目|甲项目/)
+  assert.doesNotMatch(JSON.stringify(act({op:'list'},scope)),/乙专属|另一个项目|甲项目/)
   assert.throws(() => act({op:'list'},{scoped:true}),/本空间/)
   assert.throws(() => act({op:'preview',spaceId:'ws-b'},scope),/本空间/)
   assert.throws(() => act({op:'preview',workspace:'D:/Work/two'},scope),/工作区/)
@@ -91,7 +92,7 @@ test('literal positive or negative phrases, exact cwd, missing context and stabl
   assert.match(prompt({terms:'校对'}),/排除条件/)
 })
 
-test('specific rules win over generic ones; no duplicate lines, partial rules or unbounded prompts', t => {
+test('shared preferences precede local additions; no duplicate lines, partial rules or unbounded prompts', t => {
   const {save,prompt} = fixture(t)
   const ctx = {spaceId:'ws-a',workspace:'/docs',terms:'审稿并校对'}
   const add = (text,fields) => save({text,status:'confirmed',...fields})
@@ -102,7 +103,7 @@ test('specific rules win over generic ones; no duplicate lines, partial rules or
   add('精确',{triggers:['审稿并校对']})
   add('最长短语',{workspace:ctx.workspace,spaceId:ctx.spaceId,triggers:['审稿并校对']})
   const lines = prompt(ctx).split('\n').slice(1)
-  assert.deepEqual(lines,['- 偏好：最长短语','- 偏好：精确','- 偏好：项目','- 偏好：空间','- 偏好：通用0'])
+  assert.deepEqual(lines,['- 偏好：项目','- 偏好：精确','- 偏好：通用0','- 偏好：通用1','- 偏好：通用2'])
   for (let n=0; n<3; n++) add('长'.repeat(499)+n,{workspace:'/docs',triggers:['限长']})
   const capped = prompt({...ctx,terms:'限长'})
   assert.ok(capped.length <= 1200)

@@ -6,13 +6,13 @@ import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { safeRemoveDir } from '../lib/fs-utils.js'
 import { syncResourceConfig, listSyncBackups } from '../lib/center-sync.js'
+import {installFixture,AXIS as HUB} from './companion-fixture.mjs'
 
 const DEMO = '@example/hello'
 const ROUTER = 'dsh-int-model-router'
 const PALETTE = 'dsh-prompt-palette'
 const GATE = 'dsh-int-tool-visibility-gate'
 const PICKER = 'dsh-int-model-search'
-const HUB = 'dsh-session-hub'
 const SECRET = ['sk', 'SYNTHSECRET1234567890'].join('-')
 const tpl = (id, name) => ({ id, name, allowedSubagents: null, taskRoutes: [], allowSelfSubagent: true })
 
@@ -178,8 +178,10 @@ function makeFixture(t) {
   put(mainHome, `workspaces/${A}/plugin-data/${PICKER}/favorites.json`, [{ p: 'prov', m: 'a-model' }])
   put(mainHome, `workspaces/${A}/.agent-presets/a-preset.md`, 'PRESET_A')
 
-  // 空间 B/C（初始目标，适配器经 dsh-session-hub 存储）
+  // B/C use the independently verified, initialized Axis storage.
   for (const [id, suffix] of [[B, 'b'], [C, 'c']]) {
+    installFixture(path.join(mainHome,'workspaces',id))
+    put(mainHome,`workspaces/${id}/profiles/web/package.json`,{dsh:{profile:{bundles:[HUB,DEMO]}}})
     put(mainHome, `workspaces/${id}/profiles/web/cordis.patch.yml`, [
       '- id: locale',
       '  config:',

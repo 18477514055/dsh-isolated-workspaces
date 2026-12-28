@@ -263,10 +263,15 @@ test('independent import/unbind works for workspace and main, rejects scoped/inc
   assert.equal(fx.registry.get('ws-target').allowedGroups.length, 0)
   assert.deepEqual(spaceRows(fx, 'ws-target'), {})
 
-  // Isolated non-independent target requires explicit confirmation.
-  res = await connectorAction(fx.env, { action: 'bind', row: alpha, targetId: 'ws-iso', mode: 'shared', confirmed: false })
-  assert.equal(res.ok, false)
-  assert.equal(res.code, 'CONFIRMATION_REQUIRED')
+  // Neither a confirmation nor an enable request may bypass isolation.
+  for (const confirmed of [false,true]) {
+    res = await connectorAction(fx.env, { action: 'bind', row: alpha, targetId: 'ws-iso', mode: 'shared', confirmed })
+    assert.equal(res.ok, false)
+    assert.equal(res.code, 'UNSUPPORTED_MODE')
+  }
+  res=await connectorAction(fx.env,{action:'enable',row:alpha,targetId:'ws-iso',mode:'shared',enabled:true,confirmed:true})
+  assert.equal(res.code,'UNSUPPORTED_MODE')
+  assert.deepEqual(spaceRows(fx,'ws-iso'),{})
   assert.equal(fx.registry.get('ws-iso').allowedGroups.includes('mcp:alpha'), false)
 
   // Independent import into an isolated workspace copies config into its real official connector.

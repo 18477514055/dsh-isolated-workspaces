@@ -257,6 +257,7 @@ test('插件：官方禁用/移除本空间已选的非空插件后，重启不�
     const gen = regenerate(space.id)
     assert.equal(bundlesOf(pkg).includes('demo-plugin-a'), false)
     assert.equal(json(pkg).dependencies['demo-plugin-a'], '1.0.0', '禁用不是卸载，依赖应保留')
+    assert.equal(fs.lstatSync(linkPath).isSymbolicLink(),true,'仅禁用时保留原联接')
     assert.ok(gen.manifest.disabledSelectedBundles.includes('demo-plugin-a'))
     assert.ok(read(created.manifest).includes('demo-plugin-a'))
   }
@@ -287,6 +288,70 @@ test('插件：官方禁用/移除本空间已选的非空插件后，重启不�
   assert.ok(bundlesOf(pkg).includes('demo-plugin-a'), '大厅重新勾选应恢复')
   assert.equal(json(pkg).dependencies['demo-plugin-a'], '1.0.0')
   assert.ok(fs.existsSync(linkPath))
+})
+
+test('插件：官方只删除登记时摘除已核实的托管联接，安全启动不丢失依据，隔离副本仍在',t=>{
+  const {createWith,regenerate,desktop,project}=setup(t)
+  const name='demo-plugin-a',source=path.join(desktop,'node_modules',name)
+  for (const isolationMode of ['normal','isolated']) {
+    const {space,pkg,profile}=createWith({name:`Leftover ${isolationMode}`,primaryDir:project,creationMode:'custom',isolationMode,plugins:[name]})
+    const link=path.join(profile,'node_modules',name),copy=path.join(profile,'isolated-plugins',name)
+    assert.equal(fs.lstatSync(link).isSymbolicLink(),true)
+    const before=read(path.join(source,'lib','index.js'))
+    regenerate(space.id,{safeMode:true});regenerate(space.id)
+    const doc=json(pkg)
+    doc.dsh.profile.bundles=doc.dsh.profile.bundles.filter(key=>key!==name)
+    delete doc.dependencies[name];put(pkg,doc)
+    for (const safeMode of [false,true,false]) {
+      regenerate(space.id,{safeMode})
+      assert.equal(fs.lstatSync(link,{throwIfNoEntry:false}),undefined)
+      assert.equal(Object.hasOwn(json(pkg).dependencies,name),false)
+      assert.equal(bundlesOf(pkg).includes(name),false)
+      assert.equal(read(path.join(source,'lib','index.js')),before)
+      if (isolationMode==='isolated') assert.equal(read(path.join(copy,'lib','index.js')),before)
+    }
+  }
+})
+
+test('插件：撤下仅清本次生成器创建的联接，不接管或递归删除同名目录与外来联接',t=>{
+  const {root,createWith,regenerate,project,registry,desktop}=setup(t)
+  const name='demo-plugin-a',source=path.join(desktop,'node_modules',name)
+  for (const kind of ['owned','foreign','directory','unproven']) {
+    const {space,profile,manifest}=createWith({name:`Ownership ${kind}`,primaryDir:project,creationMode:'custom',plugins:[name]})
+    const link=path.join(profile,'node_modules',name),external=path.join(root,'other',kind)
+    const retained=path.join(profile,'isolated-plugins',name,'keep.txt')
+    put(retained,'local installation')
+    if (kind==='unproven') {
+      const doc=json(manifest);delete doc.managedPluginLinks;put(manifest,doc)
+    } else if (kind!=='owned') {
+      fs.unlinkSync(link)
+      if (kind==='directory') put(path.join(link,'keep.txt'),'local')
+      else {put(path.join(external,'keep.txt'),'foreign');fs.symlinkSync(external,link,'junction')}
+    }
+    registry.update(space.id,{plugins:[]})
+    regenerate(space.id,{removePlugins:[name]})
+    assert.equal(read(retained),'local installation')
+    assert.match(read(path.join(source,'lib','index.js')),/non-empty/)
+    if (kind==='owned') assert.equal(fs.lstatSync(link,{throwIfNoEntry:false}),undefined)
+    else if (kind==='directory') assert.equal(read(path.join(link,'keep.txt')),'local')
+    else {
+      assert.equal(fs.lstatSync(link).isSymbolicLink(),true)
+      assert.equal(path.relative(fs.realpathSync.native(link),kind==='foreign'?external:source),'')
+      if (kind==='foreign') assert.equal(read(path.join(external,'keep.txt')),'foreign')
+    }
+  }
+})
+
+test('插件：来源已搬走时按原联接身份清理断链，不复建或触碰搬走后的目录',t=>{
+  const {root,createWith,regenerate,desktop,project,registry}=setup(t)
+  const name='demo-plugin-a',source=path.join(desktop,'node_modules',name)
+  const {space,profile}=createWith({name:'Dangling',primaryDir:project,creationMode:'custom',plugins:[name]})
+  const link=path.join(profile,'node_modules',name),moved=path.join(root,'moved-plugin')
+  fs.renameSync(source,moved)
+  assert.equal(fs.existsSync(link),false);assert.equal(fs.lstatSync(link).isSymbolicLink(),true)
+  registry.update(space.id,{plugins:[]});regenerate(space.id)
+  assert.equal(fs.lstatSync(link,{throwIfNoEntry:false}),undefined)
+  assert.match(read(path.join(moved,'lib','index.js')),/non-empty/)
 })
 
 test('插件：官方移除/禁用默认官方 bundle 与空间独占插件后，重启不复活', t => {
@@ -717,6 +782,5 @@ test('quick：重启时不自动继承任何主端 provider 或凭据（含主�
   assert.equal(json(iso.manifest).mainCredentialFallback, false)
   assert.equal(fs.existsSync(path.join(iso.home, '.credentials.local.yaml')), false)
 })
-
 
 

@@ -11,7 +11,7 @@ import { WorkspaceRegistry } from '../lib/registry.js'
 
 const prefix = '/dsh-isolated-workspaces/mcp-proxy'
 const methods = new Set(['start', 'stop', 'reload', 'inspectSpaceActivity', 'refreshActivity', 'assertInterruptible',
-  'sampleSpacesMetrics', 'closeTab', 'setBusy', 'startKeepAliveSpaces'])
+  'sampleSpacesMetrics', 'closeTab', 'setBusy', 'startKeepAliveSpaces', 'checkWebPort'])
 const redact = text => String(text).replace(/\?token=\S+/gi, '?token=…')
   .replace(/\b(Bearer|Basic)\s+\S+/ig, '$1 …').replace(/\b(token|api[_-]?key|password|cookie|secret)\s*[:=]\s*\S+/ig, '$1=…')
 const safeError = e => redact(String(e?.message || e).split('；stderr:')[0]).slice(0, 500)
@@ -21,6 +21,23 @@ async function run(opts) {
   const registry = new WorkspaceRegistry({ mainHome }), dir = runtimeDirectory(mainHome)
   const clients = new Set()
   let hallOrigin = '', proxyUrl = '', mainProxy = '', publisher, services, relay, quitting = false, idleTimer
+  let officialSeq = 0
+  const officialCalls = new Map()
+  function callOfficial(request) {
+    const peer = publisher
+    if (!peer) return { ok: false, offline: true }
+    return new Promise(resolve => {
+      const seq = ++officialSeq
+      const settle = (value = { ok: false, uncertain: true }) => {
+        clearTimeout(timer)
+        officialCalls.delete(seq)
+        resolve(value)
+      }
+      const timer = setTimeout(settle, 30000)
+      officialCalls.set(seq, { peer, settle })
+      try { peer.send({ officialSeq: seq, request }) } catch { settle() }
+    })
+  }
   const manager = new OwnerManager({ ...opts, dir, registry, getMcpProxyUrl: () => proxyUrl, getHallOrigin: () => hallOrigin })
   const setMain = (url, channel) => {
     if (url && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}\/dsh-isolated-workspaces\/mcp-proxy$/.test(url)) throw new Error('主界面共享服务地址无效')
@@ -74,11 +91,17 @@ async function run(opts) {
     let clientType
     channel.on('close', () => {
       clients.delete(channel)
+      for (const call of officialCalls.values()) if (call.peer === channel) call.settle()
       if (publisher === channel) setMain('')
       idle()
     })
-    channel.on('message', async ({ seq, method, args }) => {
+    channel.on('message', async ({ seq, method, args, officialReply, value: answer }) => {
       try {
+        if (Number.isSafeInteger(officialReply)) {
+          const call = officialCalls.get(officialReply)
+          if (clientType === 'main' && call?.peer === channel) call.settle(answer)
+          return
+        }
         await ready
         if (initializeError) throw initializeError
         if (quitting || !Number.isSafeInteger(seq) || !Array.isArray(args)) throw new Error('管理器正在退出或请求无效')
@@ -98,6 +121,8 @@ async function run(opts) {
           setMain(args[0], channel)
           return channel.send({ seq, value: true })
         }
+        if (method === 'officialMcp') return channel.send({ seq, value: await callOfficial(args[0]) })
+        if (method === 'recoverConnector') return channel.send({ seq, value: await services.recoverConnector(args[0]) })
         if (!methods.has(method)) throw new Error('未开放的空间管理操作')
         const value = await manager[method](...args)
         if (method === 'refreshActivity' || method === 'startKeepAliveSpaces' || method === 'inspectSpaceActivity') {

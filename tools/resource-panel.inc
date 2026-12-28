@@ -1,30 +1,3 @@
-/* Resource Center panel (embedded classic-script fragment).
- *
- * Contract: lead inlines this file inside lib/client.js factory, where React,
- * h (= React.createElement) and roleText(zh, en) already exist. Nothing is
- * imported or exported and no globals are created. The fragment declares one
- * factory-scoped function, ResourceCenterPanel.
- *
- * Component: ResourceCenterPanel({ request, spaceId, spaces, onChanged? })
- *   request(route, body?) -> Promise<{ ok, ... }>; GET calls pass only the route.
- *   GET  /resource-center -> { ok, rows, spaces, connectors? }
- *     rows may carry pool release history: versions:[{archiveId,version,archivedAt}]
- *     and a queued pending release switch { kind, fromVersion, version, ... }.
- *     connectors carries live service facts
- *     [{ server, sourceId, rowId, state, code, reason, mode, host, recoverable, notify }].
- *     A pool-owned MCP row only advertises modes including "scoped" after the
- *     backend has verified the server's dsh/instance-scope declaration.
- *   POST /resource-center -> { ok, error?, needsReload?, message?, deferred? }
- *     Hall-only release operations: restoreVersion / deleteVersion / cancelUpdate
- *     with { action, id, archiveId?, confirmed:true }. Row sync is never posted
- *     here: the Configuration sync panel on the same page handles preview/apply.
- *     Binding a verified pool MCP with mode:"scoped" may add an optional flat
- *     scopeConfig object; omitting it leaves any stored setting untouched.
- *     Publishing a standalone MCP may add scopedProtocol:true only when the
- *     person explicitly opts in; ordinary unmarked MCP publishing is unchanged.
- * Every successful POST is followed by a fresh GET; rows are never invented or
- * optimistically rewritten here.
- */
 function ResourceCenterPanel(props) {
   'use strict'
 
@@ -172,6 +145,7 @@ function ResourceCenterPanel(props) {
     var onChangedRef = React.useRef(safeProps.onChanged)
     onChangedRef.current = safeProps.onChanged
     var spaceId = safeProps.spaceId ? String(safeProps.spaceId) : ''
+    const inlineMcp = !!spaceId && safeProps.inlineMcp === true
     var tr = roleText
 
     var rowsState = React.useState([]), rows = rowsState[0], setRows = rowsState[1]
@@ -180,7 +154,18 @@ function ResourceCenterPanel(props) {
     var loadedState = React.useState(false), loaded = loadedState[0], setLoaded = loadedState[1]
     var loadingState = React.useState(true), loading = loadingState[0], setLoading = loadingState[1]
     var loadErrorState = React.useState(''), loadError = loadErrorState[0], setLoadError = loadErrorState[1]
-    var viewState = React.useState('all'), view = viewState[0], setView = viewState[1]
+    var viewState = React.useState('pool'), view = viewState[0], setView = viewState[1]
+    const [originFilter,setOriginFilter]=React.useState('all')
+    const [statusFilter,setStatusFilter]=React.useState('all')
+    const [attachedTo,setAttachedTo]=React.useState('')
+    const [sortMode,setSortMode]=React.useState('default')
+    const searchField=React.useRef(null)
+    const [poolBrowseKind,setPoolBrowseKind]=React.useState('')
+    const [actionRow,setActionRow]=React.useState('')
+    const [actionTarget,setActionTarget]=React.useState('')
+    const [following,setFollowing]=React.useState(null)
+    const [followChoice,chooseFollow]=React.useState(null)
+    const [followMessage,showFollowMessage]=React.useState(null)
     var queryState = React.useState(''), query = queryState[0], setQuery = queryState[1]
     var sourceFilterState = React.useState('all'), sourceFilter = sourceFilterState[0], setSourceFilter = sourceFilterState[1]
     var kindFilterState = React.useState('all'), kindFilter = kindFilterState[0], setKindFilter = kindFilterState[1]
@@ -191,7 +176,9 @@ function ResourceCenterPanel(props) {
     var addingState = React.useState(false), adding = addingState[0], setAdding = addingState[1]
     var addDraftState = React.useState(initialDraft), addDraft = addDraftState[0], setAddDraft = addDraftState[1]
     var addErrorState = React.useState(''), addError = addErrorState[0], setAddError = addErrorState[1]
-    var poolOpenState = React.useState(false), poolOpen = poolOpenState[0], setPoolOpen = poolOpenState[1]
+    var poolOpenState = React.useState(false), poolOpen = poolOpenState[0]
+    var poolRevision = React.useRef(0), poolPending = React.useRef(null)
+    function setPoolOpen(next) { discardPoolPlan(); poolOpenState[1](next) }
     var poolTabState = React.useState('online'), poolTab = poolTabState[0], setPoolTab = poolTabState[1]
     var poolKindState = React.useState('mcp'), poolKind = poolKindState[0], setPoolKind = poolKindState[1]
     var poolSourceState = React.useState(''), poolSource = poolSourceState[0], setPoolSource = poolSourceState[1]
@@ -215,7 +202,11 @@ function ResourceCenterPanel(props) {
     var poolOAuthClientIdState = React.useState(''), poolOAuthClientId = poolOAuthClientIdState[0], setPoolOAuthClientId = poolOAuthClientIdState[1]
     var poolOAuthScopeState = React.useState(''), poolOAuthScope = poolOAuthScopeState[0], setPoolOAuthScope = poolOAuthScopeState[1]
     var poolOAuthPortState = React.useState(''), poolOAuthPort = poolOAuthPortState[0], setPoolOAuthPort = poolOAuthPortState[1]
-    var poolSearchRowsState = React.useState([]), poolSearchRows = poolSearchRowsState[0], setPoolSearchRows = poolSearchRowsState[1]
+    const [poolSearchRows,setPoolSearchRows]=React.useState(null)
+    const [poolLimit,setPoolLimit]=React.useState(8)
+    const [healthOpen,setHealthOpen]=React.useState(false)
+    const [poolPages,setPoolPages]=React.useState({page:1,more:false})
+    const [releases,setReleases]=React.useState(null)
     var poolPreviewState = React.useState(null), poolPreview = poolPreviewState[0], setPoolPreview = poolPreviewState[1]
     var poolMsgState = React.useState(null), poolMsg = poolMsgState[0], setPoolMsg = poolMsgState[1]
     var poolConflictState = React.useState(null), poolConflict = poolConflictState[0], setPoolConflict = poolConflictState[1]
@@ -255,7 +246,8 @@ function ResourceCenterPanel(props) {
           setLoading(false)
           return false
         }
-        setRows(res.rows.filter(function (row) { return row && typeof row === 'object' }))
+        setRows(res.rows.filter(function (row) { return row && typeof row === 'object' && row.pluginGroup!=='builtin' }))
+        setFollowing(res.follow||null);chooseFollow(null)
         setConnectors(Array.isArray(res.connectors) ? res.connectors.filter(function (item) {
           return item && typeof item === 'object' && !Array.isArray(item)
         }) : [])
@@ -279,6 +271,7 @@ function ResourceCenterPanel(props) {
       setLoaded(false)
       setLoadError('')
       setLoading(true)
+      setRows([]);setServerSpaces([]);setAttachedTo('')
       setConnectors([])
       void load()
     }, [load, spaceId])
@@ -293,6 +286,7 @@ function ResourceCenterPanel(props) {
       if (lock.current) return
       lock.current = true
       setBusy('refresh')
+      setActionRow('');showFollowMessage(null)
       setConfirm(null)
       setEditor(null)
       setFeedback(null)
@@ -307,19 +301,40 @@ function ResourceCenterPanel(props) {
       if (lock.current) return
       lock.current = true
       setBusy(payload.action)
+      setActionRow(String(payload.id||''))
+      setActionTarget(payload.action)
       setFeedback(null)
       var opts = options || {}
+      let interruptPrompt = null
       try {
         var req = requestRef.current
         if (typeof req !== 'function') throw new Error(tr('缺少请求函数。', 'Request function is unavailable.'))
         var res = await req('/resource-center', payload)
         if (!alive.current) return
         if (!res || res.ok !== true) {
+          if (res?.code === 'mcp-in-flight' && res.needsConfirmation && !payload.interrupt) {
+            const item = rows.find(r => r.id === payload.id)
+            const scope = payload.targetId ? targetName(payload.targetId) : tr('整个共享服务','the entire shared service')
+            const consequence = payload.action === 'remove-all' && item ? removalLabel(item) :
+              payload.action === 'unbind' ? tr('仅解除接入','Detach only') : payload.action === 'bind' ? tr('切换接入方式','Switch attachment') : tr('立即停用','Disable now')
+            interruptPrompt = {anchor:String(payload.id || 'source:'+payload.sourceId),payload:{...payload,interrupt:true},opts,
+              text: [item?.name || sourceLabel(payload.sourceId),scope,consequence].join(' · ') + tr('。将中断 '+res.inFlight+' 个正在进行的调用，且不会重发。继续吗？',' — interrupt '+res.inFlight+' running call(s) without replay?')}
+            return
+          }
           setFeedback({ kind: 'error', text: (res && typeof res.error === 'string' && res.error) || opts.fail || tr('操作未完成，请重试。', 'The operation did not complete. Try again.') })
           return
         }
         var needsReload = res.needsReload === true
         var message = (typeof res.message === 'string' && res.message) || opts.done || tr('操作已提交。', 'Submitted.')
+        if (payload.action==='reconnect' || payload.action==='test') {
+          const parts=[]
+          if(Array.isArray(res.reconnected) && res.reconnected.length) parts.push(tr('已重连：','Reconnected: ')+res.reconnected.map(targetName).join(', '))
+          if(Array.isArray(res.manual) && res.manual.length) parts.push(tr('需手动处理：','Manual action: ')+res.manual.map(targetName).join(', '))
+          if(Array.isArray(res.skipped) && res.skipped.length) parts.push(tr('已跳过：','Skipped: ')+res.skipped.length)
+          if(Number.isInteger(res.toolCount)) parts.push(tr('工具数：','Tools: ')+res.toolCount)
+          if(!res.message && !parts.length && res.reachable===true) message=tr('来源可达，未报告接入端重连结果。','Source reachable. No attachment reconnection was reported.')
+          if(parts.length)message=[res.message,...parts].filter(Boolean).join(' · ')
+        }
         if (res.deferred === true) message += tr(' 已排队，将在引用它的实例空闲后生效。', ' Queued; it applies once attached instances are idle.')
         setFeedback({
           kind: 'status', text: message, needsReload: needsReload,
@@ -338,7 +353,7 @@ function ResourceCenterPanel(props) {
         if (alive.current) setFeedback({ kind: 'error', text: errorText(e, tr('请求失败，请重试。', 'The request failed. Try again.')) })
       } finally {
         lock.current = false
-        if (alive.current) { setBusy(''); setConfirm(null) }
+        if (alive.current) { setBusy(''); setConfirm(interruptPrompt) }
       }
     }
 
@@ -380,8 +395,8 @@ function ResourceCenterPanel(props) {
 
     function modeDescription(mode, row) {
       if (mode === 'shared') {
-        if (isCompatibilityWhitelist(row, mode)) return tr('兼容引入：只把插件名写入目标实例白名单，由目标实例自己的进程加载；不是同进程完全共享，也不复制来源配置、凭据或业务记录。', 'Compatibility import: only adds the plugin name to the target instance allowlist; the target instance loads it in its own runtime. It is not same-runtime full sharing and copies no source configuration, credentials or records.')
-        return tr('完全共享：同一进程共用缓存、登录身份与额度、配置及插件内业务记录；配置修改同时生效。', 'Full sharing: one runtime shares cache, signed-in identity and quota, configuration and in-plugin records; configuration edits apply to all.')
+        if (isCompatibilityWhitelist(row, mode)) return tr('兼容引入：各实例各自加载插件。同源联接可双向跟随官方设置，不含凭据、权限、端口及业务记录。', 'Compatibility import: each instance loads its own runtime. Linked copies can follow eligible settings, excluding credentials, permissions, ports and user data.')
+        return tr('共享运行服务，可能共用缓存、登录身份与额度。仅明确共用的配置会联动。', 'Share the running service and potentially its cache, identity and quota. Only explicitly shared settings propagate.')
       }
       if (mode === 'scoped') {
         if (isCompatibilityWhitelist(row, mode)) return tr('兼容引入：旧版 scoped 只把插件名写入目标实例白名单，由目标实例自己的进程加载，不复制来源配置；这不是同进程配置隔离。', 'Compatibility import: legacy scoped only adds the plugin name to the target instance allowlist; the target instance loads it in its own runtime. It copies no source configuration and is not same-runtime configuration isolation.')
@@ -393,7 +408,7 @@ function ResourceCenterPanel(props) {
     }
 
     function modeWarningText(row, mode) {
-      if (isCompatibilityWhitelist(row, mode)) return tr('兼容引入警告：插件白名单只把名称写入目标实例，由目标实例自己的进程加载；这不是同进程完全共享或配置隔离，也不会复制来源配置、凭据或业务记录。', 'Compatibility import warning: a plugin allowlist only adds the name to the target instance, which loads it in its own runtime. This is not same-runtime full sharing or isolated configuration, and source configuration, credentials or records are not copied.')
+      if (isCompatibilityWhitelist(row, mode)) return tr('兼容引入：各自运行，同一来源的可共享设置可双向联动；独立副本不跟随。', 'Compatibility import warning: not same-runtime full sharing or isolated configuration. Linked copies may sync eligible settings; independent copies do not.')
       if (mode === 'scoped' && row && !isPoolScopedMcp(row)) return tr('旧版 scoped 未经验证，不能当作同进程分实例档；仅按兼容记录展示。', 'Legacy scoped is unverified and is not the same-runtime per-instance tier; it is shown only as a legacy record.')
       return ''
     }
@@ -450,6 +465,11 @@ function ResourceCenterPanel(props) {
     for (var ss = 0; ss < serverSpaces.length; ss++) addSpace(serverSpaces[ss])
     if (spaceId) addSpace({ id: spaceId, name: spaceId })
 
+    // The selector, impact text and confirmation must distinguish namesakes.
+    const spaceNames=new Map()
+    for(const {name} of spaceMap.values())spaceNames.set(name,(spaceNames.get(name)||0)+1)
+    for(const item of spaceMap.values())if(spaceNames.get(item.name)>1)item.name+=' ('+item.id+')'
+
     var targetOptions = []
     spaceMap.forEach(function (space) { if (space.id !== 'pool' && space.archived !== true) targetOptions.push(space) })
     if (!targetOptions.length) targetOptions.push({ id: 'main', name: tr('主界面', 'Main') })
@@ -473,7 +493,7 @@ function ResourceCenterPanel(props) {
     }
 
     var sourceOptions = [
-      { id: 'all', label: tr('全部来源', 'All sources') },
+      { id: 'all', label: tr('全部实例与公共池', 'All instances and pool') },
       { id: 'pool', label: sourceLabel('pool') },
       { id: 'main', label: sourceLabel('main') },
     ]
@@ -547,16 +567,21 @@ function ResourceCenterPanel(props) {
       if (typeof p.kind !== 'string' && typeof p.version !== 'string' && typeof p.fromVersion !== 'string') return null
       return p
     }
+    const mcpNameCounts=new Map(), connectorCache=new Map()
+    for(const row of rows) if(row.kind==='mcp')mcpNameCounts.set(row.name,(mcpNameCounts.get(row.name)||0)+1)
     function connectorsFor(row) {
+      if(connectorCache.has(row))return connectorCache.get(row)
       var out = []
       var rid = String(row.id)
       for (var i = 0; i < connectors.length; i++) {
         var c = connectors[i]
         if (!c || typeof c !== 'object') continue
         if (typeof c.rowId === 'string' && c.rowId === rid) { out.push(c); continue }
-        if (row.kind === 'mcp' && typeof c.server === 'string' && c.server === row.name &&
+        if (!c.rowId && row.kind === 'mcp' && typeof c.server === 'string' && c.server === row.name &&
+            (c.sourceId || mcpNameCounts.get(row.name)===1) &&
             (c.sourceId === undefined || c.sourceId === null || c.sourceId === srcOf(row))) out.push(c)
       }
+      connectorCache.set(row,out)
       return out
     }
     function versionLabel(value) {
@@ -574,6 +599,7 @@ function ResourceCenterPanel(props) {
       return null
     }
     function preferredModeFor(row, targetId) {
+      if (spaceMap.get(targetId)?.isolationMode === 'isolated') return rowModes(row).includes('independent') ? 'independent' : ''
       var existing = bindingFor(row, targetId)
       if (existing && typeof existing.mode === 'string' && existing.mode) return existing.mode
       var supported = rowModes(row)
@@ -585,7 +611,8 @@ function ResourceCenterPanel(props) {
       var own = srcOf(row)
       return targetOptions.filter(function (t) {
         // The backend rejects binding a non-pool row to its own source space.
-        return own === 'pool' || t.id !== own
+        return (!spaceId || t.id === spaceId) && (own === 'pool' || t.id !== own) &&
+          (t.id !== 'main' || row.kind === 'mcp' || row.kind === 'prompt')
       })
     }
     function defaultTargetFor(row) {
@@ -599,40 +626,97 @@ function ResourceCenterPanel(props) {
       spaces: rows.filter(function (r) { return srcOf(r) !== 'pool' }).length,
     }
     var viewDefs = [
-      ['all', tr('全部资源', 'All resources')],
       ['pool', tr('公共池', 'Public pool')],
+      ['all', tr('全部资源', 'All resources')],
       ['spaces', tr('各实例资源', 'Instance resources')],
     ]
 
     var inView = rows.filter(function (row) {
+      if (inlineMcp) return row.kind === 'mcp' && row.visibility === 'public' && srcOf(row) !== spaceId
       if (view === 'pool') return row.visibility === 'public'
       if (view === 'spaces') return srcOf(row) !== 'pool'
       return true
     })
-    var trimmedQuery = query.trim().toLowerCase()
-    var visibleRows = inView.filter(function (row) {
-      if (sourceFilter !== 'all' && srcOf(row) !== sourceFilter) return false
-      if (kindFilter !== 'all' && row.kind !== kindFilter) return false
-      if (!trimmedQuery) return true
-      var hay = [row.name, row.description, row.id, row.version, row.kind, kindLabel(row.kind), sourceLabel(srcOf(row))].filter(function (v) { return v !== undefined && v !== null }).join(' ').toLowerCase()
-      return hay.indexOf(trimmedQuery) !== -1
-    })
-    var hasFilters = !!trimmedQuery || sourceFilter !== 'all' || kindFilter !== 'all'
+    const searchTerms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const originLabels={official:tr('官方','Official'),community:tr('社区','Community'),local:tr('本地','Local')}
+    const poolKinds=KINDS.map(kind=>({kind,count:inView.filter(row=>row.kind===kind).length}))
+    const activeKind=inlineMcp?'mcp':view==='pool'?(poolBrowseKind||poolKinds.find(item=>item.count)?.kind||'plugin'):kindFilter
+    function dismissRowActions(){
+      setConfirm(null); setEditor(null); chooseFollow(null)
+      if (secretRow) { setSecretRow(null); setSecretKey(''); setSecretVal('') }
+      if (renameDraft) { renameEpoch.current++; renameSet(null) }
+    }
+    function chooseKind(kind){
+      if(view==='pool')setPoolBrowseKind(kind)
+      else setKindFilter(kind)
+      setOriginFilter('all');dismissRowActions()
+    }
+    function originOf(row){
+      if (Object.hasOwn(originLabels,row.originType)) return row.originType
+      if (row.kind==='plugin' && (['official','experimental'].includes(row.pluginGroup)||/^@deepseek-ai\//.test(row.name))) return 'official'
+      return row.pluginGroup==='community' ? 'community' : 'local'
+    }
+    function originLabel(row){
+      return row.pluginGroup==='experimental' ? tr('官方 · 实验性','Official · Experimental') : originLabels[originOf(row)]
+    }
+    // Filter only the catalog returned to this viewer. Never infer bindings from
+    // a provider, or treat a disabled resource / missing report as a live fault.
+    const boundIds=new Set()
+    for(const row of rows) for(const b of bindingsOf(row)) if(b.spaceId) boundIds.add(String(b.spaceId))
+    if(attachedTo) boundIds.add(attachedTo) // keep a now-empty selection visible after unbind
+    const statusLabels={all:tr('全部状态','All states'),enabled:tr('已启用','Enabled'),disabled:tr('已停用','Disabled'),
+      bound:tr('有接入','Attached'),unbound:tr('无可见接入','No visible attachments'),pending:tr('待生效','Pending switch'),
+      attention:tr('需关注','Needs attention')}
+    const statusCounts=Object.fromEntries(Object.keys(statusLabels).map(key=>[key,0]))
+    const originCounts={all:0,official:0,community:0,local:0}
+    const visibleRows=[]
+    const needsAttention=status=>['bad','warn'].includes(statusInfo(status).tone)
+    for(const row of inView){
+      if(sourceFilter!=='all' && srcOf(row)!==sourceFilter)continue
+      if(activeKind!=='all' && row.kind!==activeKind)continue
+      const bindings=bindingsOf(row)
+      if(attachedTo && !bindings.some(b=>String(b.spaceId)===attachedTo))continue
+      if(searchTerms.length){
+        const hay=[row.name,row.description,row.id,row.version,row.kind,kindLabel(row.kind),originLabel(row),srcOf(row),sourceLabel(srcOf(row)),
+          ...bindings.flatMap(b=>[b.spaceId,targetName(b.spaceId)])].join(' ').toLowerCase()
+        if(!searchTerms.every(term=>hay.includes(term)))continue
+      }
+      const states=['all']
+      if(typeof row.enabled==='boolean')states.push(row.enabled?'enabled':'disabled')
+      if(Array.isArray(row.bindings))states.push(bindings.length?'bound':'unbound')
+      if(pendingOf(row))states.push('pending')
+      if(statusInfo(row.status).tone==='bad' || (row.enabled!==false && needsAttention(row.status)) ||
+        bindings.some(b=>b.enabled!==false && needsAttention(b.status)) ||
+        (row.kind==='mcp' && connectorsFor(row).some(c=>c.notify===true || needsAttention(c.state))))states.push('attention')
+      // Each facet counts after the other filters, not after itself.
+      const origin=originOf(row), originMatches=originFilter==='all'||originFilter===origin
+      if(originMatches)for(const state of states)statusCounts[state]++
+      if(!states.includes(statusFilter))continue
+      originCounts.all++;originCounts[origin]++
+      if(originMatches)visibleRows.push(row)
+    }
+    if(sortMode==='name'){
+      const collator=new Intl.Collator(tr('zh-CN','en'),{numeric:true,sensitivity:'base'})
+      visibleRows.sort((a,b)=>collator.compare(a.name||a.id,b.name||b.id))
+    }else if(sortMode==='bindings')visibleRows.sort((a,b)=>bindingsOf(b).length-bindingsOf(a).length)
+    var hasFilters = searchTerms.length>0 || sourceFilter !== 'all' || (view!=='pool' && kindFilter !== 'all') || originFilter!=='all' || statusFilter!=='all' || !!attachedTo
 
     function clearFilters() {
       if (busy) return
       setQuery('')
+      setOriginFilter('all')
       setSourceFilter('all')
       setKindFilter('all')
-      setEditor(null)
-      setConfirm(null)
+      setStatusFilter('all');setAttachedTo('');setSortMode('default')
+      dismissRowActions()
+      searchField.current?.focus()
     }
 
     function switchView(next) {
       if (busy || next === view) return
       setView(next)
-      setEditor(null)
-      setConfirm(null)
+      setOriginFilter('all')
+      dismissRowActions()
       if (next === 'spaces' && sourceFilter === 'pool') setSourceFilter('all')
     }
 
@@ -657,7 +741,7 @@ function ResourceCenterPanel(props) {
       setConfirm(null)
       setEditor({
         kind: 'edit', id: row.id, rid: rid, targetId: targetId,
-        mode: typeof binding.mode === 'string' ? binding.mode : '',
+        mode: preferredModeFor(row,targetId),
         scopeText: '', scopeError: '',
       })
     }
@@ -666,10 +750,15 @@ function ResourceCenterPanel(props) {
       var existing = bindingFor(row, targetId)
       setEditor(Object.assign({}, editor, {
         targetId: targetId,
-        mode: existing ? (typeof existing.mode === 'string' ? existing.mode : preferredModeFor(row, targetId)) : preferredModeFor(row, targetId),
+        mode: preferredModeFor(row, targetId),
         scopeText: '', scopeError: '',
       }))
       if (confirm) setConfirm(null)
+    }
+
+    function targetWithId(id) {
+      const name=targetName(id)
+      return name===id || name.endsWith(' ('+id+')') ? name : name+' ('+id+')'
     }
 
     function toggleVisibility(row) {
@@ -686,11 +775,12 @@ function ResourceCenterPanel(props) {
       if (busy || lock.current) return
       var next = !(row.enabled === true)
       var payload = { action: 'enable', id: row.id, enabled: next }
+      if (row.kind === 'mcp') return runAction(payload)
       if (next) { return runAction(payload, { done: tr('已启用。', 'Enabled.') }) }
       var list = bindingsOf(row)
       if (list.length) {
         return askConfirm(String(row.id), Object.assign({}, payload, { confirmed: true }),
-          tr('停用“' + row.name + '”？当前有 ' + list.length + ' 个实例接入此资源，停用后它们可能无法继续使用。', 'Disable "' + row.name + '"? ' + list.length + ' instance(s) are attached to this resource and may lose access.'),
+          tr('停用“' + row.name + '”？共享接入会暂停，独立副本不变。', 'Disable "' + row.name + '"? Shared attachments pause; independent copies stay unchanged.'),
           { done: tr('已停用。', 'Disabled.') })
       } else {
         return runAction(payload, { done: tr('已停用。', 'Disabled.') })
@@ -702,6 +792,7 @@ function ResourceCenterPanel(props) {
       var next = !(binding.enabled === true)
       var target = targetName(binding.spaceId)
       var payload = { action: 'enable', id: row.id, targetId: String(binding.spaceId), enabled: next }
+      if (row.kind === 'mcp') return runAction(payload)
       if (next) { return runAction(payload, { done: tr('接入已启用。', 'Attachment enabled.') }) }
       return askConfirm(String(row.id), Object.assign({}, payload, { confirmed: true }),
         tr('停用“' + target + '”对“' + row.name + '”的接入？正在使用该资源的任务可能受影响。', 'Disable "' + row.name + '" for "' + target + '"? Running tasks using this resource may be affected.'),
@@ -729,13 +820,16 @@ function ResourceCenterPanel(props) {
         return runAction({ action: 'source', sourceId: sourceId, enabled: true },
           { done: tr('来源级开关已恢复；单独停用的资源仍需逐个启用。', 'The source-level switch is restored; individually disabled resources still need enabling.') })
       }
+      const fromSource=rows.filter(r=>srcOf(r)===sourceId)
       return askConfirm('source:' + sourceId, { action: 'source', sourceId: sourceId, enabled: false, confirmed: true },
-        tr('停用来源“' + sourceLabel(sourceId) + '”？该来源下的资源会全部离线，相关绑定可能暂停；不会卸载、删除或改写任何资源。', 'Disable source "' + sourceLabel(sourceId) + '"? All resources from this source go offline and related attachments may pause. Nothing is uninstalled, deleted or rewritten.'),
+        tr('停用来源“' + sourceLabel(sourceId) + '”？会停用整个来源，不限于筛选结果。该来源可见资源共 '+fromSource.length+' 项。相关接入及依赖此来源的池内 MCP 可能暂停，不会卸载或删除资源。', 'Disable source "' + sourceLabel(sourceId) + '"? This affects the entire source, not just filtered results. Visible resources: '+fromSource.length+'. Attachments and pool MCP servers that rely on it may pause. Nothing is uninstalled, deleted or rewritten.')+
+        tr(' 独立副本不变。',' Independent copies stay unchanged.'),
         { done: tr('来源已停用。', 'Source disabled.') })
     }
 
     function askUnbind(row, binding) {
       if (busy || lock.current) return
+      if (row.kind === 'mcp') return runAction({action:'unbind',id:row.id,targetId:String(binding.spaceId),mode:binding.mode})
       var target = targetName(binding.spaceId)
       return askConfirm(String(row.id), { action: 'unbind', id: row.id, targetId: String(binding.spaceId), confirmed: true },
         tr('断开“' + target + '”对“' + row.name + '”的接入？该实例将无法继续使用此资源；来源副本与本地数据不会被删除。', 'Disconnect "' + row.name + '" from "' + target + '"? The instance will no longer be able to use this resource. The source copy and local data will not be deleted.'),
@@ -778,13 +872,12 @@ function ResourceCenterPanel(props) {
 
     function modeImpact(mode, row, targetId) {
       var target = targetName(targetId)
-      var others = bindingsOf(row).filter(function (b) { return String(b.spaceId) !== String(targetId) }).length
-      var suffix = others > 0 ? tr(' 目前另有 ' + others + ' 个实例接入此资源。', ' ' + others + ' other instance(s) are already attached to this resource.') : ''
+      var suffix = ''
       if (mode === 'shared') {
         if (isCompatibilityWhitelist(row, mode)) {
-          return tr('影响范围：仅“' + target + '”的目标实例白名单；由该实例自己的进程加载插件，不是同进程完全共享，不复制来源配置、凭据或业务记录。', 'Impact: only the target instance allowlist of "' + target + '"; the target instance loads the plugin in its own runtime. This is not same-runtime full sharing and copies no source configuration, credentials or records.') + suffix
+          return tr('影响范围：“' + target + '”的插件接入。各自运行，同源联接可跟随设置，凭据和业务数据不随设置传播。', 'Impact: the target instance allowlist of "' + target + '". This is not same-runtime full sharing. Linked instances can sync eligible settings, not credentials or user data.') + suffix
         }
-        return tr('影响范围：目标“' + target + '”及所有共享同一进程身份与配置的实例；配置修改对全部使用者同时生效。首次使用共享账号、额度或历史前需确认。', 'Impact: "' + target + '" and every instance sharing this runtime identity and configuration; edits apply to all users at once. Confirm scope before first use of shared accounts, quota or history.') + suffix
+        return tr('“' + target + '”使用共享来源。只有明确共用的配置会联动；共用进程不代表共用全部设置。', '“' + target + '” uses this source. Only explicitly shared settings propagate; sharing a runtime alone does not share every setting.')
       }
       if (mode === 'scoped') {
         if (isCompatibilityWhitelist(row, mode)) {
@@ -854,8 +947,7 @@ function ResourceCenterPanel(props) {
       var allowed = supported.indexOf(editor.mode) !== -1 || !!(existing && existing.mode === editor.mode)
       if (!editor.targetId || !editor.mode || !allowed || row.visibility !== 'public') return
       var compatibility = isCompatibilityWhitelist(row, editor.mode)
-      // Submitting the editor is the explicit confirmation required when the
-      // target is an isolated workspace. Shared mode still gets its own step.
+      if (spaceMap.get(editor.targetId)?.isolationMode === 'isolated' && editor.mode !== 'independent') return
       var payload = { action: 'bind', id: row.id, targetId: String(editor.targetId), mode: editor.mode, confirmed: true }
       if (editor.mode === 'scoped' && isPoolScopedMcp(row)) {
         var scopeResult = parseScopeConfig(editor.scopeText)
@@ -869,8 +961,8 @@ function ResourceCenterPanel(props) {
       var opts = { done: tr('接入已保存。', 'Attachment saved.'), degraded: compatibility }
       if (editor.mode === 'shared' || compatibility) {
         var confirmText = compatibility
-          ? tr('兼容引入：将插件“' + row.name + '”接入“' + targetName(editor.targetId) + '”？只会写入目标实例白名单，由目标实例自己的进程加载，不是同进程完全共享或配置隔离，也不会复制来源配置、凭据或业务记录。', 'Compatibility import: attach plugin "' + row.name + '" to "' + targetName(editor.targetId) + '"? Only the target instance allowlist is updated and the target instance loads it in its own runtime; this is not same-runtime full sharing or isolated configuration, and source configuration, credentials or records are not copied.')
-          : tr('完全共享“' + row.name + '”到“' + targetName(editor.targetId) + '”？将共用进程缓存、登录身份与额度、配置及插件内业务记录，影响所有共享此配置的实例；配置修改会同时生效。', 'Fully share "' + row.name + '" with "' + targetName(editor.targetId) + '"? This shares the runtime cache, signed-in identity and quota, configuration and in-plugin records with every instance using this configuration; edits apply to all of them.')
+          ? tr('兼容引入：将插件“' + row.name + '”接入“' + targetName(editor.targetId) + '”？各自运行。共享联接的后续可共享设置会双向传播，可按插件退出。', 'Compatibility import: attach plugin "' + row.name + '" to "' + targetName(editor.targetId) + '"? This is not same-runtime full sharing or isolated configuration. Subsequent eligible settings edits sync both ways on shared links unless opted out.')
+          : tr('将“' + row.name + '”接入“' + targetName(editor.targetId) + '”？可能使用来源账号和额度，仅明确共用的配置会联动。', 'Attach "' + row.name + '" to "' + targetName(editor.targetId) + '"? The provider account and quota may be shared. Only explicitly shared settings propagate.')
         return askConfirm(String(row.id), payload, confirmText, opts)
       } else {
         return runAction(payload, opts)
@@ -911,6 +1003,9 @@ function ResourceCenterPanel(props) {
       return /^https?:\/\/\S+$/i.test(String(value || ''))
     }
 
+    function validMcpName(name) {
+      return /^[A-Za-z0-9_-]{1,32}$/.test(name) && !name.includes('__') && !name.endsWith('_') && name !== 'prototype' && !Object.prototype.hasOwnProperty.call(Object.prototype,name)
+    }
     function submitAdd() {
       if (!isHall() || busy || lock.current) return
       var name = addDraft.name.trim()
@@ -918,6 +1013,7 @@ function ResourceCenterPanel(props) {
       var description = addDraft.description.trim()
       var transport = addDraft.transport === 'url' ? 'url' : 'stdio'
       if (!name) { setAddError(tr('请填写资源名称。', 'Enter a resource name.')); return }
+      if (!validMcpName(name)) { setAddError(tr('连接器名称限 1–32 位字母、数字、短横线和下划线，不可含双下划线或以下划线结尾，请避开保留名称。','Use 1–32 letters, digits, hyphens or underscores. Avoid reserved names, double or trailing underscores.')); return }
       if (!version) { setAddError(tr('请填写版本号。', 'Enter a version.')); return }
       var mcpConfig
       if (transport === 'url') {
@@ -938,7 +1034,7 @@ function ResourceCenterPanel(props) {
       if (description) resource.description = description
       var scopedRequested = addDraft.scopedProtocol === true
       if (scopedRequested) resource.scopedProtocol = true
-      var payload = { action: 'publish', resource: resource }
+      var payload = { action: 'publish', resource: resource, confirmed: addDraft.ack === true }
       var done = visibility === 'public'
         ? tr('MCP 连接器已发布到公共池。', 'MCP server published to the public pool.')
         : tr('MCP 连接器已添加到资源中心。', 'MCP server added to the Resource Center.')
@@ -971,7 +1067,298 @@ function ResourceCenterPanel(props) {
       return h('span', props, text)
     }
 
+    // BEGIN managed pool controls
+    var renameState = React.useState(null), renameDraft = renameState[0], renameSet = renameState[1]
+    var renameEpoch = React.useRef(0)
+    React.useEffect(function () { renameEpoch.current++; renameSet(null) }, [spaceId])
+
+    function renameEdit(patch) {
+      renameEpoch.current++
+      renameSet(function (previous) { return previous && Object.assign({}, previous, patch, { preview: null, error: '' }) })
+    }
+
+    async function renameRequest(payload) {
+      if (!isHall() || lock.current || poolBusy) return
+      lock.current = true
+      var epoch = ++renameEpoch.current
+      setBusy('rename-' + payload.action)
+      setFeedback(null)
+      try {
+        var result = await requestRef.current('/mcp-rename', payload)
+        if (!alive.current || epoch !== renameEpoch.current) return
+        if (!result || !result.ok) {
+          var parts = String(result && result.error || '').split(' / ')
+          throw new Error(parts.length === 2 ? tr(parts[0], parts[1]) : tr('操作失败，请刷新后重试。', 'Refresh the list and try again.'))
+        }
+        if (payload.action === 'inspect') {
+          renameSet({ info: result, newName: result.name, candidateId: '', replacement: '' })
+        } else if (payload.action === 'preview') {
+          renameSet(Object.assign({}, renameDraft, { preview: result, error: '' }))
+        } else {
+          renameSet(null)
+          setFeedback({ kind: 'status', text: tr('已保留接入并更新 MCP：', 'Updated MCP and retained attachments: ') + result.newName, needsReload: result.needsReload })
+          await load({ quiet: true })
+          if (typeof onChangedRef.current === 'function') onChangedRef.current(result)
+        }
+      } catch (e) {
+        if (alive.current && epoch === renameEpoch.current) {
+          var message = errorText(e, tr('请求失败，请重试。', 'Request failed. Try again.'))
+          if (payload.action === 'inspect' || !renameDraft) setFeedback({ kind: 'error', text: message })
+          else renameSet(Object.assign({}, renameDraft, { preview: null, error: message }))
+        }
+      } finally {
+        lock.current = false
+        if (alive.current) setBusy('')
+      }
+    }
+
+    function renderRenameAction(row) {
+      if (!isHall() || row.kind !== 'mcp') return null
+      var label = srcOf(row) === 'pool' ? tr('更名 / 更新', 'Rename / update') : tr('找回旧接入', 'Recover attachments')
+      return rowButton('mcp-rename', label, row.id, null, function () {
+        if (poolBusy || lock.current) return
+        setEditor(null); setConfirm(null); setPoolOpen(false); setAdding(false); renameSet(null)
+        return renameRequest({ action: 'inspect', id: row.id })
+      })
+    }
+
+    function renderRenamePanel() {
+      if (!isHall()) return null
+      if (busy === 'rename-inspect') return h('p', { role: 'status' }, tr('正在核对 MCP 来源…', 'Checking MCP sources…'))
+      if (!renameDraft) return null
+      var d = renameDraft, info = d.info, preview = d.preview, disabled = !!(busy || poolBusy)
+      var source = info.type === 'source', reference = info.type === 'reference'
+      var changed = source ? !!d.candidateId : !!(d.newName.trim() && (d.newName.trim() !== info.name || d.candidateId || d.replacement.trim()))
+      function previewChange() {
+        var body = { action: 'preview', id: info.id }
+        if (!source) body.newName = d.newName.trim()
+        if (d.candidateId) body.candidateId = d.candidateId
+        if (info.edit === 'args' && d.replacement.trim()) {
+          try { body.args = JSON.parse(d.replacement); if (!Array.isArray(body.args)) throw new Error() }
+          catch { renameSet(Object.assign({}, d, { error: tr('请使用 JSON 数组，例如 ["server.js", "--stdio"]。', 'Enter a JSON array such as ["server.js", "--stdio"].') })); return }
+        }
+        if (info.edit === 'url' && d.replacement.trim()) body.url = d.replacement.trim()
+        return renameRequest(body)
+      }
+      function matchLabel(match) {
+        return match === 'exact' ? tr('端点一致', 'Same endpoint') : match === 'similar' ? tr('配置相近，需核对', 'Similar; review') : tr('旧记录无指纹，需核对', 'Legacy; unverified')
+      }
+      return h('section', { className: 'rc-form', 'data-rc-rename': info.id, 'aria-busy': disabled },
+        h('h3', null, (source ? tr('找回旧接入：', 'Recover attachments: ') : tr('更名 / 更新 MCP：', 'Rename / update MCP: ')) + info.name),
+        h('p', { className: 'rc-note' }, source
+          ? tr('选择改名前的记录。仅迁移已有接入和对应工具组，不改写官方配置。', 'Choose the previous record. Only existing attachments and their tool groups move; official definitions stay intact.')
+          : tr('池 ID 和接入保持不变。更换端点不迁移凭据。', 'The pool ID and attachments stay unchanged. Credentials never move to another endpoint.')),
+        reference ? h('p', { className: 'rc-note' }, tr('原来源：', 'Previous source: ') + info.source + ' / ' + info.previous) : null,
+        h('div', { className: 'rc-form-grid' },
+          (source || reference) && info.candidates.length ? h('label', { className: 'rc-field' },
+            h('span', null, source ? tr('旧接入（必选）', 'Previous attachment (required)') : tr('更新来源（可选）', 'Update source (optional)')),
+            h('select', { className: 'dshws-select', autoFocus: true, disabled: disabled, 'data-rc-rename-field': 'candidate', value: d.candidateId,
+              onChange: function (e) { renameEdit({ candidateId: e.target.value }) } },
+              h('option', { value: '' }, source ? tr('请选择旧名称', 'Choose previous name') : tr('保留原引用', 'Keep current reference')),
+              info.candidates.map(function (c) { return h('option', { key: c.id, value: c.id }, c.name + ' · ' + matchLabel(c.match)) }))) : null,
+          !source ? h('label', { className: 'rc-field' }, h('span', null, tr('池内名称（必填）', 'Pool name (required)')),
+            h('input', { type: 'text', className: 'dshws-input', autoFocus: !reference || !info.candidates.length, 'data-rc-rename-field': 'name', disabled: disabled, value: d.newName,
+              onChange: function (e) { renameEdit({ newName: e.target.value }) } })) : null,
+          info.edit ? h('label', { className: 'rc-field' }, h('span', null, info.edit === 'args' ? tr('替换参数（JSON 数组，可选）', 'Replace arguments (JSON array, optional)') : tr('同站新地址（可选）', 'New URL on same origin (optional)')),
+            h('input', { type: info.edit === 'args' ? 'text' : 'url', className: 'dshws-input', autoComplete: 'off', 'data-rc-rename-field': 'replacement', disabled: disabled, value: d.replacement,
+              onChange: function (e) { renameEdit({ replacement: e.target.value }) } }),
+            h('span', null, tr('留空不变。请勿填写密钥。', 'Leave blank to keep current settings. Do not enter secrets.'))) : null),
+        (source || reference) && !info.candidates.length ? h('p', { className: 'rc-warn' }, tr('未找到可沿用的记录，请检查来源、公开和启用状态。', 'No candidate found. Check the source, visibility and enablement.')) : null,
+        info.candidates.length > 1 ? h('p', { className: 'rc-warn' }, tr('有多个候选，请核对名称后选择，不会自动合并。', 'Multiple candidates. Check the name before choosing; nothing is merged automatically.')) : null,
+        preview ? h('div', { className: 'rc-impact', role: 'status' },
+          h('strong', null, preview.oldName + ' → ' + preview.newName),
+          preview.candidate ? h('span', null, preview.candidate + ' · ' + matchLabel(preview.match)) : null,
+          h('span', null, tr('工具组变更：', 'Tool groups changed: ') + preview.groups)) : null,
+        d.error ? h('p', { role: 'alert', className: 'dshws-next-error' }, d.error) : null,
+        h('div', { className: 'rc-actions' },
+          changed ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', disabled: disabled,
+            'data-rc-action': preview ? 'rename-apply' : 'rename-preview',
+            onClick: preview ? function () { return renameRequest({ action: 'apply', id: info.id, token: preview.token, confirmed: true }) } : previewChange },
+          busy === 'rename-apply' ? tr('正在保存…', 'Saving…') : busy === 'rename-preview' ? tr('正在核对…', 'Checking…') : preview ? tr('确认更新', 'Confirm update') : tr('预览变更', 'Preview changes')) : null,
+          h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', disabled: disabled, onClick: function () { renameEpoch.current++; renameSet(null) } }, tr('取消', 'Cancel'))))
+    }
+    // Source + package + version always stay together, including at confirmation.
+    var updOpenState = React.useState(false), updOpen = updOpenState[0], updSetOpen = updOpenState[1]
+    const [updFilter,setUpdFilter]=React.useState('all'),[updSource,setUpdSource]=React.useState('all')
+    const [categories,setCategories]=React.useState(null)
+    var updItemsState = React.useState(null), updItems = updItemsState[0], updSetItems = updItemsState[1]
+    var updWorkState = React.useState(''), updWork = updWorkState[0], updSetWork = updWorkState[1]
+    var updAskState = React.useState(null), updAsk = updAskState[0], updSetAsk = updAskState[1]
+    var updNoteState = React.useState(null), updNote = updNoteState[0], updSetNote = updNoteState[1]
+    var updRequest = React.useRef(0)
+    React.useEffect(function () {
+      updRequest.current++
+      setCategories(null)
+      updSetAsk(null); updSetOpen(false); updSetItems(null); updSetNote(null); updSetWork('')
+    }, [spaceId])
+
+    function updMessage(value) {
+      var parts = typeof value === 'string' ? value.split(' / ') : []
+      return parts.length === 2 ? tr(parts[0], parts[1]) : tr('请求失败，请刷新状态后重试。', 'Request failed. Refresh status and try again.')
+    }
+    async function updRun(body) {
+      if (!isHall() || lock.current || updWork) return
+      lock.current = true
+      var seq = ++updRequest.current
+      updSetWork(body.action); updSetNote(null); updSetAsk(null)
+      try {
+        var result = await requestRef.current('/pool-updates', body)
+        if (!alive.current || seq !== updRequest.current) return
+        if (result && Array.isArray(result.items)) updSetItems(result.items)
+        if (result?.categories) setCategories(result.categories)
+        if (!result || result.ok !== true || !Array.isArray(result.items)) {
+          updSetNote({ error: true, text: updMessage(result && result.error) }); return
+        }
+        var row = result.items.find(function (r) { return r.id === body.id })
+        var errors = result.items.filter(function (r) { return r.error }).length
+        if (body.action === 'category-update' || body.action === 'category-auto') {
+          const batch = result.result
+          if (batch?.failed) updSetNote({error:true,text:tr('已更改 '+batch.changed+'，跳过 '+batch.skipped+'，失败 '+batch.failed+'。','Changed '+batch.changed+', skipped '+batch.skipped+', failed '+batch.failed+'.')})
+          if (body.action === 'category-update') await load({quiet:true})
+        } else if (body.action === 'check') {
+          updSetNote({ error: !!errors, text: errors ? tr('检查完成，列表中有失败项，请逐项重试。', 'Check finished with errors. Retry the affected items below.') : tr('检查完成。', 'Check complete.') })
+        } else if (body.action === 'auto') {
+          updSetNote({ text: body.enabled ? tr('已保存自动更新设置。', 'Automatic updates enabled.') : tr('已关闭自动更新。', 'Automatic updates disabled.') })
+        } else if (body.action === 'cancel') {
+          updSetNote({ text: tr('已取消排队。', 'Queued update cancelled.') })
+        } else if (body.action === 'update') {
+          if (row && (row.pending || row.queued)) updSetNote({ text: tr('已排队，等待安全切换。','Queued for a safe switch.') })
+          if (typeof onChangedRef.current === 'function') onChangedRef.current(result)
+          await load({ quiet: true })
+        } else if (result.running) updSetNote({ text: tr('后台正在更新，稍后刷新状态。', 'Background updates are running. Refresh status later.') })
+      } catch (e) {
+        if (alive.current && seq === updRequest.current) updSetNote({ error: true, text: updMessage(e && e.message) })
+      } finally {
+        lock.current = false
+        if (alive.current && seq === updRequest.current) updSetWork('')
+      }
+    }
+    function updButton(action, text, click, item, primary, disabled) {
+      return h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm' + (primary ? ' dshws-btn-primary' : ''),
+        'data-rc-action': 'updates-' + action, 'data-rc-id': item ? item.id : undefined,
+        'aria-expanded': action === 'open' ? updOpen : undefined,
+        'aria-pressed': action === 'auto' || action === 'category-auto' ? !!item.auto : undefined,
+        disabled: !!(busy || updWork || disabled), onClick: click }, text)
+    }
+    function updRow(item) {
+      var place = item.sourceId === 'main' ? tr('主界面', 'Main app') : tr('公共池', 'Pool')
+      var body = { id: item.id, stamp: item.stamp, proof: item.proof, version: item.latest }
+      var waiting = item.queued || item.pending
+      var asking = updAsk && updAsk.id === item.id
+      var status = !item.stamp ? tr('本地、开发联接或来源未验证，不在线更新', 'Local, linked or unverified source; not updated online') :
+        item.pending ? tr('资源池等待切换至 ', 'Pool switch pending: ') + item.pending :
+        item.queued ? tr('主界面排队中，等待空闲', 'Main app queued until idle') :
+        item.error ? updMessage(item.error) : item.available ? tr('可更新', 'Update available') :
+        item.applied ? tr('已写入磁盘', 'Installed on disk') :
+        item.latest ? (item.current === item.latest ? tr('已是最新版', 'Up to date') : tr('本地版本不低于 latest', 'Not older than latest')) : tr('未检查', 'Not checked')
+      return h('div', { key: item.id, className: 'rc-group rc-update-row', 'data-update-row': item.id },
+        h('div', { className: 'rc-version' },
+          h('div', { className: 'rc-version-info', style: { overflowWrap: 'anywhere' } },
+            h('strong', null, place+' · '+kindLabel(item.kind||'plugin')), h('span', null, item.name),
+            h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, (item.current || '—') + (item.available ? ' → ' + item.latest : '')),
+            h('span', { className: item.error ? 'rc-warn' : undefined }, status),
+            item.checkedAt ? h('time', { className: 'rc-note' }, new Date(item.checkedAt).toLocaleString(tr('zh-CN', 'en-US'), { hour12: false })) : null,
+            item.backupId ? h('span', { className: 'rc-note' }, tr('备份 ', 'Backup ') + item.backupId) : null),
+          item.stamp ? h('div', { className: 'rc-actions' },
+            updButton('check', tr('检查', 'Check'), function () { updRun(Object.assign({}, body, { action: 'check' })) }, item, false, waiting),
+            item.available && !waiting ? updButton('apply', tr('更新', 'Update'), function () { updSetAsk(Object.assign({}, body, { action: 'update' })) }, item, true) : null,
+            item.queued ? updButton('cancel', tr('取消排队', 'Cancel queue'), function () { updSetAsk(Object.assign({}, body, { action: 'cancel' })) }, item) : null,
+            item.auto || (!waiting && item.proof) ? updButton('auto', item.auto ? tr('自动更新：开', 'Auto-update: on') : tr('自动更新：关', 'Auto-update: off'), function () {
+              updSetAsk(Object.assign({}, body, { action: 'auto', enabled: !item.auto }))
+            }, item) : null) : null),
+        asking ? h('div', { className: 'rc-confirm', role: 'group' },
+          h('strong', null, place + ' · ' + item.name + ' ' + (item.current || '') + (updAsk.action === 'update' ? ' → ' + item.latest : '')),
+          h('p', null, updAsk.action === 'auto' ? (updAsk.enabled ?
+            tr('允许后台检查此来源并自动安装更新？', 'Check this source in the background and install updates automatically?') :
+            tr('关闭此项自动更新？已交给资源池的版本切换需在版本记录中单独取消。', 'Disable automatic updates? Cancel any pending pool switch separately in version history.')) :
+            updAsk.action === 'cancel' ? tr('取消排队？如为自动排队，同时关闭该项自动更新。', 'Cancel this queue? Automatically queued updates will also be switched off.') :
+            tr('仅更新此来源，保留旧版。忙时排队，不会自动重启。', 'Update this source only and keep the previous release. Queue if busy; never restart automatically.')),
+          h('div', { className: 'rc-actions' },
+            updButton('confirm', tr('确认', 'Confirm'), function () { updRun(Object.assign({}, updAsk, { confirmed: true })) }, item, true),
+            updButton('dismiss', tr('返回', 'Back'), function () { updSetAsk(null) }, item))) : null)
+    }
+    function renderUpdatesPanel() {
+      if (!isHall()) return null
+      const items=(updItems||[]).filter(i=>updSource==='all'||i.sourceId===updSource)
+      const filters=[['all',tr('全部','All'),()=>true],['available',tr('可更新','Available'),i=>i.available&&!i.pending&&!i.queued&&!i.error],
+        ['queued',tr('排队中','Queued'),i=>i.pending||i.queued],['error',tr('异常','Errors'),i=>i.error],['auto',tr('自动更新','Automatic'),i=>i.auto],
+        ['unchecked',tr('未检查','Not checked'),i=>i.stamp&&!i.latest&&!i.error&&!i.pending&&!i.queued]]
+      const filtered=items.filter(filters.find(f=>f[0]===updFilter)[2])
+      return h('section', { className: 'rc-group rc-updates', 'data-rc-updates': true },
+        h('div', { className: 'rc-toolbar' },
+          updButton('open', updOpen ? tr('收起资源更新', 'Hide resource updates') : tr('资源更新', 'Resource updates'), function () {
+            updSetOpen(!updOpen); updSetAsk(null)
+            if (!updOpen) updRun({ action: 'list' })
+          }),
+          updOpen ? updButton('check-all', tr('检查全部更新', 'Check all updates'), function () { updRun({ action: 'check' }) }, null, true) : null,
+          updOpen ? updButton('refresh', tr('刷新状态', 'Refresh status'), function () { updRun({ action: 'list' }) }) : null),
+        updOpen ? h('div', { className: 'rc-group rc-update-items', 'aria-busy': !!updWork },
+          view === 'pool' && h('p', { className: 'rc-note' }, tr('分类操作只改共享来源，不改独立副本。自动更新默认关闭，整类开关覆盖该类已有选择，之后可再单独调整。手动更新不受开关或下方筛选限制。', 'Category actions apply to shared sources only. Automatic updates start off. A category switch replaces individual choices, which you can adjust again. Manual updates ignore these switches and list filters.')),
+          view === 'pool' && ['plugin','mcp','skill'].map(kind=>{
+            const label=kindLabel(kind), auto=categories?.[kind]===true, unavailable=typeof categories?.[kind]!=='boolean'
+            return h('div',{key:kind,className:'rc-update-class','data-update-kind':kind},h('strong',null,label),
+              updButton('category-auto',label+tr('自动更新：',' auto: ')+(unavailable?'—':auto?tr('开','On'):tr('关','Off')),
+                ()=>updRun({action:'category-auto',kind,enabled:!auto,confirmed:true}),{id:kind,auto},false,unavailable),
+              updButton('category-update',tr('一键更新全部','Update all ')+label,
+                ()=>updRun({action:'category-update',kind,confirmed:true}),{id:kind},false,unavailable))
+          }),
+          updWork ? h('div', { role: 'status' }, updWork === 'check' ? tr('正在检查版本…', 'Checking versions…') : updWork === 'update' ? tr('正在校验并更新…', 'Verifying and updating…') : tr('正在读取或保存状态…', 'Reading or saving status…')) : null,
+          updNote ? h('div', { className: updNote.error ? 'rc-warn' : 'rc-impact', role: updNote.error ? 'alert' : 'status' }, updNote.text) : null,
+          updItems && !updItems.length ? h('div', { className: 'rc-empty' }, tr('尚无可检查的资源。', 'No resources to check yet.')) : null,
+          !!updItems?.length&&h('div',{className:'rc-actions'},
+            h('select',{className:'dshws-select','aria-label':tr('更新来源','Update source'),'data-update-source':true,value:updSource,onChange:e=>{updSetAsk(null);setUpdSource(e.target.value)}},
+              h('option',{value:'all'},tr('全部来源','All sources')),h('option',{value:'main'},tr('主界面','Main app')),h('option',{value:'pool'},tr('公共池','Pool'))),
+            h('select',{className:'dshws-select','aria-label':tr('更新状态','Update status'),'data-update-filter':true,value:updFilter,onChange:e=>{updSetAsk(null);setUpdFilter(e.target.value)}},
+              filters.map(([key,label,match])=>h('option',{key,value:key},label+' ('+items.filter(match).length+')')))),
+          !!updItems?.length&&!filtered.length&&h('div',{className:'rc-note'},tr('没有符合条件的更新项。','No matching updates.')),
+          filtered.map(updRow)) : null)
+    }
+    // END managed pool controls
+    function rowResult(id) {
+      if(actionRow!==String(id) || !['test','reconnect','enable'].includes(actionTarget)) return null
+      const pending=busy===actionTarget
+      if(!feedback && !pending)return null
+      return h('div',{'data-rc-result':String(id),role:feedback?.kind==='error'?'alert':'status',className:feedback?.kind==='error'?'dshws-next-error':'dshws-next-notice'},
+        pending?(actionTarget==='reconnect'?tr('正在重连，请稍候…','Reconnecting…'):tr('正在处理…','Working…')):feedback.text,
+        '')
+    }
+    function followLabel(mode){
+      return mode==='pool'?tr('跟随公共池','Follow pool'):mode==='main'?tr('跟随主界面','Follow Main'):tr('本地独立','Local only')
+    }
+    async function applyFollow(choice){
+      if(lock.current || !isHall() || !following?.revision)return
+      lock.current=true;setBusy('follow');showFollowMessage(null);setActionRow('')
+      try {
+        const response=await requestRef.current('/resource-follow',{...choice,confirmed:true,revision:following.revision})
+        if(!alive.current)return
+        if(!response?.ok)throw Error(response?.error||tr('配置已变化，请刷新。','Settings changed. Refresh first.'))
+        setFollowing(response);chooseFollow(null)
+        showFollowMessage({id:choice.id,text:tr('已保存。','Saved.')})
+      } catch(e){if(alive.current)showFollowMessage({id:choice.id,error:true,text:e.message})}
+      finally {lock.current=false;if(alive.current)setBusy('')}
+    }
+    function renderFollow(row){
+      if(row.kind!=='plugin' || !Array.isArray(following?.rows))return null
+      const items=following.rows.filter(v=>v.id===row.id)
+      if(!items.length)return null
+      const choice=followChoice?.id===row.id?followChoice:null
+      const conflict=items.find(v=>v.status==='conflict')
+      const button=(label,action,key)=>h('button',{key,type:'button',className:'dshws-btn dshws-btn-sm',disabled:!!busy,onClick:action},label)
+      return h('div',{'data-follow-id':row.id,className:'rc-group'},
+        h('strong',null,tr('插件设置来源','Plugin settings source')),
+        items.map(v=>h('div',{key:v.targetId,className:'rc-actions'},h('span',null,targetName(v.targetId)),
+          pill(followLabel(v.mode),v.mode==='local'?'muted':'accent','config-source'),
+          v.status==='blocked'?h('span',{className:'rc-note'},tr('独立、停用、受保护或无法核实挂载','Separate, disabled, protected or unverified mount')):null,
+          isHall() && v.choices.filter(m=>m!==v.mode).map(mode=>button(followLabel(mode),()=>chooseFollow({id:row.id,action:'set',mode,targetId:v.targetId}),mode)))),
+        conflict && h('div',{className:'rc-warn',role:'status'},tr('差异字段未同步。可在大厅选择一方的全部可共享设置：','Conflicting fields not synced. Choose a source for all eligible settings in the Hall:'),
+          isHall() && conflict.conflictIds.map(targetId=>button(targetName(targetId),()=>chooseFollow({id:row.id,action:'resolve',targetId}),targetId))),
+        choice && h('div',{className:'rc-confirm'},h('strong',null,targetName(choice.targetId)+' · '+(choice.action==='resolve'?tr('采用此实例的设置','Use settings from this instance'):followLabel(choice.mode))),
+          h('p',null,choice.mode==='local'?tr('保留现有设置，以后独立修改。','Keep the current settings and stop following.'):tr('将同步同一来源的可共享字段，后续修改会双向传播。凭据、端口、权限和业务数据不参与。','Eligible fields will sync both ways within this source. Credentials, ports, permissions and plugin data stay separate.')),
+          button(tr('确认','Confirm'),()=>applyFollow(choice)),button(tr('取消','Cancel'),()=>chooseFollow(null))),
+        followMessage?.id===row.id && h('span',{role:followMessage.error?'alert':'status'},followMessage.text))
+    }
     function rowButton(action, text, id, target, extra, variant) {
+      if((action==='reconnect'||action==='connector-reconnect') && busy==='reconnect' && actionRow===String(id))text=tr('重连中…','Reconnecting…')
       var props = {
         type: 'button',
         className: 'dshws-btn dshws-btn-sm' + (variant === 'primary' ? ' dshws-btn-primary' : '') + (variant === 'danger' ? ' dshws-btn-danger' : ''),
@@ -989,7 +1376,8 @@ function ResourceCenterPanel(props) {
       var editing = editor.kind === 'edit'
       var targets = targetsFor(row)
       if (editing && editor.targetId && !targets.some(function (t) { return t.id === String(editor.targetId) })) targets.push({ id: String(editor.targetId), name: targetName(editor.targetId) })
-      var isAllowed = supported.indexOf(editor.mode) !== -1 || !!(existing && existing.mode === editor.mode)
+      const isolated = spaceMap.get(editor.targetId)?.isolationMode === 'isolated'
+      var isAllowed = (!isolated || editor.mode === 'independent') && (supported.indexOf(editor.mode) !== -1 || !!(existing && existing.mode === editor.mode))
       var isPublic = row.visibility === 'public'
       var warning = modeWarningText(row, editor.mode)
       var showScope = isPoolScopedMcp(row) && editor.mode === 'scoped'
@@ -1001,9 +1389,9 @@ function ResourceCenterPanel(props) {
             h('select', { className: 'dshws-select', 'data-rc-editor-target': rid, value: String(editor.targetId || ''), disabled: !!busy || editing, 'aria-label': tr('目标实例', 'Target instance'), onChange: function (e) { changeEditorTarget(row, e.target.value) } },
               targets.map(function (t) { return h('option', { key: t.id, value: t.id }, t.name + (t.id === spaceId ? ' · ' + tr('当前空间', 'This workspace') : '')) })))),
         h('fieldset', { className: 'rc-mode-field' },
-          h('legend', null, tr('共享档位', 'Sharing mode')),
+          h('legend', null, isolated ? tr('隔离空间仅支持独立副本','Isolated workspaces require independent copies') : tr('共享档位', 'Sharing mode')),
           h('div', { className: 'rc-mode-list' },
-            MODES.map(function (m) {
+            MODES.filter(m => !isolated || m === 'independent').map(function (m) {
               var supportedMode = supported.indexOf(m) !== -1
               var keepExisting = !!(existing && existing.mode === m)
               var allowed = supportedMode || keepExisting
@@ -1037,7 +1425,7 @@ function ResourceCenterPanel(props) {
     }
 
     function renderEditorSection(row, rid) {
-      var list = bindingsOf(row)
+      var list = bindingsOf(row).filter(b=>!spaceId || b.spaceId === spaceId)
       var supported = rowModes(row)
       var existing = editor && String(editor.id) === rid ? bindingFor(row, editor.targetId) : null
       return h(React.Fragment, null,
@@ -1058,8 +1446,8 @@ function ResourceCenterPanel(props) {
               h('div', { className: 'rc-actions' },
                 rowButton('edit-binding', tr('编辑', 'Edit'), row.id, targetId, function () { openEdit(row, b) }),
                 srcOf(row) !== 'pool' ? rowButton('sync', tr('同步配置', 'Sync config'), row.id, targetId, function () { return guideSync(row, b) }) : null,
-                rowButton('binding-enable', b.enabled === true ? tr('停用', 'Disable') : tr('启用', 'Enable'), row.id, targetId, function () { return toggleBindingEnabled(row, b) }),
-                rowButton('unbind', tr('断开', 'Disconnect'), row.id, targetId, function () { return askUnbind(row, b) }, 'danger')))
+                rowButton('binding-enable', b.enabled === true ? tr('停用'+targetName(targetId)+'的接入', 'Disable for '+targetName(targetId)) : tr('启用'+targetName(targetId)+'的接入', 'Enable for '+targetName(targetId)), row.id, targetId, function () { return toggleBindingEnabled(row, b) }),
+                rowButton('unbind', tr('仅解除'+targetName(targetId)+'接入', 'Detach only '+targetName(targetId)), row.id, targetId, function () { return askUnbind(row, b) }, 'danger')))
           })),
         list.length === 0 && h('p', { className: 'dshws-next-muted', 'data-rc-bindings-empty': rid }, tr('尚未接入任何实例。', 'Not attached to any instance.')),
         renderEditor(row, rid, supported, existing),
@@ -1148,10 +1536,13 @@ function ResourceCenterPanel(props) {
 
     function renderConnectors() {
       if (!loaded || !connectors.length) return null
+      const matched=hasFilters||view==='pool'?new Set(visibleRows.filter(r=>r.kind==='mcp').flatMap(connectorsFor)):null
+      const shown=matched?connectors.filter(c=>matched.has(c)):connectors
+      if (!shown.length) return null
       return h('section', { className: 'rc-connectors', 'data-rc-connectors': true, 'aria-label': tr('真实连接状态', 'Live connector status') },
-        h('h3', null, tr('真实连接状态（' + connectors.length + '）', 'Live connector status (' + connectors.length + ')')),
+        h('h3', null, tr('真实连接状态（' + shown.length + '）', 'Live connector status (' + shown.length + ')')),
         h('p', { className: 'rc-note' }, tr('来自实际服务报告的连接器状态，与是否启用、开放或已接入无关；离线时不会自动重载宿主，可按需手动重连。', 'Reported by the live service, separate from enabled, public or attached state. Offline connectors never reload a host automatically; reconnect manually when needed.')),
-        connectors.map(function (c, index) {
+        shown.map(function (c, index) {
           var server = typeof c.server === 'string' && c.server ? c.server : '?'
           var cst = statusInfo(c.state)
           var host = typeof c.host === 'string' && c.host ? c.host : ''
@@ -1173,6 +1564,7 @@ function ResourceCenterPanel(props) {
               rowId ? h('span', null, 'ID ', h('code', null, rowId)) : null,
               code ? h('span', { 'data-rc-role': 'connector-code' }, tr('代码：', 'Code: ') + code) : null),
             reason ? h('p', { className: 'rc-desc', 'data-rc-role': 'connector-reason' }, reason) : null,
+            rowId ? rowResult(rowId) : null,
             canReconnect ? h('div', { className: 'rc-actions' },
               rowButton('connector-reconnect', tr('手动重连', 'Reconnect'), rowId, null, function () {
                 return runAction({ action: 'reconnect', id: rowId }, { done: tr('重连请求已提交。', 'Reconnect requested.') })
@@ -1180,6 +1572,26 @@ function ResourceCenterPanel(props) {
         }))
     }
 
+    function removalLabel(row) {
+      const control = row.mcpControl
+      return control?.sourceId === 'pool'
+        ? tr('全部解除并卸载池内安装（含配置和本地授权）','Detach all and uninstall pool copy, configuration and local authorization')
+        : tr('全部解除并删除'+sourceLabel(control?.sourceId || srcOf(row))+'原始连接','Detach all and delete original connector in '+sourceLabel(control?.sourceId || srcOf(row)))
+    }
+    function mcpCommands(row) {
+      const c = row.mcpControl
+      if (!isHall() && !c?.canStop) return null
+      const reason = !c?.originId ? tr('无法核对来源，请刷新。','Cannot verify source. Refresh first.') :
+        !c.canStop ? tr('缺少停止共享服务的权限。','Permission to stop the service is missing.') :
+        !c.canDelete ? (c.sourceId==='pool'?tr('缺少卸载池内安装的权限。','Permission to uninstall the pool copy is missing.'):tr('缺少删除原始连接的权限。','Permission to delete the original connector is missing.')) : ''
+      const contents = h('div',{className:'rc-actions rc-mcp-global'},
+        h('button',{type:'button',className:'dshws-btn dshws-btn-sm','data-rc-action':'row-enable','data-rc-id':row.id,disabled:!!busy || !c?.canStop,
+          onClick:()=>toggleRowEnabled(row)},row.enabled?tr('停止整个共享服务（保留接入）','Stop shared service; keep attachments'):tr('开启共享服务','Start shared service')),
+        h('button',{type:'button',className:'dshws-btn dshws-btn-sm dshws-btn-danger','data-rc-action':'remove-all','data-rc-id':row.id,title:reason||undefined,
+          disabled:!!busy || !c?.canDelete,onClick:()=>runAction({action:'remove-all',id:row.id,originId:c.originId,revision:c.revision})},removalLabel(row)),
+        h('span',{className:'rc-note'},reason || tr('包括主界面；其他独立副本不变。','Includes Main; other independent copies are unchanged.')))
+      return isHall() ? contents : h('details',{className:'rc-more'},h('summary',null,tr('更多','More')),contents)
+    }
     function renderRow(row) {
       var id = row.id
       var rid = String(id)
@@ -1192,13 +1604,14 @@ function ResourceCenterPanel(props) {
       var enabledText = row.enabled === true ? tr('已启用', 'Enabled') : row.enabled === false ? tr('已停用', 'Disabled') : tr('启用未报告', 'Enablement not reported')
       var list = bindingsOf(row)
       var hasEditor = !!(editor && String(editor.id) === rid)
-      var canRemove = src === 'pool' && row.removable !== false
+      var canRemove = isHall() && src === 'pool' && row.removable !== false && (row.kind!=='mcp' || (row.mcpControl?.originId && row.mcpControl.sourceId!=='pool'))
       var removeBlocked = list.length > 0
-      return h('article', { key: rid, className: 'rc-item', 'data-rc-row': rid, 'data-rc-kind': row.kind || '', 'data-rc-source': src },
+      return h('article', { key: rid, className: 'rc-item', 'data-rc-row': rid, 'data-rc-kind': row.kind || '', 'data-rc-source': src, 'data-rc-origin':originOf(row) },
         h('div', { className: 'rc-item-head' },
           h('div', { className: 'rc-item-title' },
             h('h3', null, row.name || rid),
             pill(kindLabel(row.kind), 'accent', 'kind'),
+            pill(originLabel(row),originOf(row)==='official'?'accent':'muted','origin'),
             pill(visibilityText, isPublic ? 'ok' : 'muted', 'visibility', src === 'main' ? { title: tr('主端资源始终共享，不能设为私有。', 'Main resources are always shared and cannot be made private.') } : null),
             pill(enabledText, row.enabled === true ? 'ok' : 'muted', 'enabled'),
             pill(st.text, st.tone, 'status'),
@@ -1222,19 +1635,24 @@ function ResourceCenterPanel(props) {
           row.oauthStatus && row.oauthStatus.enabled ? pill(row.oauthStatus.authorized ? tr('OAuth 已授权', 'OAuth authorized') : tr('OAuth 待登录', 'OAuth sign-in needed'), row.oauthStatus.authorized ? 'ok' : 'warn', 'oauth-status') : null,
           h('span', null, 'ID ', h('code', null, rid))),
         row.description ? h('p', { className: 'rc-desc', 'data-rc-role': 'description' }, String(row.description)) : null,
-        h('div', { className: 'rc-actions rc-row-actions' },
+        row.companionReadOnly ? h('span',{className:'rc-note'},tr('配套插件 · 请在功能开关中管理。','Companion · Managed by its feature switch.')) : h('div', { className: 'rc-actions rc-row-actions' },
+          renderRenameAction(row),
           rowButton('open-bind', hasEditor ? tr('收起接入', 'Close attachment form') : (list.length ? tr('管理接入', 'Manage attachments') : tr('接入到实例', 'Attach to instance')), id, null, function () { openBind(row) }, hasEditor ? undefined : 'primary'),
-          src !== 'pool' && isPublic ? rowButton('publish-to-pool', tr('发布到公共池', 'Publish to pool'), id, null, function () { return askPublish(row) }) : null,
+          !inlineMcp && (isHall() || src===spaceId) && src !== 'pool' && isPublic ? rowButton('publish-to-pool', tr('发布到公共池', 'Publish to pool'), id, null, function () { return askPublish(row) }) : null,
           row.kind === 'mcp' ? rowButton('test', tr('测试', 'Test'), id, null, function () { return runAction({ action: 'test', id: row.id }, { done: tr('测试请求已提交。', 'Test request submitted.') }) }) : null,
           row.kind === 'mcp' ? rowButton('reconnect', tr('重连', 'Reconnect'), id, null, function () { return runAction({ action: 'reconnect', id: row.id }, { done: tr('重连请求已提交。', 'Reconnect requested.') }) }) : null,
           isHall() && src === 'pool' && row.kind === 'mcp' ? rowButton('open-pool-secrets', secretRow === rid ? tr('收起凭据/OAuth', 'Close secrets/OAuth') : tr('凭据 / OAuth', 'Secrets / OAuth'), id, null, function () { setSecretRow(secretRow === rid ? null : rid); setSecretKey(''); setSecretVal('') }) : null,
-          src !== 'main' && row.managedBy !== 'pool-install' ? rowButton('visibility', isPublic ? tr('设为私有', 'Make private') : tr('开放共享', 'Share publicly'), id, null, function () { return toggleVisibility(row) }) : null,
-          rowButton('row-enable', row.enabled === true ? tr('停用', 'Disable') : tr('启用', 'Enable'), id, null, function () { return toggleRowEnabled(row) }),
+          (isHall() || src===spaceId) && src !== 'main' && row.managedBy !== 'pool-install' ? rowButton('visibility', isPublic ? tr('设为私有', 'Make private') : tr('开放共享', 'Share publicly'), id, null, function () { return toggleVisibility(row) }) : null,
+          row.kind==='mcp' ? mcpCommands(row) : (isHall() || src===spaceId) && rowButton('row-enable', row.enabled === true ? tr('停用', 'Disable') : tr('启用', 'Enable'), id, null, function () { return toggleRowEnabled(row) }),
           canRemove ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-danger', 'data-rc-action': 'remove', 'data-rc-id': String(id), disabled: !!busy || removeBlocked, title: removeBlocked ? tr('请先解除全部接入', 'Unbind all attachments first') : undefined, onClick: function () { if (removeBlocked) return; return askRemove(row) } }, tr('移除', 'Remove')) : null),
+        rowResult(rid),
+        !row.companionReadOnly && renderFollow(row),
+        renameDraft?.info?.id===rid && renderRenamePanel(),
         secretRow === rid && isHall() && src === 'pool' && row.kind === 'mcp' ? renderPoolSecretsDrawer(row) : null,
-        renderMigrationPreview(row, rid, list),
+        !row.companionReadOnly && isHall() && row.kind==='plugin' && (src==='pool' || list.length>0) ? h('details',{className:'rc-migration-detail'},
+          h('summary',null,tr('迁移预览','Migration preview')+' ('+list.length+')'),renderMigrationPreview(row, rid, list)) : null,
         renderVersionSection(row, rid),
-        renderEditorSection(row, rid))
+        !row.companionReadOnly && renderEditorSection(row, rid))
     }
 
     function renderList() {
@@ -1242,12 +1660,35 @@ function ResourceCenterPanel(props) {
         var emptyText
         if (!rows.length) emptyText = tr('资源中心尚未收录任何资源。', 'No resources are registered in the Resource Center yet.')
         else if (view === 'pool' && !rows.some(function (r) { return r.visibility === 'public' })) emptyText = tr('公共池中还没有公开的资源。可将资源设为公开，或发布一个 MCP 连接器。', 'The public pool has no shared resources yet. Make a resource public or publish an MCP server.')
+        else if (view==='pool' && !inView.some(row=>row.kind===activeKind)) emptyText=tr('公共池暂无此类资源。','No public resources of this kind yet.')
         else if (hasFilters) emptyText = tr('没有符合筛选条件的资源。', 'No resources match these filters.')
         else if (view === 'spaces') emptyText = tr('尚无实例来源的资源。', 'No instance-owned resources yet.')
         else emptyText = tr('没有可显示的资源。', 'No resources to display.')
         return h('div', { className: 'rc-empty', role: 'status', 'data-rc-empty': true }, emptyText)
       }
-      if (view !== 'spaces') return h('div', { className: 'rc-list' }, visibleRows.map(renderRow))
+      if (view === 'pool') {
+        const sections=new Map()
+        for(const row of visibleRows){
+          const key=originOf(row)
+          if(!sections.has(key))sections.set(key,[])
+          sections.get(key).push(row)
+        }
+        return h('div',{className:'rc-list'},Object.keys(originLabels).filter(key=>sections.has(key)).map(key=>[key,sections.get(key)]).map(([key,items])=>h('section',{key,className:'rc-group','data-rc-pool-group':key},
+          h('h3',{className:'rc-group-title'},originLabels[key]+' · '+items.length),
+          h('div',{className:'rc-list-inner'},items.map(renderRow)))))
+      }
+      if (view !== 'spaces') {
+        const families = new Map()
+        for (const row of visibleRows) {
+          const key = row.kind === 'plugin' && row.displayFamily ? 'family:'+row.displayFamily : 'id:'+row.id
+          if (!families.has(key)) families.set(key,[])
+          families.get(key).push(row)
+        }
+        return h('div',{className:'rc-list'},Array.from(families,([key,items])=>items.length===1 ? renderRow(items[0]) :
+          h('details',{key,className:'rc-family','data-rc-family':key},
+            h('summary',null,h('strong',null,items[0].name),tr(' · '+items.length+' 份安装',' · '+items.length+' installations')),
+            h('div',{className:'rc-list-inner'},items.map(renderRow)))))
+      }
       var order = []
       var groups = new Map()
       for (var i = 0; i < visibleRows.length; i++) {
@@ -1265,7 +1706,7 @@ function ResourceCenterPanel(props) {
         var items = groups.get(groupId)
         var sourceRows = rows.filter(function (r) { return srcOf(r) === groupId })
         var allDisabled = sourceRows.length > 0 && sourceRows.every(function (r) { return r.enabled === false })
-        var sourceControl = groupId !== 'unknown' && groupId !== 'pool' ? h('button', {
+          var sourceControl = (!spaceId || groupId === spaceId) && groupId !== 'unknown' && groupId !== 'pool' ? h('button', {
           type: 'button', className: 'dshws-btn dshws-btn-sm',
           'data-rc-action': 'source-toggle', 'data-rc-source': groupId, 'data-rc-enabled': allDisabled ? 'true' : 'false',
           disabled: !!busy,
@@ -1275,20 +1716,31 @@ function ResourceCenterPanel(props) {
           h('div', { className: 'rc-group-head' },
             h('h3', { className: 'rc-group-title' }, sourceLabel(groupId) + ' · ' + items.length + tr(' 项', ' items')),
             sourceControl),
+          sourceControl && items.length < sourceRows.length && h('p',{className:'rc-note','data-rc-source-scope':groupId},
+            tr('来源开关也会影响筛选外的 '+(sourceRows.length-items.length)+' 项资源。','The source switch also affects resources outside these filters: '+(sourceRows.length-items.length)+'.')),
           sourceControl ? renderConfirmBlock('source:' + groupId) : null,
           h('div', { className: 'rc-list-inner' }, items.map(renderRow)))
       }))
     }
 
-    async function callPoolInstall(payload) {
+    function discardPoolPlan() {
+      poolRevision.current++
+      setPoolPreview(null); setPoolMsg(null); setPoolConflict(null)
+      if (poolPending.current?.readOnly) { poolPending.current = null; setPoolBusy('') }
+    }
+
+    async function callPoolInstall(payload, route) {
+      if (poolPending.current || !alive.current) return null
       var req = requestRef.current
-      if (typeof req !== 'function') return { ok: false, error: tr('请求函数不可用', 'Request unavailable') }
+      if (typeof req !== 'function') { setPoolMsg({ kind: 'error', text: tr('请求函数不可用', 'Request unavailable') }); return null }
+      var pending = { readOnly: payload.previewDiffOnly === true || ['preview', 'search', 'versions', 'export_manifest'].includes(payload.action) }
+      poolPending.current = pending
       setPoolBusy(String(payload.action || 'busy'))
       setPoolMsg(null)
       setPoolConflict(null)
       try {
-        var res = await req('/pool-install', payload)
-        if (!alive.current) return res
+        var res = await req(route || '/pool-install', payload)
+        if (!alive.current || poolPending.current !== pending) return null
         if (!res || res.ok === false) {
           if (res && res.code === 'LINEAGE_CONFLICT') setPoolConflict(res)
           setPoolMsg({ kind: 'error', text: (res && res.error) || tr('池安装操作失败', 'Pool install failed') })
@@ -1296,10 +1748,13 @@ function ResourceCenterPanel(props) {
         }
         return res
       } catch (e) {
-        if (alive.current) setPoolMsg({ kind: 'error', text: (e && e.message) || tr('请求失败', 'Request failed') })
+        if (alive.current && poolPending.current === pending) setPoolMsg({ kind: 'error', text: (e && e.message) || tr('请求失败', 'Request failed') })
         return { ok: false, error: (e && e.message) || 'failed' }
       } finally {
-        if (alive.current) setPoolBusy('')
+        if (poolPending.current === pending) {
+          poolPending.current = null
+          if (alive.current) setPoolBusy('')
+        }
       }
     }
 
@@ -1371,6 +1826,90 @@ function ResourceCenterPanel(props) {
 
     function renderPoolInstallPanel() {
       if (!poolOpen || !isHall()) return null
+      async function requestPage(page) {
+        discardPoolPlan()
+        const revision=poolRevision.current
+        const res=await callPoolInstall({action:'search',kind:poolKind,source:poolSource||undefined,query:poolQuery,path:poolPath||undefined,page,lang:tr('zh','en')})
+        if (revision===poolRevision.current&&res&&res.ok!==false&&Array.isArray(res.items)) {
+          setPoolPages({page,more:res.more===true});setPoolLimit(8);setPoolSearchRows(res.items)
+        }
+      }
+      function poolInputKey() {
+        return JSON.stringify([poolTab, poolKind, poolName, poolSource, poolQuery, poolVersion, poolPath, poolBin,
+          poolArgs, poolDesc, poolPaste, poolMode, poolLocalPath, poolOAuthOn, poolOAuthClientId, poolOAuthScope, poolOAuthPort, manifestJson])
+      }
+      function currentPlan() {
+        return poolPreview && poolPreview.revision === poolRevision.current && poolPreview.key === poolInputKey()
+      }
+      function consumePlan() {
+        if (!currentPlan() || poolPending.current) return false
+        discardPoolPlan()
+        return true
+      }
+      async function previewPoolPlan(payload, route) {
+        discardPoolPlan()
+        var revision = poolRevision.current, key = poolInputKey()
+        var res = await callPoolInstall(payload, route)
+        if (alive.current && revision === poolRevision.current && res?.ok) setPoolPreview({ ...res, revision, key })
+      }
+      function renderPromptAction(local) {
+        var body = local ? { action: 'import_local', kind: 'prompt', mode: poolMode, name: poolName.trim(), paste: poolPaste, localPath: poolLocalPath.trim() || undefined }
+          : { action: 'define_prompt', name: poolName.trim(), text: poolPaste, description: poolDesc.trim() || undefined }
+        if (!currentPlan() || !poolPreview.diffToken) {
+          return h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', disabled: !!poolBusy,
+            'data-rc-action': local ? 'pool-import-local' : 'pool-define-submit',
+            onClick: function () { return previewPoolPlan({ ...body, previewDiffOnly: true }) }
+          }, poolBusy ? tr('处理中…', 'Working…') : tr('预览提示词差异', 'Preview prompt changes'))
+        }
+        return h('div', { className: 'rc-confirm', 'data-rc-prompt-diff': true },
+          h('strong', null, poolPreview.isUpdate ? (poolPreview.changed ? tr('同名提示词正文有变化', 'Existing prompt text will change') : tr('同名提示词正文相同', 'Existing prompt text is unchanged')) : tr('新提示词', 'New prompt')),
+          h('div', { className: 'rc-form-grid' },
+            poolPreview.isUpdate ? h('label', { className: 'rc-field' }, tr('当前正文', 'Current text'), h('textarea', { className: 'dshws-input rc-args', readOnly: true, rows: 5, value: poolPreview.previousText })) : null,
+            h('label', { className: 'rc-field' }, tr('待写入正文', 'Proposed text'), h('textarea', { className: 'dshws-input rc-args', readOnly: true, rows: 5, value: poolPreview.incomingText }))),
+          h('div', { className: 'rc-actions' },
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-confirm-prompt', disabled: !!poolBusy,
+              onClick: async function () {
+                if (!consumePlan()) return
+                var res = await callPoolInstall({ ...body, confirmed: true, diffToken: poolPreview.diffToken })
+                if (!res?.ok) return
+                setFeedback({ kind: 'ok', text: tr('提示词已保存到公共资源池。', 'Prompt saved to pool.') })
+                await load({ quiet: true })
+              }
+            }, poolPreview.isUpdate ? tr('确认更新提示词', 'Confirm prompt update') : tr('确认新增提示词', 'Confirm new prompt')),
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', onClick: discardPoolPlan }, tr('取消', 'Cancel'))))
+      }
+      function renderManifestPlan() {
+        if (!currentPlan() || !Array.isArray(poolPreview.rows)) return null
+        var labels = {
+          ready: tr('将新增', 'Add'), manual: tr('需手动补装', 'Install manually'), exists: tr('已存在，跳过', 'Already exists; skipped'),
+          invalid: tr('来源或版本未通过校验', 'Source or version not verified'), duplicate: tr('清单内重名，已跳过', 'Duplicate; skipped'),
+          installed: tr('已重建', 'Restored'), failed: tr('重建失败，请重新预览', 'Failed; preview again')
+        }
+        return h('div', { className: 'rc-confirm', 'data-rc-manifest-results': true },
+          h('p', { role: 'status' }, poolPreview.installed != null
+            ? tr('已重建 / 失败 / 跳过：', 'Restored / failed / skipped: ') + [poolPreview.installed, poolPreview.failed, poolPreview.skipped].join(' / ')
+            : poolPreview.ready ? tr('将公开新增以下通过校验的资源，不覆盖已有项。请核对来源、启动参数和提示词正文；第三方代码可能在使用时运行。', 'Verified entries will be added publicly, never overwritten. Review sources, arguments and prompt text. Third-party code may run when used.')
+              : tr('没有可新增的资源。', 'No new resources to add.')),
+          h('ol', null, poolPreview.rows.map(function (row, i) {
+            return h('li', { key: i, 'data-rc-manifest-status': row.status },
+              h('strong', null, labels[row.status]), ' ', [row.kind, row.name, row.version, row.source, row.path,
+                row.bin && 'bin: ' + row.bin, row.args?.length ? JSON.stringify(row.args) : '',
+                row.oauth && tr('需重新授权 OAuth：', 'Sign in to OAuth again: ') + JSON.stringify(row.oauth)].filter(Boolean).join(' · '))
+          })),
+          poolPreview.token ? h('div', { className: 'rc-actions' },
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-confirm-manifest', disabled: !!poolBusy,
+              onClick: async function () {
+                if (!consumePlan()) return
+                var revision = poolRevision.current
+                var result = await callPoolInstall({ action: 'confirm', token: poolPreview.token, confirmed: true }, '/pool-manifest')
+                if (!result?.ok) return
+                if (poolRevision.current === revision) setPoolPreview({ ...result, revision, key: poolInputKey() })
+                setFeedback({ kind: result.failed ? 'error' : 'ok', text: tr('清单重建：成功 / 失败 / 跳过 ', 'Manifest restore: restored / failed / skipped ') + [result.installed, result.failed, result.skipped].join(' / ') })
+                await load({ quiet: true })
+              }
+            }, tr('确认批量重建', 'Confirm restore') + ' (' + poolPreview.ready + ')'),
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', onClick: discardPoolPlan }, tr('取消', 'Cancel'))) : null)
+      }
       var buildOAuth = function () {
         if (!poolOAuthOn) return undefined
         var out = { enabled: true }
@@ -1383,49 +1922,62 @@ function ResourceCenterPanel(props) {
         h('h3', null, tr('安装到公共资源池（完全独立托管 · 不挂靠任何空间）', 'Install directly into Public Resource Pool (standalone · zero workspace required)')),
         h('p', { className: 'dshws-next-muted' }, tr('资源池与主界面同构：装入资源始终公开共享在池中，0 绑定待命或懒启动；同名同源走版本升级，同名异物强制拦截不覆盖。', 'Pool-installed resources stay public in the pool with zero workspace attachments; same lineage upgrades cleanly while conflicting same-name assets are refused.')),
         h('div', { className: 'dshws-next-steps rc-tabs', role: 'group' },
-          [['online', tr('在线安装', 'Online')], ['local', tr('本地导入 / 开发联接', 'Local / Dev link')], ['manual', tr('手动定义（MCP / 提示词）', 'Manual (MCP / Prompt)')], ['manifest', tr('脱敏清单导出', 'Export manifest')]].map(function (pair) {
-            return h('button', { key: pair[0], type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-pool-tab': pair[0], 'aria-pressed': poolTab === pair[0], onClick: function () { setPoolTab(pair[0]); setPoolMsg(null); setPoolConflict(null) } }, pair[1])
+          [['online', tr('在线安装', 'Online')], ['local', tr('本地导入 / 开发联接', 'Local / Dev link')], ['manual', tr('手动定义（MCP / 提示词）', 'Manual (MCP / Prompt)')], ['manifest', tr('清单导出与重建', 'Export / restore')]].map(function (pair) {
+            return h('button', { key: pair[0], type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-pool-tab': pair[0], 'aria-pressed': poolTab === pair[0], onClick: function () {
+              discardPoolPlan(); setPoolTab(pair[0]); setPoolSearchRows(null)
+              if ((pair[0] === 'online' && ['preset', 'prompt'].includes(poolKind)) || (pair[0] === 'manual' && poolKind !== 'prompt')) setPoolKind('mcp')
+            } }, pair[1])
           })),
         poolTab === 'online' ? h('div', { className: 'dshws-next-stack' },
           h('div', { className: 'rc-form-grid' },
             h('label', { className: 'rc-field' }, h('span', null, tr('资源类型', 'Kind')),
-              h('select', { className: 'dshws-select', 'data-rc-pool-field': 'kind', value: poolKind, onChange: function (e) { setPoolKind(e.target.value); setPoolPreview(null); setPoolSearchRows([]) } },
+              h('select', { className: 'dshws-select', 'data-rc-pool-field': 'kind', value: poolKind, onChange: function (e) { discardPoolPlan(); setPoolKind(e.target.value); setPoolSearchRows(null) } },
                 h('option', { value: 'mcp' }, tr('MCP 连接器（Registry / npm / HTTPS）', 'MCP server')),
                 h('option', { value: 'plugin' }, tr('插件（社区市场 / npm）', 'Plugin (market / npm)')),
                 h('option', { value: 'skill' }, tr('技能（GitHub）', 'Skill (GitHub)')),
                 h('option', { value: 'tool' }, tr('轻量 JS 工具（GitHub）', 'JS tool (GitHub)')))),
             h('label', { className: 'rc-field' }, h('span', null, tr('搜索词', 'Search query')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'query', value: poolQuery, placeholder: tr('输入关键字搜索市场 / GitHub', 'Search keyword'), onChange: function (e) { setPoolQuery(e.target.value) } })),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'query', value: poolQuery, placeholder: tr('输入关键字搜索市场 / GitHub', 'Search keyword'), onChange: function (e) { discardPoolPlan(); setPoolQuery(e.target.value); setPoolSearchRows(null) } })),
             h('label', { className: 'rc-field' }, h('span', null, tr('或直接填写来源（包名 / 仓库 / URL）', 'Or enter source (npm / repo / URL)')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'source', value: poolSource, placeholder: poolKind === 'skill' ? 'anthropics/skills' : 'package-name or https://...', onChange: function (e) { setPoolSource(e.target.value); setPoolPreview(null) } })),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'source', value: poolSource, placeholder: poolKind === 'skill' ? 'anthropics/skills' : 'package-name or https://...', onChange: function (e) { discardPoolPlan(); setPoolSource(e.target.value);setReleases(null);setPoolVersion('');if(['skill','tool'].includes(poolKind))setPoolSearchRows(null) } })),
             h('label', { className: 'rc-field' }, h('span', null, tr('版本 / 分支（可选）', 'Version / ref (optional)')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'version', value: poolVersion, placeholder: 'latest', onChange: function (e) { setPoolVersion(e.target.value); setPoolPreview(null) } })),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'version', value: poolVersion, placeholder: 'latest', onChange: function (e) { discardPoolPlan(); setPoolVersion(e.target.value) } }),
+              ['plugin','mcp'].includes(poolKind)&&poolSource.trim()&&h('button',{type:'button',className:'dshws-btn dshws-btn-sm','data-rc-action':'pool-versions',disabled:!!poolBusy,onClick:async()=>{
+                const revision=poolRevision.current
+                const res=await callPoolInstall({action:'versions',source:poolSource.trim(),kind:poolKind})
+                if(revision===poolRevision.current&&Array.isArray(res?.versions))setReleases({kind:poolKind,source:poolSource,items:res.versions})
+              }},poolBusy==='versions'?tr('查询中…','Checking…'):tr('查可选版本','List versions')),
+              releases?.source===poolSource&&releases.kind===poolKind&&h('select',{className:'dshws-select','aria-label':tr('可选版本','Available versions'),'data-rc-releases':true,value:poolVersion,onChange:e=>{discardPoolPlan();setPoolVersion(e.target.value)}},
+                h('option',{value:''},tr('默认版本 (latest)','Default (latest)')),releases.items.slice(0,250).map(v=>h('option',{key:v,value:v},v)))),
             (poolKind === 'skill' || poolKind === 'tool') ? h('label', { className: 'rc-field' }, h('span', null, tr('仓库内路径', 'Repo path')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'path', value: poolPath, placeholder: 'skills/my-skill', onChange: function (e) { setPoolPath(e.target.value); setPoolPreview(null) } })) : null,
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'path', value: poolPath, placeholder: 'skills/my-skill', onChange: function (e) { discardPoolPlan(); setPoolPath(e.target.value) } })) : null,
             poolKind === 'mcp' ? h('label', { className: 'rc-field' }, h('span', null, tr('MCP 名称（可选）', 'MCP name (optional)')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'name', value: poolName, placeholder: 'my-mcp', onChange: function (e) { setPoolName(e.target.value) } })) : null,
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'name', value: poolName, placeholder: 'my-mcp', onChange: function (e) { discardPoolPlan(); setPoolName(e.target.value) } })) : null,
             poolKind === 'mcp' ? h('label', { className: 'rc-field' }, h('span', null, tr('启动入口 bin（多入口包可选）', 'Bin (optional)')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'bin', value: poolBin, onChange: function (e) { setPoolBin(e.target.value) } })) : null),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-field': 'bin', value: poolBin, onChange: function (e) { discardPoolPlan(); setPoolBin(e.target.value) } })) : null),
           h('div', { className: 'rc-actions' },
-            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'pool-search', disabled: !!poolBusy, onClick: async function () {
-              var res = await callPoolInstall({ action: 'search', kind: poolKind, source: poolSource || undefined, query: poolQuery, path: poolPath || undefined })
-              if (res && Array.isArray(res.items)) setPoolSearchRows(res.items)
-            } }, poolBusy === 'search' ? tr('搜索中…', 'Searching…') : tr('在线搜索', 'Search')),
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'pool-search', disabled: !!poolBusy, onClick:()=>requestPage(1) }, poolBusy === 'search' ? tr('搜索中…', 'Searching…') : tr('在线搜索', 'Search')),
+            poolSearchRows&&(poolPages.page>1||poolPages.more)&&h('div',{className:'rc-actions'},
+              h('button',{type:'button',className:'dshws-btn dshws-btn-sm',disabled:!!poolBusy||poolPages.page<=1,onClick:()=>requestPage(poolPages.page-1)},tr('上一页','Previous')),
+              h('span',null,tr('页码 ','Page ')+poolPages.page),h('button',{type:'button',className:'dshws-btn dshws-btn-sm','data-rc-action':'pool-next',disabled:!!poolBusy||!poolPages.more,onClick:()=>requestPage(poolPages.page+1)},tr('下一页','Next'))),
             h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-preview', disabled: !!poolBusy || !poolSource.trim(), onClick: async function () {
-              var res = await callPoolInstall({ action: 'preview', kind: poolKind, source: poolSource.trim(), version: poolVersion.trim() || undefined, path: poolPath.trim() || undefined, name: poolName.trim() || undefined, bin: poolBin.trim() || undefined, args: poolArgs.trim() ? parseArgs(poolArgs) : undefined, oauth: buildOAuth() })
-              if (res && res.ok) setPoolPreview(res)
+              await previewPoolPlan({ action: 'preview', kind: poolKind, source: poolSource.trim(), version: poolVersion.trim() || undefined, path: poolPath.trim() || undefined, name: poolName.trim() || undefined, bin: poolBin.trim() || undefined, args: poolArgs.trim() ? parseArgs(poolArgs) : undefined, oauth: buildOAuth() })
             } }, poolBusy === 'preview' ? tr('预览中…', 'Previewing…') : tr('预览校验', 'Preview & verify'))),
-          poolSearchRows.length ? h('div', { className: 'rc-list' }, poolSearchRows.slice(0, 8).map(function (it, idx) {
+          poolSearchRows && h('div',{className:'rc-note',role:'status','data-rc-pool-count':true},poolSearchRows.length
+            ? tr('本次搜索显示 ','Showing ')+Math.min(poolLimit,poolSearchRows.length)+' / '+poolSearchRows.length
+            : tr('没有找到匹配的资源。请换个关键词或直接填写来源。','No matches. Try another keyword or enter a source directly.')),
+          poolSearchRows?.length ? h('div', { className: 'rc-list' }, poolSearchRows.slice(0, poolLimit).map(function (it, idx) {
             return h('div', { key: idx, className: 'rc-item' },
               h('div', { className: 'rc-meta' }, h('strong', null, it.title || it.name || it.source), h('span', null, it.version || ''), h('span', null, it.description || '')),
-              h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', onClick: function () { setPoolSource(it.source || it.name || ''); if (it.path) setPoolPath(it.path); if (it.version) setPoolVersion(it.version); if (it.name) setPoolName(it.name) } }, tr('选用此来源', 'Select')))
+              h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'pool-select-source', onClick: function () { discardPoolPlan(); setPoolSource(it.source || it.name || ''); setPoolPath(it.path || ''); setPoolVersion(it.version || ''); setPoolName(it.name || ''); setPoolBin('') } }, tr('选用此来源', 'Select')))
           })) : null,
-          poolPreview && poolPreview.preview ? h('div', { className: 'rc-confirm', 'data-rc-pool-preview': true },
+          poolSearchRows?.length>poolLimit && h('button',{type:'button',className:'dshws-btn dshws-btn-sm','data-rc-action':'pool-more',onClick:()=>setPoolLimit(n=>n+8)},tr('显示更多结果','Show more results')),
+          currentPlan() && poolPreview.preview ? h('div', { className: 'rc-confirm', 'data-rc-pool-preview': true },
             h('p', null, tr('预览通过：', 'Verified preview: ') + poolPreview.preview.name + ' v' + poolPreview.preview.version + ' · ' + (poolPreview.preview.lineageSummary || '')),
             poolPreview.token ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-confirm-install', disabled: !!poolBusy, onClick: async function () {
+              if (!consumePlan()) return
               var res = await callPoolInstall({ action: poolPreview.isUpdate ? 'update' : 'install', token: poolPreview.token })
               if (res && res.ok) {
-                setPoolPreview(null)
                 setFeedback({ kind: 'ok', text: tr('已安装到公共资源池（始终公开 · 0 绑定独立托管）。', 'Installed into Public Resource Pool.') })
                 await load({ quiet: true })
               }
@@ -1433,7 +1985,7 @@ function ResourceCenterPanel(props) {
         poolTab === 'local' ? h('div', { className: 'dshws-next-stack' },
           h('div', { className: 'rc-form-grid' },
             h('label', { className: 'rc-field' }, h('span', null, tr('资源类型', 'Kind')),
-              h('select', { className: 'dshws-select', 'data-rc-pool-local': 'kind', value: poolKind, onChange: function (e) { setPoolKind(e.target.value) } },
+              h('select', { className: 'dshws-select', 'data-rc-pool-local': 'kind', value: poolKind, onChange: function (e) { discardPoolPlan(); setPoolKind(e.target.value) } },
                 h('option', { value: 'plugin' }, tr('插件（目录 / .tgz / .zip）', 'Plugin (dir / .tgz / .zip)')),
                 h('option', { value: 'mcp' }, tr('MCP（目录 / .tgz / mcpServers JSON）', 'MCP (dir / .tgz / JSON)')),
                 h('option', { value: 'skill' }, tr('技能（目录 / .zip / SKILL.md）', 'Skill')),
@@ -1441,19 +1993,20 @@ function ResourceCenterPanel(props) {
                 h('option', { value: 'preset' }, tr('预设（文件 / 目录 / .zip）', 'Preset')),
                 h('option', { value: 'prompt' }, tr('提示词（prompts.json / 正文）', 'Prompt')))),
             h('label', { className: 'rc-field' }, h('span', null, tr('托管模式', 'Hosting mode')),
-              h('select', { className: 'dshws-select', 'data-rc-pool-local': 'mode', value: poolMode, onChange: function (e) { setPoolMode(e.target.value) } },
+              h('select', { className: 'dshws-select', 'data-rc-pool-local': 'mode', value: poolMode, onChange: function (e) { discardPoolPlan(); setPoolMode(e.target.value) } },
                 h('option', { value: 'copy' }, tr('物理拷贝进池（推荐 · 自包含脱离原目录）', 'Copy into pool (self-contained)')),
                 h('option', { value: 'devLink' }, tr('本地开发只读联接 devLink（依赖本机目录）', 'Dev link read-only (external dir)')))),
             h('label', { className: 'rc-field' }, h('span', null, tr('本机绝对路径（目录 / .tgz / .zip / 文件）', 'Local absolute path')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-local': 'localPath', value: poolLocalPath, placeholder: 'D:\\path\\to\\asset', onChange: function (e) { setPoolLocalPath(e.target.value) } })),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-local': 'localPath', value: poolLocalPath, placeholder: 'D:\\path\\to\\asset', onChange: function (e) { discardPoolPlan(); setPoolLocalPath(e.target.value) } })),
             h('label', { className: 'rc-field' }, h('span', null, tr('名称（可选覆盖）', 'Name (optional)')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-local': 'name', value: poolName, onChange: function (e) { setPoolName(e.target.value) } }))),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-local': 'name', value: poolName, onChange: function (e) { discardPoolPlan(); setPoolName(e.target.value) } }))),
           h('label', { className: 'rc-field' }, h('span', null, tr('或直接粘贴内容（SKILL.md / JS 代码 / 预设 / 提示词 / mcpServers JSON）', 'Or paste content directly')),
-            h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-local': 'paste', rows: 4, value: poolPaste, onChange: function (e) { setPoolPaste(e.target.value) } })),
+            h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-local': 'paste', rows: 4, value: poolPaste, onChange: function (e) { discardPoolPlan(); setPoolPaste(e.target.value) } })),
           poolMode === 'copy' && (poolKind === 'plugin' || poolKind === 'mcp') ? h('label', { className: 'rc-ack' },
             h('input', { type: 'checkbox', checked: poolInstallDeps, onChange: function (e) { setPoolInstallDeps(Boolean(e.target.checked)) } }),
             h('span', null, tr('若缺少 node_modules，允许池联网执行 npm install --ignore-scripts 补齐第三方依赖', 'Allow npm install --ignore-scripts if dependencies are missing'))) : null,
-          h('div', { className: 'rc-actions' },
+          poolKind === 'prompt' && !poolPaste.trim() ? h('p', { className: 'dshws-next-muted' }, tr('文件批量导入只新增。要更新同名提示词，请填写名称后逐项预览。', 'Batch imports only add new prompts. Enter a prompt name to review and update it individually.')) : null,
+          poolKind === 'prompt' && (poolPaste.trim() || poolName.trim()) ? renderPromptAction(true) : h('div', { className: 'rc-actions' },
             h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-import-local', disabled: !!poolBusy, onClick: async function () {
               var res = await callPoolInstall({ action: 'import_local', kind: poolKind, mode: poolMode, localPath: poolLocalPath.trim() || undefined, paste: poolPaste.trim() || undefined, name: poolName.trim() || undefined, installDeps: poolInstallDeps })
               if (res && res.ok) {
@@ -1463,20 +2016,21 @@ function ResourceCenterPanel(props) {
               }
             } }, poolBusy === 'import_local' ? tr('导入中…', 'Importing…') : tr('导入到公共池', 'Import to pool')))) : null,
         poolTab === 'manual' ? h('div', { className: 'dshws-next-stack' },
+          poolKind !== 'prompt' ? h('p', { className: 'dshws-next-muted' }, tr('已有同一连接器？请在原条目上更名或更新，以保留绑定。', 'Already have this connector? Rename or update its existing entry to keep bindings.')) : null,
           h('div', { className: 'rc-form-grid' },
             h('label', { className: 'rc-field' }, h('span', null, tr('定义类型', 'Type')),
-              h('select', { className: 'dshws-select', 'data-rc-pool-manual': 'kind', value: poolKind === 'prompt' ? 'prompt' : 'mcp', onChange: function (e) { setPoolKind(e.target.value) } },
+              h('select', { className: 'dshws-select', 'data-rc-pool-manual': 'kind', value: poolKind === 'prompt' ? 'prompt' : 'mcp', onChange: function (e) { discardPoolPlan(); setPoolKind(e.target.value) } },
                 h('option', { value: 'mcp' }, tr('池自有 MCP（stdio / HTTPS / OAuth）', 'Pool MCP (stdio / HTTPS / OAuth)')),
                 h('option', { value: 'prompt' }, tr('池自有提示词', 'Pool Prompt')))),
             h('label', { className: 'rc-field' }, h('span', null, tr('名称', 'Name')),
-              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-manual': 'name', value: poolName, onChange: function (e) { setPoolName(e.target.value) } })),
+              h('input', { type: 'text', className: 'dshws-input', 'data-rc-pool-manual': 'name', value: poolName, onChange: function (e) { discardPoolPlan(); setPoolName(e.target.value) } })),
             poolKind !== 'prompt' ? h('label', { className: 'rc-field' }, h('span', null, tr('传输方式', 'Transport')),
               h('select', { className: 'dshws-select', value: poolTransport, onChange: function (e) { setPoolTransport(e.target.value) } },
                 h('option', { value: 'stdio' }, 'stdio (command + args)'),
                 h('option', { value: 'streamable-http' }, 'streamable-http (HTTPS / OAuth)'))) : null),
           poolKind === 'prompt'
             ? h('label', { className: 'rc-field' }, h('span', null, tr('提示词正文', 'Prompt text')),
-              h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-manual': 'promptText', rows: 5, value: poolPaste, onChange: function (e) { setPoolPaste(e.target.value) } }))
+              h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-manual': 'promptText', rows: 5, value: poolPaste, onChange: function (e) { discardPoolPlan(); setPoolPaste(e.target.value) } }))
             : (poolTransport === 'streamable-http'
               ? h('div', { className: 'dshws-next-stack' },
                 h('label', { className: 'rc-field' }, h('span', null, tr('远程 HTTPS 端点', 'HTTPS endpoint')),
@@ -1502,11 +2056,9 @@ function ResourceCenterPanel(props) {
           poolKind !== 'prompt' ? h('label', { className: 'rc-ack' },
             h('input', { type: 'checkbox', checked: poolScoped, onChange: function (e) { setPoolScoped(Boolean(e.target.checked)) } }),
             h('span', null, tr('验证并启用 scoped（同进程分实例）档', 'Verify & enable scoped tier'))) : null,
-          h('div', { className: 'rc-actions' },
+          poolKind === 'prompt' ? renderPromptAction(false) : h('div', { className: 'rc-actions' },
             h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-define-submit', disabled: !!poolBusy, onClick: async function () {
-              var res = poolKind === 'prompt'
-                ? await callPoolInstall({ action: 'define_prompt', name: poolName.trim(), text: poolPaste, description: poolDesc.trim() || undefined })
-                : await callPoolInstall({ action: 'define_mcp', name: poolName.trim(), version: poolVersion.trim() || '1.0.0', description: poolDesc.trim() || undefined, transport: poolTransport, command: poolCmd.trim() || undefined, args: parseArgs(poolArgs), url: poolUrl.trim() || undefined, cwd: poolCwd.trim() || undefined, scopedProtocol: poolScoped, oauth: buildOAuth() })
+              var res = await callPoolInstall({ action: 'define_mcp', name: poolName.trim(), version: poolVersion.trim() || '1.0.0', description: poolDesc.trim() || undefined, transport: poolTransport, command: poolCmd.trim() || undefined, args: parseArgs(poolArgs), url: poolUrl.trim() || undefined, cwd: poolCwd.trim() || undefined, scopedProtocol: poolScoped, oauth: buildOAuth() })
               if (res && res.ok) {
                 setFeedback({ kind: 'ok', text: res.oauthRequired ? tr('已加入公共池；请点击该行的「凭据 / OAuth」完成浏览器登录授权。', 'Added to pool; open Secrets/OAuth on the row to sign in.') : tr('已保存到公共资源池。', 'Saved to Public Resource Pool.') })
                 await load({ quiet: true })
@@ -1514,12 +2066,19 @@ function ResourceCenterPanel(props) {
             } }, tr('保存到公共池', 'Save to pool')))) : null,
         poolTab === 'manifest' ? h('div', { className: 'dshws-next-stack' },
           h('p', { className: 'dshws-next-muted' }, tr('导出脱敏资源池清单 JSON（绝不含 mcp-secrets.json、mcp-oauth.json 或 devLink 本机路径），便于跨机重建在线资源。', 'Export a redacted pool manifest JSON (no secrets, OAuth tokens, or devLink host paths).')),
+          h('label', { className: 'rc-field' }, tr('粘贴脱敏清单 JSON（最多 64 项、1 MiB，不含凭据）', 'Paste redacted manifest JSON (max 64 entries, 1 MiB, no credentials)'),
+            h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-manifest': true, rows: 8, value: manifestJson, readOnly: poolBusy === 'confirm',
+              onChange: function (e) { discardPoolPlan(); setManifestJson(e.target.value) } })),
           h('div', { className: 'rc-actions' },
-            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'pool-export-manifest', disabled: !!poolBusy, onClick: async function () {
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'pool-export-manifest', disabled: !!poolBusy, onClick: async function () {
+              discardPoolPlan()
               var res = await callPoolInstall({ action: 'export_manifest' })
               if (res && res.ok && res.manifest) setManifestJson(JSON.stringify(res.manifest, null, 2))
-            } }, tr('生成脱敏清单', 'Generate redacted manifest'))),
-          manifestJson ? h('textarea', { className: 'dshws-input rc-args', 'data-rc-pool-manifest': true, rows: 8, readOnly: true, value: manifestJson }) : null) : null,
+            } }, poolBusy === 'export_manifest' ? tr('生成中…', 'Exporting…') : tr('用当前池清单填充', 'Fill from current pool')),
+            h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'pool-preview-manifest', disabled: !!poolBusy || !manifestJson.trim(),
+              onClick: function () { return previewPoolPlan({ action: 'preview', manifest: manifestJson }, '/pool-manifest') }
+            }, poolBusy === 'preview' ? tr('正在逐项校验…', 'Verifying entries…') : poolBusy === 'confirm' ? tr('重建中…', 'Restoring…') : tr('预览重建清单', 'Preview restore'))),
+          renderManifestPlan()) : null,
         poolConflict ? h('div', { role: 'alert', className: 'dshws-next-error', 'data-rc-lineage-conflict': true },
           h('strong', null, tr('同名异物冲突（已拒绝覆盖）', 'Lineage conflict (overwrite refused)')),
           h('p', null, tr('现有条目血统：', 'Existing: ') + (poolConflict.existing && poolConflict.existing.summary || '—') + ' ｜ ' + tr('新装资源血统：', 'Incoming: ') + (poolConflict.incoming && poolConflict.incoming.summary || '—')),
@@ -1536,7 +2095,7 @@ function ResourceCenterPanel(props) {
         h('p', { className: 'dshws-next-muted', 'data-rc-add-note': 'other-kinds' }, tr('其他独立资源（插件、技能、轻量工具、模型、预设、提示词）不能在此凭空创建；请先在来源实例安装并开放共享，再在该资源行点「发布到公共池」。', 'Other standalone resources (plugins, skills, JS tools, models, presets, prompts) cannot be created from a name here; install and share them in a source workspace, then use "Publish to pool" on that row.')),
         h('div', { className: 'rc-form-grid' },
           h('label', { className: 'rc-field' }, h('span', null, tr('名称', 'Name')),
-            h('input', { type: 'text', className: 'dshws-input', 'data-rc-add': 'name', value: addDraft.name, disabled: !!busy, placeholder: 'my-mcp-server', 'aria-invalid': addError && !addDraft.name.trim() ? true : undefined, onChange: function (e) { updateDraft('name', e.target.value) } })),
+            h('input', { type: 'text', className: 'dshws-input', 'data-rc-add': 'name', value: addDraft.name, disabled: !!busy, placeholder: 'my-mcp-server', 'aria-invalid': addError && !validMcpName(addDraft.name.trim()) ? true : undefined, onChange: function (e) { updateDraft('name', e.target.value) } })),
           h('label', { className: 'rc-field' }, h('span', null, tr('版本', 'Version')),
             h('input', { type: 'text', className: 'dshws-input', 'data-rc-add': 'version', value: addDraft.version, disabled: !!busy, placeholder: '1.0.0', 'aria-invalid': addError && !addDraft.version.trim() ? true : undefined, onChange: function (e) { updateDraft('version', e.target.value) } })),
           h('label', { className: 'rc-field' }, h('span', null, tr('可见范围', 'Visibility')),
@@ -1570,59 +2129,86 @@ function ResourceCenterPanel(props) {
         renderConfirmBlock('add'))
     }
 
-    var countText = tr('当前显示 ' + visibleRows.length + ' 项 · 全部 ' + rows.length + ' 项', 'Showing ' + visibleRows.length + ' of ' + rows.length + ' resources')
+    const kindTotal=activeKind==='all'?inView.length:inView.filter(r=>r.kind===activeKind).length
+    var countText = (activeKind==='all'?'':kindLabel(activeKind)+' · ')+tr('当前显示 ' + visibleRows.length + ' 项 · 共 ' + kindTotal + ' 项', 'Showing ' + visibleRows.length + ' of ' + kindTotal + ' resources')
 
     return h('section', { className: 'dshws-next dshws-next-stack rc-root', 'data-rc-root': true, 'data-view': view, 'aria-busy': busy || loading ? true : undefined, 'aria-label': tr('资源中心', 'Resource Center') },
       h('style', { key: 'rc-style' }, RC_CSS),
       h('div', { className: 'dshws-next-head rc-head' },
         h('div', { className: 'dshws-card-body' },
-          h('h2', null, tr('资源中心', 'Resource Center')),
+          h('h2', null, inlineMcp ? tr('从公共池接入 MCP','Attach an MCP server from the public pool') : tr('资源中心', 'Resource Center')),
           h('p', { className: 'dshws-next-muted' }, tr('目录登记、共享范围、接入档位、启用状态与实际在线情况分别显示；公开不等于已接入，启用不等于在线。', 'Discovery, sharing scope, attachment mode, enablement and live status are shown separately. Public does not mean attached; enabled does not mean online.')),
           h('div', { className: 'rc-context' },
             h('span', { className: 'dshws-badge', 'data-rc-role': 'current-space' }, spaceId ? tr('当前空间：', 'Current workspace: ') + targetName(spaceId) : tr('大厅视图', 'Hall view')),
-            h('span', { className: 'dshws-badge' }, tr('给主端分配资源：公共池 → 接入“主界面”', 'Assign to Main: Public pool → attach to "Main"')))),
-        h('div', { className: 'dshws-next-actions' },
+            isHall() && h('span', { className: 'dshws-badge' }, tr('给主端分配资源：公共池 → 接入“主界面”', 'Assign to Main: Public pool → attach to "Main"')))),
+        h('div', { className: 'dshws-next-actions rc-head-actions' },
+          inlineMcp && typeof safeProps.onManageResources==='function' && h('button',{type:'button',className:'dshws-btn dshws-btn-sm','data-rc-action':'manage-resources',onClick:safeProps.onManageResources},tr('完整资源管理','Manage all resources')),
+          isHall()&&typeof DependencyHealth==='function'&&h('button',{type:'button',className:'dshws-btn dshws-btn-sm','aria-expanded':healthOpen,'data-rc-action':'dependencies',onClick:()=>setHealthOpen(!healthOpen)},tr('插件依赖','Dependencies')),
           h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'refresh', disabled: !!busy || (loading && !loaded), onClick: manualRefresh }, busy === 'refresh' ? tr('刷新中…', 'Refreshing…') : tr('刷新', 'Refresh')),
           isHall() ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm dshws-btn-primary', 'data-rc-action': 'open-pool-install', 'aria-expanded': poolOpen, disabled: !!busy, onClick: function () { setPoolOpen(!poolOpen); if (!poolOpen) setAdding(false) } }, poolOpen ? tr('收起池安装面板', 'Close pool installer') : tr('安装到公共资源池', 'Install to pool')) : null,
           isHall() ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'open-add', 'aria-expanded': adding, disabled: !!busy, onClick: function () { if (!adding) setPoolOpen(false); toggleAdd() } }, adding ? tr('收起发布表单', 'Close publish form') : tr('发布 MCP 连接器', 'Publish MCP server')) : null)),
+      isHall()&&healthOpen&&typeof DependencyHealth==='function'&&h(DependencyHealth),
       feedback ? h('div', { role: feedback.kind === 'error' ? 'alert' : 'status', className: (feedback.kind === 'error' ? 'dshws-next-error ' : 'dshws-next-notice ') + 'rc-feedback', 'data-rc-feedback': feedback.kind, 'data-rc-needs-reload': feedback.needsReload ? 'true' : undefined },
         h('span', null, feedback.text),
         feedback.degraded ? h('span', { className: 'rc-warn', 'data-rc-role': 'degraded-warning' }, tr('实际为兼容引入：目标实例白名单由该实例自己的进程加载，不是同进程共享或配置隔离。', 'Actual mechanism: compatibility import through the target instance allowlist, loaded by that instance in its own runtime; not same-runtime sharing or isolated configuration.')) : null,
-        feedback.needsReload ? h('span', { className: 'rc-reload' }, tr('部分更改需重载对应空间或主界面后生效。', 'Some changes take effect after reloading the affected workspace or Main.')) : null) : null,
+        null) : null,
       loadError ? h('div', { role: 'alert', className: 'dshws-next-error rc-load-error', 'data-rc-load-error': true },
         h('span', null, loadError),
         h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'refresh', disabled: !!busy, onClick: manualRefresh }, tr('重试', 'Retry'))) : null,
-      h('div', { className: 'dshws-next-steps rc-tabs', role: 'group', 'aria-label': tr('资源视图', 'Resource views') },
+      !inlineMcp && h('div', { className: 'dshws-next-steps rc-tabs', role: 'group', 'aria-label': tr('资源视图', 'Resource views') },
         viewDefs.map(function (entry) {
           var key = entry[0], label = entry[1]
           return h('button', { key: key, type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-view': key, 'aria-pressed': view === key, disabled: !!busy || !loaded, onClick: function () { switchView(key) } }, label + ' (' + viewCounts[key] + ')')
         })),
+      renderUpdatesPanel(),
+      busy==='rename-inspect' ? renderRenamePanel() : null,
+      following?.ok===false && h('div',{role:'alert',className:'rc-warn'},tr('设置来源暂不可用。请检查档案后刷新。','Settings sources unavailable. Check profiles and refresh.')),
       renderPoolInstallPanel(),
       renderAddForm(),
-      h('div', { className: 'rc-filters' },
+      !inlineMcp && view==='pool' && h('div',{className:'rc-actions',role:'group','aria-label':tr('资源类别','Resource category')},
+        poolKinds.map(({kind,count})=>h('button',{key:kind,type:'button',className:'dshws-btn dshws-btn-sm','data-pool-kind':kind,
+          'aria-pressed':activeKind===kind,disabled:!!busy,onClick:()=>chooseKind(kind)},kindLabel(kind)+' ('+count+')'))),
+      h('div', { className: 'rc-filters',role:'group','aria-label':tr('筛选资源','Filter resources') },
         h('label', { className: 'rc-field rc-search' }, h('span', null, tr('搜索', 'Search')),
-          h('input', { type: 'search', className: 'dshws-input', 'data-rc-search': true, value: query, placeholder: tr('名称、说明、来源或 ID', 'Name, description, source or ID'), 'aria-label': tr('搜索资源', 'Search resources'), onChange: function (e) { setQuery(e.target.value); if (confirm) setConfirm(null); if (editor) setEditor(null) } })),
-        h('label', { className: 'rc-field' }, h('span', null, tr('来源', 'Source')),
-          h('select', { className: 'dshws-select', 'data-rc-filter': 'source', value: sourceFilter, 'aria-label': tr('按来源筛选', 'Filter by source'), onChange: function (e) { setSourceFilter(e.target.value); setConfirm(null); setEditor(null) } },
+          h('input', { ref:searchField,type: 'search', className: 'dshws-input', 'data-rc-search': true, value: query, disabled:!!busy, placeholder: tr('名称、版本、实例或 ID', 'Name, version, instance or ID'), 'aria-label': tr('搜索资源', 'Search resources'), onChange: function (e) { setQuery(e.target.value); dismissRowActions() } })),
+        h('label', { className: 'rc-field' }, h('span', null, tr('提供方', 'Provided by')),
+          h('select', { className: 'dshws-select', 'data-rc-filter': 'source', value: sourceFilter, disabled:!!busy, 'aria-label': tr('按提供方筛选', 'Filter by provider'), onChange: function (e) { setSourceFilter(e.target.value); dismissRowActions() } },
             filterSources.map(function (o) { return h('option', { key: o.id, value: o.id }, o.label) }))),
-        h('label', { className: 'rc-field' }, h('span', null, tr('类型', 'Kind')),
-          h('select', { className: 'dshws-select', 'data-rc-filter': 'kind', value: kindFilter, 'aria-label': tr('按类型筛选', 'Filter by kind'), onChange: function (e) { setKindFilter(e.target.value); setConfirm(null); setEditor(null) } },
+        h('label',{className:'rc-field'},h('span',null,tr('接入实例','Attached to')),
+          h('select',{className:'dshws-select','data-rc-filter':'target',value:attachedTo,disabled:!!busy,onChange:e=>{setAttachedTo(e.target.value);dismissRowActions()}},
+            h('option',{value:''},tr('不限接入实例','Any instance')),
+            Array.from(boundIds,id=>h('option',{key:id,value:id},targetWithId(id))))),
+        view!=='pool' && h('label', { className: 'rc-field' }, h('span', null, tr('类型', 'Kind')),
+          h('select', { className: 'dshws-select', 'data-rc-filter': 'kind', value: kindFilter, disabled:!!busy, 'aria-label': tr('按类型筛选', 'Filter by kind'), onChange: function (e) { chooseKind(e.target.value) } },
             h('option', { key: 'all', value: 'all' }, tr('全部类型', 'All kinds')),
-            KINDS.map(function (k) { return h('option', { key: k, value: k }, kindLabel(k)) })))),
+            KINDS.map(function (k) { return h('option', { key: k, value: k }, kindLabel(k)) }))),
+        h('label',{className:'rc-field'},h('span',null,tr('资源状态','Resource state')),
+          h('select',{className:'dshws-select','data-rc-filter':'status',value:statusFilter,disabled:!!busy,onChange:e=>{setStatusFilter(e.target.value);dismissRowActions()}},
+            Object.entries(statusLabels).map(([key,label])=>h('option',{key,value:key},label+(loaded?' ('+statusCounts[key]+')':'')))))),
+      statusFilter==='attention' && h('p',{className:'rc-note'},tr('包括状态异常、接入受限或连接告警。未报告状态不算异常。','Includes resource warnings, affected attachments and connector alerts. Missing reports alone are not alerts.')),
+      activeKind!=='all' && h('div',{className:'rc-actions',role:'group','aria-label':kindLabel(activeKind)+' · '+tr('资源来源','Resource origin')},
+        h('span',{className:'rc-note'},kindLabel(activeKind)+tr('来源',' origin')),
+        ['all',...Object.keys(originLabels)].map(key=>h('button',{key,type:'button',className:'dshws-btn dshws-btn-sm','data-origin-filter':key,'aria-pressed':originFilter===key,disabled:!!busy,
+          onClick:()=>{setOriginFilter(key);dismissRowActions()}},(key==='all'?tr('全部来源','All origins'):originLabels[key])+' ('+originCounts[key]+')'))),
+      originFilter==='local' && h('div',{className:'rc-note'},tr('包括本地导入、手动配置和没有在线安装记录的资源。','Includes local imports, manual configurations and resources without an online installation record.')),
       h('div', { className: 'rc-summary' },
-        h('span', { className: 'dshws-next-muted', 'data-rc-role': 'count' }, loading && !loaded ? tr('正在读取资源…', 'Loading resources…') : countText),
-        hasFilters ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'clear-filters', disabled: !!busy, onClick: clearFilters }, tr('清除筛选', 'Clear filters')) : null),
+        h('span', { className: 'dshws-next-muted', 'data-rc-role': 'count',role:'status' }, loading && !loaded ? tr('正在读取资源…', 'Loading resources…') : countText),
+        h('div',{className:'rc-actions'},
+          h('label',{className:'rc-sort'},tr('排序','Sort'),
+            h('select',{className:'dshws-select','data-rc-sort':true,value:sortMode,disabled:!!busy,onChange:e=>{setSortMode(e.target.value);dismissRowActions()}},
+              h('option',{value:'default'},tr('默认顺序','Default order')),h('option',{value:'name'},tr('名称升序','Name A–Z')),h('option',{value:'bindings'},tr('接入最多','Most attachments')))),
+          hasFilters || sortMode!=='default' ? h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', 'data-rc-action': 'clear-filters', disabled: !!busy, onClick: clearFilters }, tr('清除筛选', 'Clear filters')) : null)),
       renderConnectors(),
       !loaded && loading ? h('div', { role: 'status', className: 'dshws-next-muted', 'data-rc-loading': true }, tr('正在读取资源中心…', 'Loading the Resource Center…')) : null,
       loaded ? renderList() : null,
       h('details', { className: 'rc-help' },
         h('summary', null, tr('档位与授权影响说明', 'Sharing modes and authorization impact')),
         h('ul', null,
-          h('li', null, h('strong', null, tr('完全共享：', 'Full sharing: ')), tr('同一进程共用缓存、登录身份与额度、配置及插件内业务记录；配置修改会影响所有绑定此档的实例。插件白名单不属于此档，只是由目标实例自己的进程加载的兼容引入。', 'The same runtime shares cache, signed-in identity and quota, configuration and in-plugin records; configuration edits affect every instance attached with this mode. Plugin allowlists are not this tier; they are compatibility imports loaded by the target instance in its own runtime.')),
+          h('li', null, h('strong', null, tr('完全共享：', 'Full sharing: ')), tr('可能共用来源账号、额度和缓存。仅明确共用的设置自动联动；同一进程不代表所有设置都共享。', 'Source accounts, quotas and caches may be shared. Only explicitly shared settings propagate; sharing a runtime does not imply sharing every setting.')),
           h('li', null, h('strong', null, tr('实例共享（配置分开）：', 'Instance sharing (separate config): ')), tr('仅公共池自有、服务端显式声明并通过协议验证的 MCP 可使用此档；同一 owner 进程按实例身份与可选 scopeConfig 调用，实际隔离由服务端决定。普通未标记的 MCP 不变，仍只有完全共享与独立副本。', 'Only pool-owned MCP servers whose protocol explicitly declares and passes verification for scoped support may use this tier. The same owner runtime serves each instance with its own identity and optional scopeConfig; the server decides actual isolation. Ordinary unmarked MCP servers stay unchanged with sharing and separate copies only.')),
           h('li', null, h('strong', null, tr('独立副本：', 'Separate copy: ')), tr('仅复制版本，配置与数据空白起步；切换至此档不会复制现有配置、凭据或业务记录。', 'Version only; configuration and data start empty. Switching to this mode does not copy existing configuration, credentials or records.')),
           h('li', null, h('strong', null, tr('来源与保护：', 'Sources and protection: ')), tr('同名不同来源分别登记；隐身来源的私有清单不显示，已独立发布的条目匿名保留，但依赖该来源在线的直供连接会暂停。', 'Same-name resources from different sources stay separate. Hidden sources omit their private inventory; independently published entries stay anonymous, but live feeds that depend on the hidden source pause.')),
-          h('li', null, h('strong', null, tr('主端与公共池：', 'Main and the public pool: ')), tr('主端资源始终共享，不能设为私有；可将公开的来源资源发布到公共池。池内独立条目移除前须先解除全部接入，移除只影响池登记，不会卸载来源资源。', 'Main resources are always shared and cannot be made private; public source resources can be published to the pool. A standalone pool entry must be unbound before removal, and removal only affects the pool registration, not source resources.')),
+          h('li', null, h('strong', null, tr('主端与公共池：', 'Main and the public pool: ')), tr('停用某个实例的接入不会停服。停止共享服务保留接入，重开后手动重连。全部解除会删除标明的原件或池内安装，其他独立副本保留。', 'Disabling one attachment leaves the service running. Stopping keeps attachments for manual reconnection. Detaching all deletes the indicated original or pool installation, not other independent copies.')),
           h('li', null, h('strong', null, tr('新建独立条目：', 'New standalone entries: ')), tr('大厅仅可新建带真实启动配置的共享 MCP 连接器（stdio 的 command/args 或 HTTP 的 url）；不支持 env、headers、账号或凭据等字段。要请求 scoped 档，必须显式勾选 scopedProtocol（默认关闭），只有真实连接探测验证服务端声明后才会被接受；不勾选则按旧版普通 MCP 发布。插件、技能、轻量工具、模型、预设、提示词等必须先在来源实例存在并开放共享，再从来源行发布，不创建只有名称的空壳占位条目。', 'Only shared MCP servers with a real launch configuration (stdio command/args or HTTP url) can be created in the Hall; env, headers, accounts and credentials are not supported. To request scoped, explicitly tick scopedProtocol (off by default); it is accepted only after a real connection probe verifies the server declaration. Leave it unchecked to publish an ordinary MCP as before. Plugins, skills, JS tools, models, presets and prompts must exist in a source workspace and be shared, then published from that row; name-only placeholder entries are not created.')),
           h('li', null, h('strong', null, tr('版本与迁移：', 'Versions and migration: ')), tr('公共池条目在更新版本时归档旧版。仅大厅可恢复归档版本、删除旧版或取消排队迁移；版本切换与恢复会等待引用它的现有接入空闲，不中断正在运行的任务。迁移预览只列出当前已接入实例并逐项提供改档、停用、断开；只有经验证声明支持的池自有 MCP 可使用 scoped，插件白名单只是兼容引入，不冒充同进程隔离。', 'Pool entries archive old releases on update. Only the Hall can restore archived releases, delete old releases or cancel a queued switch; version switches and restores wait for referencing attachments to be idle and never interrupt running work. Migration preview lists current attachments with per-item edit, disable and disconnect actions; only verified pool-owned MCP servers may use scoped, while plugin allowlists are compatibility imports and never presented as in-runtime isolation.')),
           h('li', null, h('strong', null, tr('真实连接：', 'Live connections: ')), tr('连接器状态来自实际服务报告，与启用、公开或已接入不同；已启用不等于在线。离线时不会自动重载宿主，可手动重连；只有 MCP 连接器提供测试与重连，其他资源类型不显示这两个按钮。需要时请到大厅的配置同步面板处理配置差异。', 'Connector state is reported by the live service and is separate from enabled, public or attached state; enabled does not mean online. Offline connectors never reload a host automatically and can be reconnected manually. Only MCP servers have test and reconnect controls; other resource kinds do not show those buttons. Use the Configuration sync panel in the Hall for configuration differences.')),

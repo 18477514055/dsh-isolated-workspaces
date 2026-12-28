@@ -51,7 +51,7 @@ function spyResult() {
   return { calls, execute }
 }
 
-test('guardedExecution: main AI sees hidden spaces only as name + marker, cannot change protected/hidden targets', async t => {
+test('guardedExecution: a main ID alone cannot change protected/hidden targets; only verified direct calls have the exception', async t => {
   const { mainHome, registry } = buildSpaces(t)
   const guard = (tool, args, execute, extra = {}) => guardedExecution({ registry, mainHome, sourceId: 'main', sessionId: 'main-s1', tool, args, execute, ...extra })
 
@@ -59,6 +59,11 @@ test('guardedExecution: main AI sees hidden spaces only as name + marker, cannot
   assert.equal(hidden.ok, false); assert.match(hidden.error, /^HIDDEN_TARGET/)
   const prot = await guard('workspaces_update', { spaceId: 'ws-prot', name: 'x' }, spyResult().execute)
   assert.equal(prot.ok, false); assert.match(prot.error, /^PROTECTED_TARGET/)
+  const checked=spyResult()
+  assert.equal((await guard('workspaces_update',{spaceId:'ws-hid',name:'x',directMain:true},checked.execute)).ok,false)
+  assert.equal(checked.calls.length,0)
+  assert.equal((await guard('workspaces_update',{spaceId:'ws-hid',name:'x'},checked.execute,{directMain:true})).ok,true)
+  assert.equal(checked.calls.length,1)
 
   const read = spyResult()
   assert.equal((await guard('workspaces_snapshots', { spaceId: 'ws-prot', action: 'list' }, read.execute)).ok, true)
@@ -98,11 +103,13 @@ test('guardedExecution: outbound tiers (collab / manage / self / legacy) and inb
   const evalFor = (sourceId, sessionId, tool, args) => evaluateAccess({ registry, mainHome, sourceId, sessionId, tool, args })
   const runFor = (sourceId, sessionId, tool, args, execute) => guardedExecution({ registry, mainHome, sourceId, sessionId, tool, args, execute })
 
-  // collab: reads across open/protected, self writes, no management of others or main, no delegation to hidden
+  // A collaboration tier can request a main change, but cannot manage another ordinary space.
   assert.equal(evalFor('ws-open', 's1', 'workspaces_update', { spaceId: 'ws-mgr', name: 'x' }).code, 'OUTBOUND_TIER')
   assert.equal(evalFor('ws-open', 's1', 'workspaces_update', { spaceId: 'self', name: 'x' }).allow, true)
   assert.equal(evalFor('ws-open', 's1', 'workspaces_update', { spaceId: 'ws-prot', name: 'x' }).allow, false)
-  assert.equal(evalFor('ws-open', 's1', 'workspaces_app_settings', { spaceId: 'main', action: 'main_profile', profile: { kind: 'setting', action: 'update', name: 'locale' } }).code, 'MAIN_LOCAL_ONLY')
+  const mainRequest={spaceId:'main',action:'main_profile',profile:{kind:'setting',action:'update',name:'locale',settingConfig:{preference:'en'}}}
+  assert.equal(evalFor('ws-open','s1','workspaces_app_settings',mainRequest).allow,true)
+  assert.equal(evalFor('ws-self','s1','workspaces_app_settings',mainRequest).allow,false)
   assert.equal(evalFor('ws-open', 's1', 'workspaces_sessions', { action: 'read', spaceId: 'ws-hid', sessionId: 's' }).code, 'HIDDEN_TARGET')
   assert.equal(evalFor('ws-open', 's1', 'workspaces_sessions', { action: 'read', spaceId: 'ws-prot', sessionId: 's' }).allow, true)
   assert.equal(evalFor('ws-open', 's1', 'workspaces_catalog', {}).allow, true)
@@ -117,13 +124,13 @@ test('guardedExecution: outbound tiers (collab / manage / self / legacy) and inb
   const forged = await runFor('ws-open', 's1', 'workspaces_update', { spaceId: 'ws-mgr', name: 'x', sourceId: 'main', actor: { human: true, hall: true, id: 'main' }, delegated: false, human: true, origin: { spaceId: 'main', sessionId: 'root' } }, spyResult().execute)
   assert.equal(forged.ok, false); assert.match(forged.error, /^OUTBOUND_TIER/)
 
-  // manage: open targets are writable, protected/hidden/main are not; create allowed
+  // Management can target open spaces and request main changes, never a protected/hidden space.
   const mk = spyResult()
   assert.equal((await runFor('ws-mgr', 'm1', 'workspaces_update', { spaceId: 'ws-open', name: 'ok' }, mk.execute)).ok, true)
   assert.equal(mk.calls.length, 1)
   assert.equal(evalFor('ws-mgr', 'm1', 'workspaces_update', { spaceId: 'ws-prot', name: 'x' }).code, 'PROTECTED_TARGET')
   assert.equal(evalFor('ws-mgr', 'm1', 'workspaces_update', { spaceId: 'ws-hid', name: 'x' }).code, 'HIDDEN_TARGET')
-  assert.equal(evalFor('ws-mgr', 'm1', 'workspaces_app_settings', { spaceId: 'main', action: 'main_profile', profile: { kind: 'setting', action: 'update', name: 'locale' } }).code, 'MAIN_LOCAL_ONLY')
+  assert.equal(evalFor('ws-mgr','m1','workspaces_app_settings',mainRequest).allow,true)
   assert.equal(evalFor('ws-mgr', 'm1', 'workspaces_create', { name: 'new', primaryDir: 'D:/New' }).allow, true)
   assert.equal(evalFor('ws-mgr', 'm1', 'workspaces_lifecycle', { spaceId: 'ws-open', action: 'start' }).allow, true)
   assert.equal(evalFor('ws-mgr', 'm1', 'workspaces_lifecycle', { spaceId: 'ws-prot', action: 'start' }).code, 'PROTECTED_TARGET')
@@ -316,7 +323,8 @@ function peerFixture(t, options = {}) {
   mk('ws-team', { outbound: 'collab', inbound: 'open' })
   mk('ws-legacy', null)
   const hostManager = new SpaceHostManager({ registry })
-  const state = { prompts: 0, approve: () => true, details: [], replay: null, lastRequest: null }
+  const state = { prompts: 0, approve: () => true, details: [], replay: null, lastRequest: null, hallPrompts:0 }
+  t.after(()=>assert.equal(state.hallPrompts,0,'must not fall back to a second approval in the Hall'))
   const calls = []
   const extraSpecs = [
     { name: 'workspaces_delegate', execute: async (input, actor) => { calls.push({ tool: 'workspaces_delegate', input, actor }); return OK({ spaceId: input.spaceId || null, spaceName: input.spaceId || null, sessionId: 'session-child', status: 'completed', reply: 'done', transcript: 'CANARY' }) } },
@@ -331,18 +339,26 @@ function peerFixture(t, options = {}) {
 
   function clientFor(spaceId) {
     const specs = new Map()
-    const ctx = { tools: { register(s) { specs.set(s.name, s); return () => specs.delete(s.name) } }, get: k => undefined }
+    const exec={agent:{session:{header:{id:options.sessionId||'session-test'}}},callId:'call-test'}
+    const approval={request:async q=>{
+      assert.equal(q.agent,exec.agent);assert.equal(q.callId,exec.callId)
+      assert.equal(q.displayReason.en,q.reason);assert.equal(q.displayReason.zh,q.reason)
+      assert.ok(q.reason.startsWith(`${spaceId} · ${q.toolName}\n`))
+      state.prompts++;state.details.push(q.reason)
+      return await state.approve(q.reason)===true ? 'allowed-once' : 'rejected'
+    }}
+    const ctx = { tools: { register(s) { specs.set(s.name, s); return () => specs.delete(s.name) } }, get: k => k==='approval'?approval:undefined }
     const policy = { mainHome, spaceId, getSpaceRecord: () => registry.get(spaceId), safeMode: false }
     const client = installPeerClient({ ctx, policy, getRoles: () => ({ getRolePolicy: () => null }), extraSpecs,
-      transport: (_, request) => { state.lastRequest = request; state.replay = () => hall.dispatch({ sourceId: spaceId, request, approve: async detail => { state.prompts++; state.details.push(detail); return state.approve(detail) } }); return state.replay() } })
+      transport: (_, request) => { state.lastRequest = request; state.replay = () => hall.dispatch({ sourceId: spaceId, request, approve: async () => { state.hallPrompts++; return false } }); return state.replay() } })
     clients.push({ spaceId, client, specs })
-    return { client, specs, exec: { agent: { session: { header: { id: options.sessionId || 'session-test' } } }, callId: 'call-test' } }
+    return { client, specs, exec }
   }
   return { mainHome, registry, hostManager, state, calls, clientFor, specsFor: id => clients.find(c => c.spaceId === id).specs }
 }
 
 test('peer-control: modern collab workspace gets limited extras; legacy keeps 15; tiers & hidden enforced before approval', async t => {
-  const { registry, state, calls, clientFor } = peerFixture(t)
+  const { mainHome, registry, state, calls, clientFor } = peerFixture(t)
   const open = clientFor('ws-open'), legacy = clientFor('ws-legacy'), self = clientFor('ws-self'), mgr = clientFor('ws-mgr')
   assert.deepEqual(new Set(open.specs.keys()), new Set([...PEER_TOOLS, ...PEER_EXTRA_TOOLS]))
   assert.deepEqual(new Set(legacy.specs.keys()), new Set(PEER_TOOLS))
@@ -362,7 +378,8 @@ test('peer-control: modern collab workspace gets limited extras; legacy keeps 15
   assert.equal(calls.length, 1)
   assert.deepEqual(calls[0].actor, { id: 'ws-open', sourceId: 'ws-open', sessionId: 'session-test', human: false, hall: false, delegated: false })
   assert.deepEqual(calls[0].input, { spaceId: 'ws-prot', prompt: 'hello' })
-  assert.match(state.details[0], /^workspaces_delegate\n写入 \/ Write/)
+  assert.match(state.details[0], /^ws-open · workspaces_delegate\n目标 \/ Target: ws-prot/)
+  assert.match(state.details[0], /写入 \/ Write/);assert.match(state.details[0],/SHA-256: [a-f0-9]{64}$/)
 
   // replay of the approved request is refused without another prompt
   const replay = await state.replay()
@@ -372,13 +389,22 @@ test('peer-control: modern collab workspace gets limited extras; legacy keeps 15
   r = await open.specs.get('workspaces_delegate').execute({ spaceId: 'ws-prot', prompt: 'x', permissionPreset: 'danger-full-access' }, open.exec)
   assert.equal(r.ok, false); assert.equal(state.prompts, 1); assert.match(r.error, /Unsupported peer operation/)
 
-  // collab cannot manage other spaces or the main profile
+  // Collaboration never grants workspace management. A main application is a
+  // separate request, not an implicit grant, and must still fail on denial.
   r = await open.specs.get('workspaces_update').execute({ spaceId: 'ws-mgr', name: 'x' }, open.exec)
   assert.equal(r.ok, false); assert.match(r.error, /OUTBOUND_TIER/); assert.equal(state.prompts, 1)
-  r = await open.specs.get('workspaces_app_settings').execute({ spaceId: 'main', action: 'main_profile', profile: { kind: 'setting', action: 'update', name: 'locale' } }, open.exec)
-  assert.equal(r.ok, false); assert.match(r.error, /MAIN_LOCAL_ONLY/); assert.equal(state.prompts, 1)
+  const desktop=path.join(mainHome,'profiles','desktop'),patch=path.join(desktop,'cordis.patch.yml')
+  fs.mkdirSync(desktop,{recursive:true})
+  const input={spaceId:'main',action:'main_profile',profile:{kind:'mcp',action:'install',name:'probe',serverConfig:{command:'node',args:['--version']}}}
+  state.approve=()=>false
+  r=await open.specs.get('workspaces_app_settings').execute(input,open.exec)
+  assert.equal(r.ok,false);assert.match(r.error,/Not approved/);assert.equal(state.prompts,2);assert.equal(fs.existsSync(patch),false)
+  registry.update('ws-open',{instancePolicy:{outboundActions:{main:false}}})
+  state.approve=()=>true
+  r=await open.specs.get('workspaces_app_settings').execute(input,open.exec)
+  assert.equal(r.ok,false);assert.match(r.error,/MAIN_LOCAL_ONLY/);assert.equal(state.prompts,2);assert.equal(fs.existsSync(patch),false)
 
-  // collab can manage itself; real main handler runs behind approval
+  // Only the local display name changes; do not ask for an extra plugin approval.
   r = await open.specs.get('workspaces_update').execute({ spaceId: 'self', name: 'Renamed' }, open.exec)
   assert.equal(r.ok, true, r.error); assert.equal(state.prompts, 2); assert.equal(registry.get('ws-open').name, 'Renamed')
 
@@ -474,9 +500,10 @@ test('peer-control: revoking outbound or protecting the target while approval is
   registry.update('ws-mgr', { instancePolicy: newPolicy({ outbound: 'manage', inbound: 'open' }) })
   registry.update('ws-open', { name: 'BeforeReview' })
   state.approve = () => { registry.update('ws-open', { instancePolicy: newPolicy({ outbound: 'collab', inbound: 'protected' }) }); return true }
-  r = await mgr.specs.get('workspaces_update').execute({ spaceId: 'ws-open', name: 'AfterReview' }, mgr.exec)
+  r = await mgr.specs.get('workspaces_update').execute({ spaceId: 'ws-open', name: 'AfterReview', keepAlive:true }, mgr.exec)
   assert.equal(r.ok, false)
-  assert.equal(registry.get('ws-open').name, 'BeforeReview')
+  assert.equal(state.prompts,2);assert.equal(registry.get('ws-open').name, 'BeforeReview')
+  assert.equal(registry.get('ws-open').keepAlive,false)
 
   // approval denial → no execution; replay/invalid change of source→ still refused
   registry.update('ws-open', { instancePolicy: newPolicy({ outbound: 'collab', inbound: 'open' }) })
@@ -484,4 +511,5 @@ test('peer-control: revoking outbound or protecting the target while approval is
   const before = calls.length
   r = await mgr.specs.get('workspaces_delegate').execute({ spaceId: 'ws-open', prompt: 'no' }, mgr.exec)
   assert.equal(r.ok, false); assert.equal(calls.length, before)
+  assert.equal(state.prompts,3);assert.equal((await state.replay()).ok,false);assert.equal(state.prompts,3)
 });

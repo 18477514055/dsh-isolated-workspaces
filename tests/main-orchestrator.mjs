@@ -151,7 +151,7 @@ try {
       method: req.method,
       body,
       ctx: { get: (k) => (k === 'sessionController' ? fakeSessionController : null) },
-      policy: { spaceId: boundSpaceId, mainHome, primaryDir: projA },
+      policy: { spaceId: boundSpaceId, mainHome, primaryDir: projA, getSpaceRecord:()=>registry.get(boundSpaceId) },
     })
     res.writeHead(out.status || 200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(out.body))
@@ -244,7 +244,8 @@ try {
   const callTool = async (name, args = {}) => {
     const t = registeredTools.get(name)
     assert.ok(t, `工具 ${name} 必须已注册`)
-    const res = await t.execute(args, {})
+    const id='session-main-tool-fixture'
+    const res = await t.execute(args,{agent:{session:{id,header:{id,origin:'user'}}}})
     return { ...res, parsed: res.data ? JSON.parse(res.data) : null }
   }
 
@@ -388,7 +389,7 @@ try {
   assert.match(del1.parsed.reply, /生成测试报告/)
   const delSid = del1.parsed.sessionId
   assert.equal(del1.parsed.afterSeq, 2)
-  const listLive = await handleSpaceDelegateRoute({ route: '/internal/delegate/sessions', method: 'GET', ctx: { sessionController: fakeSessionController } })
+  const listLive = await handleSpaceDelegateRoute({ route: '/internal/delegate/sessions', method: 'GET', policy:{spaceId:spId,getSpaceRecord:()=>registry.get(spId)},ctx: { sessionController: fakeSessionController } })
   assert.deepEqual(listLive.body.sessions, [{ sessionId: delSid }])
   const status = (args = {}) => callTool('workspaces_delegate_status', { spaceId: spId, sessionId: delSid, ...args })
   const immediate = (await status()).parsed

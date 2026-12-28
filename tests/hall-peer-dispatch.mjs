@@ -18,18 +18,26 @@ function fixture(t){
   const spaceId='ws-src', policy={mainHome,spaceId,getSpaceRecord:()=>registry.get(spaceId)}
   for(const id of [spaceId,'ws-dst']) registry.create({id,name:id,primaryDir:mainHome,ledger:{autoInit:false}})
   const desktop=path.join(mainHome,'profiles','desktop');fs.mkdirSync(desktop,{recursive:true})
-  const state={role:false,approve:()=>true,pass:'rejected',prompts:0}
+  const state={role:false,approve:()=>true,pass:'rejected',prompts:0,hallPrompts:0}
+  const exec={agent:{session:{header:{id:'session-test'}}},callId:'call-test'}
+  const approval={request:async q=>{
+    assert.equal(q.agent,exec.agent);assert.equal(q.callId,exec.callId)
+    assert.equal(q.reason,q.displayReason.zh);assert.equal(q.reason,q.displayReason.en)
+    if(q.toolName==='workspaces_app_settings') return state.pass
+    assert.equal(q.toolName,'workspaces_update');assert.match(q.reason,/ws-dst/)
+    state.prompts++;return await state.approve(q.reason)===true?'allowed-once':'rejected'
+  }}
   const specs=new Map(),capture={register(s){specs.set(s.name,s);return ()=>specs.delete(s.name)}}
-  const ctx={tools:capture,get:k=>k==='approval'?{request:async()=>state.pass}:undefined}
+  const ctx={tools:capture,get:k=>k==='approval'?approval:undefined}
   const env={mainHome,registry,hostManager,ctx,config:{}}
   const direct=new Map(),main=installMainOrchestratorTools({...env,capture:{register:s=>{direct.set(s.name,s)}}})
   const hall=createPeerDispatcher({...env,verifySource:(id,body)=>id===spaceId && client.check(body)})
   const client=installPeerClient({ctx,policy,getRoles:()=>({getRolePolicy:()=>state.role}),transport:(_,request)=>{
-    state.replay=()=>hall.dispatch({sourceId:spaceId,request,approve:async detail=>{state.prompts++;return state.approve(detail)}})
+    state.replay=()=>hall.dispatch({sourceId:spaceId,request,approve:async()=>{state.hallPrompts++;return false}})
     return state.replay()
   }})
-  const exec={agent:{session:{header:{id:'session-test'}}},callId:'call-test'}
   t.after(()=>{client.dispose();hall.dispose();main.dispose();safeRemoveDir(mainHome)})
+  t.after(()=>assert.equal(state.hallPrompts,0))
   return {state,registry,specs,desktop,exec,client,direct,mainHome}
 }
 
@@ -54,14 +62,17 @@ test('peer tools follow official schemas, local approval and cross-space scope a
 
 test('reject replay, bound role, role change and target change during human review',async t=>{
   const {state,registry,specs,exec}=fixture(t)
-  const run=()=>specs.get('workspaces_update').execute({spaceId:'ws-dst',name:'Renamed'},exec)
+  const run=()=>specs.get('workspaces_update').execute({spaceId:'ws-dst',name:'Renamed',keepAlive:true},exec)
+  const ordinary=await specs.get('workspaces_update').execute({spaceId:'ws-dst',name:'Original'},exec)
+  assert.equal(ordinary.ok,true);assert.equal(registry.get('ws-dst').name,'Original');assert.equal(state.prompts,0)
   state.role=true;assert.equal((await run()).ok,false);assert.equal(state.prompts,0)
   state.role=false;state.approve=()=>{state.role=true;return true};assert.equal((await run()).ok,false)
-  assert.equal(registry.get('ws-dst').name,'ws-dst');state.role=false
+  assert.equal(registry.get('ws-dst').name,'Original');assert.equal(registry.get('ws-dst').keepAlive,false);state.role=false
   state.approve=()=>{registry.update('ws-dst',{name:'Changed'});return true};assert.equal((await run()).ok,false)
-  assert.equal(registry.get('ws-dst').name,'Changed')
+  assert.equal(registry.get('ws-dst').name,'Changed');assert.equal(registry.get('ws-dst').keepAlive,false)
   state.approve=()=>true;assert.equal((await run()).ok,true);assert.equal(registry.get('ws-dst').name,'Renamed')
   assert.equal((await state.replay()).ok,false);assert.equal(state.prompts,3)
+  assert.equal(registry.get('ws-dst').keepAlive,true)
 })
 
 test('main history is opt-in, private fields stay out of peer responses',async t=>{

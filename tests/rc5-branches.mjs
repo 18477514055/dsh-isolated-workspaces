@@ -22,7 +22,9 @@ for (const native of [false, true]) test('same client with desktop bridge=' + na
   store.set({ mode: 'main', hallSubView: 'home', spaces })
   try {
     await act(async () => { view = create(React.createElement(WorkspaceHallMain)) })
-    const buttons = view.root.findAllByProps({ className: 'dshws-launch' })[0]?.findAllByType('button').length || 0
+    const buttons = view.root.findByProps({className:'dshws-launch'}).findAllByProps({className:'ws-entry-name'})
+    assert.deepEqual(buttons.map(b=>b.props['data-launch-id'] || (b.props['data-main']==='true'?'main':null)),['main','a','b','c'])
+    assert.ok(buttons.every(b=>b.type==='button' && !b.props.disabled))
     const stop = JSON.stringify(view.toJSON()).includes('只退出主界面')
     await act(async () => view.unmount())
     store.set({ mode: 'main', openTabs: [{ id: 'a', name: 'Fixture a' }], activeTabId: 'a' })
@@ -33,8 +35,8 @@ for (const native of [false, true]) test('same client with desktop bridge=' + na
     await act(async () => { view = create(React.createElement(SwitcherOverlay)) })
     const side = view.root.findAllByProps({ className: 'dshws-launch dshws-launch-side' }).length
     const text = JSON.stringify(view.toJSON())
-    console.log({ native, buttons, stop, pills, side })
-    assert.equal(buttons, 4); assert.equal(stop, native); assert.equal(pills, 0)
+    console.log({ native, buttons:buttons.length, stop, pills, side })
+    assert.equal(buttons.length, 4); assert.equal(stop, native); assert.equal(pills, 0)
     assert.equal(side, 1); assert.ok(text.includes('打开工作空间大厅'))
     assert.equal(text.includes('只退出主界面'), false, 'the chooser never carries main lifecycle actions')
   } finally { await act(async () => view?.unmount()) }
@@ -79,6 +81,20 @@ test('host view links the guest, keeps a real exit until linked and accepts only
     assert.equal(store.state.switcherOpen, true)
     assert.equal(store.state.switcherAnchorRect.left, 12)
     assert.equal(store.state.switcherAnchorRect.top, 88)
+    const navigate = (...args) => act(async () => node.listeners['did-start-navigation'](...args))
+    const ready = () => act(async () => node.listeners['console-message']({ message: SIGNAL + ':ready' }))
+    await navigate({ url: tab.launchUrl + '#details', isMainFrame: true, isInPlace: true })
+    await navigate({ url: tab.launchUrl + 'other', isMainFrame: true, isSameDocument: true })
+    await navigate({}, 'https://example.invalid/frame', false, false)
+    assert.equal(exits(), 0, 'in-page changes and subframes keep the handshake')
+    await navigate({ url: tab.launchUrl, isMainFrame: true, isInPlace: false })
+    assert.equal(exits(), 1, 'reloading the same URL restores the exit')
+    await ready()
+    assert.equal(exits(), 1, 'the departing guest cannot hide the exit')
+    await act(async () => node.listeners['did-finish-load']())
+    assert.equal(exits(), 1, 'same-origin document without a handshake has an exit')
+    await ready()
+    assert.equal(exits(), 0, 'only a fresh handshake hides it')
     node.url = 'https://evil.invalid/'
     await act(async () => node.listeners['did-start-navigation']({ url: node.url, isMainFrame: true }))
     assert.equal(exits(), 1, 'leaving the workspace restores the exit')

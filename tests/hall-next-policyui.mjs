@@ -1,448 +1,234 @@
+// Exercise the shipped classic client and the real CompanionFields. Only host
+// transport, app state, and unrelated overview operations are fixtures.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
-import {fileURLToPath} from 'node:url'
 import React from 'react'
-import {act, create} from 'react-test-renderer'
+import {act,create} from 'react-test-renderer'
+import {newPolicy,policyOf,policyPatch} from '../lib/instance-policy.js'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-const testsDir = path.dirname(fileURLToPath(import.meta.url))
-const fragmentPath = path.join(testsDir, '..', 'tools', 'instance-panel.inc')
-const source = fs.readFileSync(fragmentPath, 'utf8')
-
-function load(lang = 'zh') {
-  const roleText = (zh, en) => (lang === 'en' ? en : zh)
-  const h = React.createElement
-  // Same shape as lead's inline step: declarations live inside a function scope.
-  const build = new Function('h', 'React', 'roleText', source + '\nreturn { InstancePolicyPanel: InstancePolicyPanel, CreationChooser: CreationChooser }')
-  return build(h, React, roleText)
+globalThis.IS_REACT_ACT_ENVIRONMENT=true
+const read=file=>fs.readFileSync(new URL(file,import.meta.url),'utf8').replaceAll('\r\n','\n')
+const client=read('../lib/client.js'), fragment=read('../tools/instance-panel.inc').trim()
+const h=React.createElement
+const installed={hub:{id:'dsh-session-axis',available:true,version:'2.4.0'},ledger:{id:'dsh-ledger-memory',available:true,version:'1.10.0'}}
+function block(first,next){
+  const begin=client.indexOf(`function ${first}(`),end=client.indexOf(`function ${next}(`,begin)
+  assert.ok(begin>=0 && end>begin,`missing shipped block ${first} → ${next}`)
+  return client.slice(begin,end)
 }
-
-function clean(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)) }
-function txt(view) { return JSON.stringify(view.toJSON()) }
-function tick() { return new Promise(resolve => setImmediate(resolve)) }
-
-async function mount(t, element) {
+function load(lang='zh',host={}){
+  const first=client.indexOf(fragment)
+  assert.ok(first>=0 && first===client.lastIndexOf(fragment),'packaged panel must match the single assembled client fragment')
+  const store={state:{lang,spaces:[],...host.state},set:patch=>Object.assign(store.state,patch)}
+  const deps={h,React,store,roleText:(zh,en)=>lang==='en'?en:zh,window:{__DSH_INDEPENDENT_HALL__:true},
+    panelRequest:host.request,useWsStore:()=>store.state,refreshSpaceInfo:()=>{},refreshMainData:()=>{},WorkspaceOperations:()=>null}
+  const source=[client.slice(first,first+fragment.length),block('roleButton','roleNote'),block('CompanionFields','SettingsChoice'),
+    block('validWebPort','WorkspaceOperations'),block('MainInstanceEditor','SpaceSettingsPanel'),block('settingsDiff','SessionQuickTools'),
+    'return {PolicyFields,InstancePolicyPanel,MainInstanceEditor,WorkspaceEditor,CreationChooser,CompanionFields,policyFieldsValue,policyFieldsPatch}'].join('\n')
+  return new Function(...Object.keys(deps),source)(...Object.values(deps))
+}
+const txt=view=>JSON.stringify(view.toJSON())
+async function mount(t,element){
   let view
-  await act(async () => { view = create(element) })
-  t.after(async () => { await act(async () => { view?.unmount() }) })
-  for (let i = 0; i < 3; i++) await act(async () => { await tick() })
+  await act(async()=>{view=create(element)})
+  t.after(async()=>{await act(async()=>{view.unmount()})})
   return view
 }
-async function settle() {
-  for (let i = 0; i < 3; i++) await act(async () => { await tick() })
-}
+const by=(v,key,value)=>v.root.findByProps({[key]:value})
+const feature=(v,k)=>by(v,'data-feature',k)
+const companion=(v,k)=>by(v,'data-companion',k)
+const action=(v,k)=>by(v,'data-policy-action',k)
+const tier=(v,k,val)=>v.root.find(n=>n.type==='button' && n.props['data-policy']===k && n.props['data-value']===val)
+const click=async node=>{assert.ok(!node.props.disabled);await act(async()=>{await node.props.onClick()})}
+const change=async (node,v)=>{assert.ok(!node.props.disabled);await act(async()=>{node.props.onChange({target:typeof v==='boolean'?{checked:v}:{value:v}})})}
+const save=v=>by(v,'data-action','save-policy')
 
-function policyButton(view, kind, value) {
-  return view.root.find(n => n.type === 'button' && n.props['data-policy'] === kind && n.props['data-value'] === value)
-}
-function modeButton(view, id) {
-  return view.root.find(n => n.type === 'button' && n.props['data-mode'] === id)
-}
-function feature(view, key) { return view.root.findByProps({ 'data-feature': key }) }
-async function clickSave(view) {
-  await act(async () => {
-    view.root.findByProps({ 'data-action': 'save-policy' }).props.onClick()
-  })
-  await settle()
-}
-
-const NEW_FEATURES = { guide: true, context: false, gate: 'off', ledger: 'off', hub: 'off', preset: 'off', roles: false, knowledge: false, flows: false, preferences: false }
-const LEGACY_FEATURES = { guide: true, context: true, gate: 'auto', ledger: 'builtin', hub: 'external', preset: 'auto', roles: true, knowledge: true, flows: true, preferences: true }
-
-test('InstancePolicyPanel controlled mode is pure, defaults to collab/open/guide and emits the next standard policy', async t => {
-  const { InstancePolicyPanel } = load('zh')
-  const calls = []
-  const emitted = []
-  const request = (...args) => { calls.push(args); throw new Error('controlled mode must not request') }
-  const onChange = next => { emitted.push(next) }
-  const props = { request, spaceId: 'ws-a', onChange }
-
-  let view = await mount(t, React.createElement(InstancePolicyPanel, props))
-  assert.equal(calls.length, 0, 'controlled panel must not call request')
-  assert.equal(emitted.length, 0, 'mounting is not an edit')
-  let text = txt(view)
-  assert.match(text, /实例策略/)
-  assert.match(text, /对外能力/)
-  assert.match(text, /入站保护/)
-  assert.match(text, /增强功能/)
-  assert.doesNotMatch(text, /旧版沿用/)
-
-  // New-space defaults: collab / open / only guide on, ledger autoInit is not part of this policy.
-  assert.equal(policyButton(view, 'outbound', 'collab').props['aria-pressed'], true)
-  assert.equal(policyButton(view, 'outbound', 'self').props['aria-pressed'], false)
-  assert.equal(policyButton(view, 'outbound', 'manage').props['aria-pressed'], false)
-  assert.equal(policyButton(view, 'inbound', 'open').props['aria-pressed'], true)
-  assert.equal(policyButton(view, 'inbound', 'protected').props['aria-pressed'], false)
-  assert.equal(policyButton(view, 'inbound', 'hidden').props['aria-pressed'], false)
-  assert.equal(feature(view, 'guide').props.checked, true)
-  for (const key of ['context', 'roles', 'knowledge', 'flows', 'preferences']) assert.equal(feature(view, key).props.checked, false, key)
-  for (const key of ['gate', 'ledger', 'hub', 'preset']) assert.equal(feature(view, key).props.value, 'off', key)
-
-  // Toggle context -> parent receives a complete copy, the original object is untouched.
-  const expected1 = { outbound: 'collab', inbound: 'open', features: { ...NEW_FEATURES, context: true }, legacy: false }
-  await act(async () => { feature(view, 'context').props.onChange({ target: { checked: true } }) })
-  assert.equal(emitted.length, 1)
-  assert.deepEqual(clean(emitted[0]), expected1)
-  assert.equal(calls.length, 0)
-  assert.equal(feature(view, 'context').props.checked, false, 'the component stays controlled until the parent passes the new value back')
-
-  await act(async () => { view.update(React.createElement(InstancePolicyPanel, { ...props, initial: emitted.at(-1) })) })
-  assert.equal(feature(view, 'context').props.checked, true)
-
-  // Inbound radio -> hidden.
-  await act(async () => { policyButton(view, 'inbound', 'hidden').props.onClick() })
-  const expected2 = { ...expected1, inbound: 'hidden' }
-  assert.deepEqual(clean(emitted.at(-1)), expected2)
-  await act(async () => { view.update(React.createElement(InstancePolicyPanel, { ...props, initial: emitted.at(-1) })) })
-  assert.equal(policyButton(view, 'inbound', 'hidden').props['aria-pressed'], true)
-
-  // Gate select -> auto.
-  await act(async () => { feature(view, 'gate').props.onChange({ target: { value: 'auto' } }) })
-  const expected3 = { ...expected2, features: { ...expected2.features, gate: 'auto' } }
-  assert.deepEqual(clean(emitted.at(-1)), expected3)
-  await act(async () => { view.update(React.createElement(InstancePolicyPanel, { ...props, initial: emitted.at(-1) })) })
-
-  // Outbound -> self.
-  await act(async () => { policyButton(view, 'outbound', 'self').props.onClick() })
-  const expected4 = { ...expected3, outbound: 'self' }
-  assert.deepEqual(clean(emitted.at(-1)), expected4)
-  assert.equal(calls.length, 0)
-  assert.equal(emitted.length, 4)
-
-  // No save footer is offered in wizard (controlled) mode, and all edits remain pure.
-  assert.equal(view.root.findAllByProps({ 'data-action': 'save-policy' }).length, 0)
-})
-
-test('legacy policy loads from GET, shows 旧版沿用 and only clears it after a successful standard POST', async t => {
-  const { InstancePolicyPanel } = load('zh')
-  const legacyPolicy = { outbound: 'manage', inbound: 'open', features: { ...LEGACY_FEATURES }, legacy: true }
-  let server = clean(legacyPolicy)
-  const calls = []
-  let failNext = null
-  async function request(route, body) {
-    calls.push({ route, body: clean(body), argc: arguments.length })
-    assert.equal(route, '/instance-policy')
-    if (arguments.length === 1) return { ok: true, policy: clean(server) }
-    if (failNext) { const error = failNext; failNext = null; throw error }
-    server = { ...clean(body.instancePolicy), legacy: false }
-    return { ok: true, policy: clean(server) }
-  }
-
-  const view = await mount(t, React.createElement(InstancePolicyPanel, { request, spaceId: 'ws-legacy' }))
-  assert.equal(calls.length, 1)
-  assert.deepEqual(calls[0], { route: '/instance-policy', body: undefined, argc: 1 }, 'GET carries no body')
-
-  let text = txt(view)
-  assert.match(text, /旧版沿用/)
-  assert.match(text, /旧版行为/)
-  assert.equal(view.root.findByProps({ 'data-panel': 'instance-policy' }).props['data-legacy'], 'true')
-  assert.equal(view.root.findByProps({ 'data-legacy-badge': 'true' }).props.children, '旧版沿用')
-  assert.equal(view.root.findByProps({ 'data-legacy-notice': 'true' }).props.role, 'note')
-
-  // Values returned by policyOf are shown as-is.
-  assert.equal(policyButton(view, 'outbound', 'manage').props['aria-pressed'], true)
-  assert.equal(policyButton(view, 'inbound', 'open').props['aria-pressed'], true)
-  for (const key of ['guide', 'context', 'roles', 'knowledge', 'flows', 'preferences']) assert.equal(feature(view, key).props.checked, true, key)
-  assert.equal(feature(view, 'gate').props.value, 'auto')
-  assert.equal(feature(view, 'ledger').props.value, 'builtin')
-  assert.equal(feature(view, 'hub').props.value, 'external')
-  assert.equal(feature(view, 'preset').props.value, 'auto')
-
-  const saveButton = () => view.root.findByProps({ 'data-action': 'save-policy' })
-  assert.equal(saveButton().props.disabled, true, 'save is disabled before an edit')
-
-  await act(async () => { feature(view, 'context').props.onChange({ target: { checked: false } }) })
-  await act(async () => { policyButton(view, 'outbound', 'self').props.onClick() })
-  assert.equal(saveButton().props.disabled, false)
-  assert.match(txt(view), /旧版沿用/, 'the stored legacy marker stays until save succeeds')
-
-  // A failed save is announced, retains the draft and keeps the legacy marker.
-  failNext = new Error('mock save failure')
-  await clickSave(view)
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1].argc, 2)
-  assert.deepEqual(clean(calls[1].body), { instancePolicy: { outbound: 'self', inbound: 'open', features: { ...LEGACY_FEATURES, context: false } } })
-  const alert = view.root.findByProps({ role: 'alert' })
-  assert.equal(alert.props['data-error'], 'save')
-  assert.equal(alert.props.children, 'mock save failure')
-  assert.equal(policyButton(view, 'outbound', 'self').props['aria-pressed'], true, 'draft survives failure')
-  assert.equal(feature(view, 'context').props.checked, false)
-  assert.equal(saveButton().props.disabled, false)
-  assert.match(txt(view), /旧版沿用/)
-
-  // Successful save posts only the unified fields (never legacy) and refreshes the view.
-  await clickSave(view)
-  assert.equal(calls.length, 3)
-  const posted = calls[2].body
-  assert.deepEqual(Object.keys(posted), ['instancePolicy'])
-  assert.deepEqual(Object.keys(posted.instancePolicy).sort(), ['features', 'inbound', 'outbound'])
-  assert.equal('legacy' in posted.instancePolicy, false)
-  assert.equal('legacy' in posted.instancePolicy.features, false)
-  assert.deepEqual(clean(posted.instancePolicy), { outbound: 'self', inbound: 'open', features: { ...LEGACY_FEATURES, context: false } })
-  assert.equal(view.root.findAllByProps({ 'data-legacy-badge': 'true' }).length, 0)
-  assert.equal(view.root.findByProps({ 'data-panel': 'instance-policy' }).props['data-legacy'], 'false')
-  assert.equal(saveButton().props.disabled, true)
-  const status = view.root.findByProps({ 'data-status': 'policy' })
-  assert.equal(status.props.role, 'status')
-  assert.match(JSON.stringify(status.children), /已保存/)
-  assert.equal(feature(view, 'context').props.checked, false)
-  assert.equal(policyButton(view, 'outbound', 'self').props['aria-pressed'], true)
-})
-
-test('main panel exposes only the whitelisted enhancements and posts only features', async t => {
-  const { InstancePolicyPanel } = load('zh')
-  const serverPolicy = { outbound: 'manage', inbound: 'hidden', features: { guide: true, context: true, gate: 'builtin', ledger: 'off', hub: 'external', preset: 'auto', roles: true, knowledge: false, flows: true, preferences: false }, legacy: false }
-  const calls = []
-  async function request(route, body) {
-    calls.push({ route, body: clean(body), argc: arguments.length })
-    if (arguments.length === 1) return { ok: true, policy: clean(serverPolicy) }
-    return { ok: true, needsReload: true, policy: { ...clean(body.instancePolicy), legacy: false } }
-  }
-
-  const view = await mount(t, React.createElement(InstancePolicyPanel, { request, spaceId: 'main' }))
-  assert.equal(calls.length, 1)
-  const root = view.root.findByProps({ 'data-panel': 'instance-policy' })
-  assert.equal(root.props['data-main'], 'true')
-  assert.match(txt(view), /主端增强设置/)
-
-  // Permission controls and whole outbound/inbound sections are absent on the main side.
-  assert.equal(view.root.findAll(n => n.type === 'button' && n.props['data-policy'] !== undefined).length, 0)
-  assert.equal(view.root.findAllByProps({ 'data-section': 'outbound' }).length, 0)
-  assert.equal(view.root.findAllByProps({ 'data-section': 'inbound' }).length, 0)
-  assert.equal(view.root.findAllByProps({ 'data-section': 'features' }).length, 1)
-  assert.equal(view.root.findAll(n => (n.type === 'input' || n.type === 'select') && n.props['data-feature']).length, 10)
-
-  // All feature values still come from the server policy.
-  assert.equal(feature(view, 'context').props.checked, true)
-  assert.equal(feature(view, 'gate').props.value, 'builtin')
-  assert.equal(feature(view, 'hub').props.value, 'external')
-  assert.equal(feature(view, 'preset').props.value, 'auto')
-  assert.equal(feature(view, 'roles').props.checked, true)
-  assert.equal(feature(view, 'knowledge').props.checked, false)
-  assert.equal(feature(view, 'flows').props.checked, true)
-
-  await act(async () => { feature(view, 'gate').props.onChange({ target: { value: 'auto' } }) })
-  await act(async () => { feature(view, 'context').props.onChange({ target: { checked: false } }) })
-  assert.equal(view.root.findByProps({ 'data-action': 'save-policy' }).props.disabled, false)
-  await clickSave(view)
-
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1].argc, 2)
-  assert.equal(calls[1].route, '/instance-policy')
-  assert.deepEqual(Object.keys(calls[1].body), ['instancePolicy'])
-  assert.deepEqual(Object.keys(calls[1].body.instancePolicy), ['features'], 'main POST must only carry the features whitelist')
-  assert.equal('outbound' in calls[1].body.instancePolicy, false)
-  assert.equal('inbound' in calls[1].body.instancePolicy, false)
-  assert.equal('legacy' in calls[1].body.instancePolicy, false)
-  assert.deepEqual(calls[1].body.instancePolicy.features, { ...serverPolicy.features, gate: 'auto', context: false })
-
-  const status = view.root.findByProps({ 'data-status': 'policy' })
-  assert.match(JSON.stringify(status.children), /已保存/)
-  assert.match(JSON.stringify(status.children), /手动重载/)
-  assert.equal(feature(view, 'gate').props.value, 'auto')
-  assert.equal(feature(view, 'context').props.checked, false)
-  assert.equal(view.root.findAllByProps({ 'data-section': 'outbound' }).length, 0, 'main stays permission-free after save')
-})
-
-test('English policy UI is fully translated, announced and labelled; legacy english badge is visible', async t => {
-  const { InstancePolicyPanel } = load('en')
-  const view = await mount(t, React.createElement(InstancePolicyPanel, { spaceId: 'ws-en', onChange: () => {} }))
-  const text = txt(view)
-  for (const phrase of ['Instance policy', 'Outbound ability', 'Inbound protection', 'Enhancements', 'Self only', 'Collaborate across workspaces', 'Collaborate and manage', 'Protected', 'Hidden', 'Management guide & routing hints', 'Tool gate', 'Project ledger']) assert.match(text, new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), phrase)
-  assert.doesNotMatch(text, /[\u3400-\u9fff]/, 'English mode must not leak Chinese copy')
-  assert.equal(view.root.findByProps({ 'data-panel': 'instance-policy' }).props['aria-label'], 'Instance policy')
-
-  const legends = view.root.findAllByType('legend').map(node => [].concat(node.props.children).join(''))
-  assert.deepEqual(legends, ['Outbound ability', 'Inbound protection', 'Enhancements'])
-
-  const controls = view.root.findAll(n => (n.type === 'input' || n.type === 'select') && n.props['data-feature'])
-  assert.equal(controls.length, 10)
-  for (const control of controls) {
-    assert.equal(control.props['aria-describedby'] !== undefined, true)
-    assert.equal(view.root.findAll(n => n.type === 'label' && n.props.htmlFor === control.props.id).length, 1, 'one label per control')
-    assert.equal(view.root.findAllByProps({ id: control.props['aria-describedby'] }).length, 1, 'description exists')
-  }
-
-  const cards = view.root.findAll(n => n.type === 'button' && n.props['data-policy'] !== undefined)
-  assert.equal(cards.length, 6)
-  for (const card of cards) {
-    assert.equal(card.props.type, 'button')
-    assert.equal(typeof card.props['aria-pressed'], 'boolean')
-    assert.equal(typeof card.props.onClick, 'function')
-  }
-  assert.equal(cards.filter(card => card.props['aria-pressed'] === true).length, 2, 'one pressed card in each radio-like group')
-
-  const inherited = []
-  const legacy = await mount(t, React.createElement(InstancePolicyPanel, { spaceId: 'ws-old', initial: { outbound: 'manage', inbound: 'open', features: {}, legacy: true }, onChange: next => inherited.push(next) }))
-  assert.match(txt(legacy), /Legacy behavior/)
-  assert.match(txt(legacy), /Outbound ability/)
-  assert.doesNotMatch(txt(legacy), /[\u3400-\u9fff]/)
-  assert.equal(legacy.root.findByProps({ 'data-legacy-badge': 'true' }).props.children, 'Legacy behavior')
-  await act(async () => { policyButton(legacy, 'outbound', 'self').props.onClick() })
-  assert.equal(inherited.length, 1)
-  assert.equal(inherited[0].legacy, false, 'a controlled wizard edit emits a fresh policy instead of keeping legacy')
-  assert.equal(inherited[0].outbound, 'self')
-  assert.equal(inherited[0].features.guide, true)
-  assert.equal(inherited[0].features.gate, 'auto')
-})
-
-test('load failure is announced with role=alert, keeps controls absent and retry loads the server policy', async t => {
-  const { InstancePolicyPanel } = load('en')
-  let fail = true
-  let gets = 0
-  const good = { outbound: 'self', inbound: 'protected', features: { guide: false, context: true, gate: 'builtin', ledger: 'off', hub: 'auto', preset: 'external', roles: true, knowledge: false, flows: true, preferences: false }, legacy: false }
-  async function request(route, body) {
-    if (arguments.length === 1) {
-      gets++
-      if (fail) { fail = false; throw new Error('mock offline') }
-      return { ok: true, policy: clean(good) }
+function server(record,companions=installed){
+  const state={calls:[],record,companions}
+  state.request=async function(route,body){
+    state.calls.push({route,body:structuredClone(body),argc:arguments.length})
+    assert.equal(route,'/instance-policy')
+    if(state.fail){const err=state.fail;state.fail=null;throw Error(err)}
+    if(body) {
+      if(state.noReceipt)return {ok:true}
+      if(state.gate)await state.gate
+      state.record={...state.record,...policyPatch(state.record,body.instancePolicy)}
     }
-    return { ok: true }
+    return {ok:true,policy:policyOf(state.record),isolationMode:state.record.isolationMode,companions:state.companions,needsReload:!!body}
   }
-  const view = await mount(t, React.createElement(InstancePolicyPanel, { request, spaceId: 'ws-e' }))
-  assert.equal(gets, 1)
-  assert.equal(view.root.findAllByProps({ 'data-feature': 'context' }).length, 0, 'no editable controls before policy is known')
-  const alert = view.root.findByProps({ role: 'alert' })
-  assert.equal(alert.props['data-error'], 'load')
-  assert.equal(alert.props.children, 'mock offline')
-  assert.equal(view.root.findByProps({ 'data-panel': 'instance-policy' }).props['aria-label'], 'Instance policy')
+  return state
+}
 
-  await act(async () => {
-    view.root.findByProps({ 'data-action': 'retry-policy' }).props.onClick()
-  })
-  await settle()
-  assert.equal(gets, 2)
-  assert.equal(view.root.findAll(n => n.props.role === 'alert').length, 0, 'the error alert is cleared after retry succeeds')
-  assert.equal(feature(view, 'context').props.checked, true)
-  assert.equal(feature(view, 'guide').props.checked, false)
-  assert.equal(feature(view, 'hub').props.value, 'auto')
-  assert.equal(policyButton(view, 'outbound', 'self').props['aria-pressed'], true)
-  assert.equal(policyButton(view, 'inbound', 'protected').props['aria-pressed'], true)
-  assert.match(txt(view), /Instance policy/)
-  assert.doesNotMatch(txt(view), /[\u3400-\u9fff]/)
+test('shipped controlled editor: pure defaults, independent masks, no request or write on mount',async t=>{
+  const {InstancePolicyPanel}=load(), emissions=[],requests=[]
+  const props={spaceId:'ws-a',companions:installed,request:(...args)=>requests.push(args),onChange:next=>emissions.push(next)}
+  const view=await mount(t,h(InstancePolicyPanel,props))
+  const render=async()=>{await act(async()=>{view.update(h(InstancePolicyPanel,{...props,initial:emissions.at(-1)}))})}
+  assert.equal(emissions.length,0);assert.deepEqual(requests,[])
+  assert.equal(tier(view,'outbound','manage').props['aria-pressed'],true)
+  assert.equal(tier(view,'inbound','open').props['aria-pressed'],true)
+  assert.equal(action(view,'showStatus').props.checked,true)
+  for(const k of ['guide','context','roles','knowledge','flows','preferences']) assert.equal(feature(view,k).props.checked,k==='guide')
+  for(const k of ['gate','preset'])assert.equal(feature(view,k).props.value,'off')
+  for(const k of ['hub','ledger'])assert.equal(companion(view,k).props.checked,false)
+  await change(feature(view,'context'),true)
+  assert.deepEqual(emissions[0],newPolicy({features:{context:true}}))
+  assert.equal(feature(view,'context').props.checked,false,'parent must accept each edit')
+  await render();await change(feature(view,'gate'),'auto');await render()
+  await change(action(view,'outbound-main'),false);await render()
+  assert.equal(action(view,'outbound-spaces').props.checked,true);assert.equal(action(view,'outbound-pool').props.checked,true)
+  assert.equal(by(view,'data-customized','outbound').children.join(''),'已自定义')
+  await click(tier(view,'inbound','protected'));await render()
+  assert.equal(action(view,'outbound-main').props.checked,false);assert.equal(action(view,'inbound-settings').props.disabled,true)
+  await click(tier(view,'outbound','collab'));await render()
+  assert.deepEqual(emissions.at(-1).outboundActions,{main:true,pool:true,collab:true,spaces:false})
+  assert.equal(emissions.at(-1).inbound,'protected');assert.equal(emissions.at(-1).inboundOrigin,'manual')
+  await click(tier(view,'outbound','self'));await render()
+  assert.ok(Object.values(emissions.at(-1).outboundActions).every(v=>v===false))
+  assert.equal(emissions.at(-1).features.context,true);assert.equal(emissions.at(-1).features.gate,'auto')
+  assert.equal(emissions[0].features.gate,'off');assert.equal(emissions.length,6);assert.deepEqual(requests,[])
+  assert.equal(view.root.findAllByProps({'data-action':'save-policy'}).length,0)
 })
 
-test('CreationChooser is a controlled four-way picker; copy mode lists active sources and shows inherited policy', async t => {
-  const { CreationChooser } = load('zh')
-  const selected = []
-  const sources = []
-  const spaces = [
-    { id: 'ws-a', name: '编辑部', instancePolicy: { outbound: 'collab', inbound: 'hidden', features: { ...NEW_FEATURES }, legacy: false } },
-    { id: 'ws-old', name: '旧空间' },
-    { id: 'ws-arch', name: '归档', archived: true }
-  ]
-  const base = { spaces, onSelect: id => selected.push(id), onSource: id => sources.push(id) }
-
-  let view = await mount(t, React.createElement(CreationChooser, { ...base, mode: 'quick', copyFrom: '' }))
-  let cards = view.root.findAll(n => n.type === 'button' && n.props['data-mode'])
-  assert.deepEqual(cards.map(c => c.props['data-mode']), ['quick', 'custom', 'template', 'copy'])
-  for (const card of cards) { assert.equal(card.props.type, 'button'); assert.equal(typeof card.props['aria-pressed'], 'boolean') }
-  assert.equal(modeButton(view, 'quick').props['aria-pressed'], true)
-  assert.equal(modeButton(view, 'quick').props['data-active'], 'true')
-  for (const id of ['custom', 'template', 'copy']) assert.equal(modeButton(view, id).props['aria-pressed'], false)
-  const text0 = txt(view)
-  assert.match(text0, /快速创建/)
-  assert.match(text0, /详细定制/)
-  assert.match(text0, /套模板再微调/)
-  assert.match(text0, /从已有空间复制/)
-  assert.equal(view.root.findAllByProps({ 'data-copy-source': 'true' }).length, 0, 'source selector stays hidden outside copy mode')
-  assert.equal(view.root.findAllByProps({ 'data-copy-select': 'true' }).length, 0)
-
-  for (const id of ['quick', 'custom', 'template', 'copy']) await act(async () => { modeButton(view, id).props.onClick() })
-  assert.deepEqual(selected, ['quick', 'custom', 'template', 'copy'])
-  assert.deepEqual(sources, [], 'mode selection never selects a source')
-
-  await act(async () => { view.update(React.createElement(CreationChooser, { ...base, mode: 'copy', copyFrom: '' })) })
-  assert.equal(modeButton(view, 'copy').props['aria-pressed'], true)
-  let select = view.root.findByProps({ 'data-copy-select': 'true' })
-  assert.equal(select.type, 'select')
-  assert.equal(select.props.value, '')
-  assert.equal(select.props.disabled, false)
-  assert.deepEqual(select.findAllByType('option').map(o => o.props.value), ['', 'ws-a', 'ws-old'], 'archived spaces are not offered')
-  assert.match(txt(view), /请选择已有空间/)
-  assert.match(txt(view), /选择来源后，将显示要继承的对外能力与入站保护/)
-  assert.equal(view.root.findAllByProps({ 'data-copy-details': 'true' }).length, 0)
-  const labels = view.root.findAll(n => n.type === 'label' && n.props.htmlFor === select.props.id)
-  assert.equal(labels.length, 1)
-  assert.equal(labels[0].props.children, '复制来源')
-  assert.ok(select.props['aria-describedby'])
-
-  await act(async () => { select.props.onChange({ target: { value: 'ws-a' } }) })
-  assert.deepEqual(sources, ['ws-a'])
-  assert.deepEqual(selected, ['quick', 'custom', 'template', 'copy'], 'choosing a source never emits a mode change')
-
-  await act(async () => { view.update(React.createElement(CreationChooser, { ...base, mode: 'copy', copyFrom: 'ws-a' })) })
-  select = view.root.findByProps({ 'data-copy-select': 'true' })
-  assert.equal(select.props.value, 'ws-a')
-  const details = view.root.findByProps({ 'data-copy-details': 'true' })
-  assert.equal(details.props.role, 'note')
-  let text = txt(view)
-  assert.match(text, /继承的对外能力：/)
-  assert.match(text, /跨空间协作/)
-  assert.match(text, /继承的入站保护：/)
-  assert.match(text, /隐身/)
-  assert.doesNotMatch(text, /旧版沿用/)
-  assert.match(text, /项目目录需重选/)
-
-  await act(async () => { view.root.findByProps({ 'data-copy-select': 'true' }).props.onChange({ target: { value: 'ws-old' } }) })
-  assert.equal(sources.at(-1), 'ws-old')
-  await act(async () => { view.update(React.createElement(CreationChooser, { ...base, mode: 'copy', copyFrom: 'ws-old' })) })
-  text = txt(view)
-  assert.match(text, /协作和管理/, 'a legacy source without instancePolicy is shown as manage/outbound')
-  assert.match(text, /继承的入站保护：/)
-  assert.match(text, /普通/)
-  assert.match(text, /旧版沿用/)
-  assert.equal(view.root.findByProps({ 'data-legacy-badge': 'true' }).props.children, '旧版沿用')
-
-  // A stale or archived copyFrom is not silently used; the user is told to choose again.
-  await act(async () => { view.update(React.createElement(CreationChooser, { ...base, mode: 'copy', copyFrom: 'ws-arch' })) })
-  assert.equal(view.root.findByProps({ 'data-copy-select': 'true' }).props.value, '')
-  assert.match(txt(view), /所选来源已不可用，请重新选择/)
-  assert.equal(view.root.findAllByProps({ 'data-copy-details': 'true' }).length, 0)
-
-  await act(async () => { view.update(React.createElement(CreationChooser, { ...base, spaces: [], mode: 'copy', copyFrom: '' })) })
-  const emptySelect = view.root.findByProps({ 'data-copy-select': 'true' })
-  assert.equal(emptySelect.props.disabled, true)
-  assert.match(txt(view), /没有可复制的已有空间/)
-  assert.equal(view.root.findAllByProps({ 'data-copy-details': 'true' }).length, 0)
+test('legacy isolated policy: preserve unknown provenance, failed save retains edits, retry sends only changed fields',async t=>{
+  const {InstancePolicyPanel}=load(), state=server({id:'ws-legacy',isolationMode:'isolated',instancePolicy:{outbound:'collab',inbound:'open',
+    features:{guide:true,context:true,gate:'auto',ledger:'builtin',hub:'auto',preset:'auto',roles:true,knowledge:true,flows:true,preferences:true}}})
+  const view=await mount(t,h(InstancePolicyPanel,{spaceId:state.record.id,request:state.request}))
+  assert.deepEqual(state.calls,[{route:'/instance-policy',body:undefined,argc:1}]);assert.match(txt(view),/沿用旧设置/)
+  assert.equal(tier(view,'outbound','collab').props['aria-pressed'],true);assert.equal(tier(view,'inbound','open').props['aria-pressed'],true)
+  assert.equal(action(view,'showStatus').props.checked,true)
+  for(const k of ['hub','ledger'])assert.equal(companion(view,k).props.checked,true)
+  assert.equal(feature(view,'gate').props.value,'auto');assert.equal(save(view).props.disabled,true)
+  await change(feature(view,'context'),false);await click(tier(view,'outbound','self'))
+  state.fail='mock save failure';await click(save(view))
+  assert.equal(by(view,'role','alert').children.join(''),'mock save failure');assert.equal(save(view).props.disabled,false)
+  assert.equal(feature(view,'context').props.checked,false);assert.equal(tier(view,'outbound','self').props['aria-pressed'],true)
+  assert.equal(state.record.instancePolicy.features.context,true);assert.match(txt(view),/沿用旧设置/)
+  state.record.instancePolicy.features.flows=false // independent change through another entry point
+  await click(save(view))
+  const delta={instancePolicy:{features:{context:false},outbound:'self',outboundActions:{main:false,pool:false,spaces:false,collab:false}}}
+  assert.deepEqual(state.calls[1].body,delta);assert.deepEqual(state.calls[2].body,delta)
+  assert.equal(state.record.instancePolicy.inboundOrigin,'legacy');assert.equal(feature(view,'flows').props.checked,false)
+  assert.match(txt(view),/沿用旧设置/);assert.match(by(view,'role','status').children.join(''),/已保存/)
+  assert.equal(save(view).props.disabled,true)
+  await click(tier(view,'inbound','protected'));await click(save(view))
+  assert.equal(state.record.instancePolicy.inboundOrigin,'manual');assert.doesNotMatch(txt(view),/沿用旧设置/)
 })
 
-test('English CreationChooser translates every card and copy summary without leaking Chinese', async t => {
-  const { CreationChooser } = load('en')
-  const spaces = [
-    { id: 'ws-a', name: 'Editorial', instancePolicy: { outbound: 'collab', inbound: 'hidden', features: { ...NEW_FEATURES }, legacy: false } },
-    { id: 'ws-old', name: 'Older workspace' }
-  ]
-  let view = await mount(t, React.createElement(CreationChooser, { mode: 'quick', spaces, copyFrom: '', onSelect: () => {}, onSource: () => {} }))
-  let text = txt(view)
-  for (const phrase of ['Quick create', 'Custom setup', 'Start from a template', 'Copy an existing workspace', 'Choose how to create', 'Creation methods']) assert.match(text, new RegExp(phrase))
-  assert.doesNotMatch(text, /[\u3400-\u9fff]/)
-  const legends = view.root.findAllByType('legend').map(node => [].concat(node.props.children).join(''))
-  assert.deepEqual(legends, ['Choose how to create'])
-
-  await act(async () => { view.update(React.createElement(CreationChooser, { mode: 'copy', spaces, copyFrom: 'ws-a', onSelect: () => {}, onSource: () => {} })) })
-  text = txt(view)
-  for (const phrase of ['Copy from', 'Inherited outbound ability', 'Collaborate across workspaces', 'Inherited inbound protection', 'Hidden', 'confirm account references separately']) assert.match(text, new RegExp(phrase))
-  assert.doesNotMatch(text, /[\u3400-\u9fff]/)
-  assert.equal(view.root.findByProps({ 'data-copy-details': 'true' }).props.role, 'note')
-  assert.equal(view.root.findByProps({ 'data-copy-select': 'true' }).props.disabled, false)
-
-  await act(async () => { view.update(React.createElement(CreationChooser, { mode: 'copy', spaces, copyFrom: 'ws-old', onSelect: () => {}, onSource: () => {} })) })
-  text = txt(view)
-  for (const phrase of ['Collaborate and manage', 'Open', 'Legacy behavior']) assert.match(text, new RegExp(phrase))
-  assert.doesNotMatch(text, /[\u3400-\u9fff]/)
+test('main entry has no role or direction controls; real companion switches require availability and save independently',async t=>{
+  const state=server({id:'main',instancePolicy:{features:{roles:true,context:true,hub:'external',ledger:'external',gate:'builtin'}}},
+    {hub:installed.hub,ledger:{available:false,reason:'unverified'}})
+  const {MainInstanceEditor}=load('zh',state), view=await mount(t,h(MainInstanceEditor))
+  assert.equal(by(view,'data-panel','instance-policy').props['data-main'],'true')
+  assert.match(txt(view),/主界面功能/);assert.match(txt(view),/安装来源待核验/)
+  assert.equal(view.root.findAll(n=>n.props['data-policy'] || n.props['data-policy-action'] || n.props['data-feature']==='roles').length,0)
+  assert.equal(companion(view,'hub').props.checked,true);assert.equal(companion(view,'hub').props.disabled,false)
+  assert.equal(companion(view,'ledger').props.checked,false);assert.equal(companion(view,'ledger').props.disabled,true)
+  const link=view.root.findByType('a');assert.match(link.props.href,/dsh-ledger-memory/);assert.match(link.props.rel,/noopener/)
+  await change(companion(view,'hub'),false);await change(feature(view,'gate'),'auto');await change(feature(view,'context'),false)
+  assert.equal(state.calls.length,1);await click(save(view))
+  assert.deepEqual(state.calls[1].body,{instancePolicy:{features:{gate:'auto',context:false,hub:'off'}}})
+  assert.equal(state.record.instancePolicy.features.roles,false);assert.equal(state.record.instancePolicy.features.ledger,'external')
+  assert.equal(save(view).props.disabled,true);assert.match(by(view,'role','status').children.join(''),/重载/)
 })
 
-test('fragment is classic script only: no imports/exports, no globals and no host APIs', () => {
-  assert.doesNotMatch(source, /^(?:import|export)[ \t]/m)
-  assert.doesNotMatch(source, /\b(?:window|document|globalThis|process|require|fetch|localStorage|sessionStorage)\b/)
-  assert.doesNotMatch(source, /^(?:var|let|const)[ \t]/m, 'no top-level variables; helpers are function declarations scoped to the client factory')
-  const before = new Set(Object.keys(globalThis))
-  const api = load('zh')
-  assert.equal(typeof api.InstancePolicyPanel, 'function')
-  assert.equal(typeof api.CreationChooser, 'function')
-  assert.deepEqual(Object.keys(globalThis).filter(key => !before.has(key)), [], 'evaluating the fragment must not define globals')
+test('English controlled view: native labels, pressed buttons and no Chinese copy; changing one direction keeps previous inbound source',async t=>{
+  const {PolicyFields}=load('en'), changes=[]
+  const view=await mount(t,h(PolicyFields,{value:policyOf({id:'ws-old'}),companions:installed,onChange:p=>changes.push(p)}))
+  for(const word of ['Outbound','Inbound','Advanced permissions','Self only','Allow collaboration','Allow management','Tool gate','Session Axis','Project ledger','Previous settings retained']) assert.ok(txt(view).includes(word),word)
+  assert.doesNotMatch(txt(view),/[\u3400-\u9fff]/)
+  const buttons=view.root.findAll(n=>n.type==='button' && n.props['data-policy'])
+  assert.equal(buttons.length,6);assert.equal(buttons.filter(n=>n.props['aria-pressed']).length,2)
+  for(const button of buttons){assert.equal(button.props.type,'button');assert.equal(typeof button.props['aria-pressed'],'boolean');assert.equal(typeof button.props.onClick,'function')}
+  const controls=view.root.findAll(n=>n.type==='input'||n.type==='select')
+  const labs=action(view,'labsEnabled')
+  assert.equal(controls.length,18)
+  assert.equal(controls.filter(n=>n.props['data-policy-action']!=='labsEnabled').length,17)
+  assert.equal(labs.props.type,'checkbox');assert.equal(labs.props.checked,true);assert.equal(labs.props.disabled,false)
+  assert.match(labs.parent.findByType('span').children.join(''),/Manage labs/)
+  for(const control of controls){assert.equal(control.parent.type,'label');assert.ok(control.parent.children.length>1);assert.equal(typeof control.props.onChange,'function')}
+  assert.equal(view.root.findByType('details').findByType('summary').children.join(''),'Advanced permissions')
+  await click(tier(view,'outbound','self'));assert.equal(changes[0].legacy,false);assert.equal(changes[0].inboundOrigin,'legacy')
+  await change(labs,false);assert.equal(changes[1].labsEnabled,false)
+  assert.deepEqual(changes[1].outboundActions,{main:true,pool:true,spaces:true,collab:true})
+})
+
+test('load failure is announced without editable controls, retry loads policy, missing save receipt is not success',async t=>{
+  const {InstancePolicyPanel}=load('en'),state=server({id:'ws-a',isolationMode:'isolated',instancePolicy:newPolicy({},'isolated')})
+  state.fail='offline'
+  const view=await mount(t,h(InstancePolicyPanel,{spaceId:state.record.id,request:state.request}))
+  assert.equal(by(view,'role','alert').children.join(''),'offline');assert.equal(view.root.findAllByType('input').length,0)
+  await click(by(view,'data-action','retry-policy'))
+  assert.equal(state.calls.length,2);assert.equal(tier(view,'inbound','hidden').props['aria-pressed'],true)
+  assert.equal(action(view,'showStatus').props.checked,false);assert.equal(view.root.findAllByProps({role:'alert'}).length,0)
+  await change(feature(view,'guide'),false);state.noReceipt=true;await click(save(view))
+  assert.match(by(view,'role','alert').children.join(''),/No receipt/);assert.equal(save(view).props.disabled,false)
+  assert.equal(feature(view,'guide').props.checked,false);assert.equal(state.record.instancePolicy.features.guide,true)
+  assert.doesNotMatch(txt(view),/[\u3400-\u9fff]/)
+})
+
+test('one in-flight save: disabled controls, a repeated handler cannot submit again or silently replace edits',async t=>{
+  const {InstancePolicyPanel}=load(),state=server({id:'ws-demo',instancePolicy:newPolicy()})
+  const view=await mount(t,h(InstancePolicyPanel,{spaceId:state.record.id,request:state.request}))
+  await change(feature(view,'roles'),true)
+  let release,first
+  state.gate=new Promise(resolve=>{release=resolve})
+  const send=save(view).props.onClick
+  await act(async()=>{first=send();await send()})
+  assert.equal(state.calls.length,2);assert.equal(save(view).props.disabled,true)
+  assert.equal(feature(view,'roles').props.disabled,true);assert.equal(tier(view,'inbound','hidden').props.disabled,true)
+  await act(async()=>{release();await first})
+  assert.equal(state.calls.length,2);assert.equal(save(view).props.disabled,true);assert.equal(state.record.instancePolicy.features.roles,true)
+})
+
+for(const local of [true,false]) test(`actual ${local?'local':'Hall'} WorkspaceEditor shares policy draft, discard and save with scoped companions`,async t=>{
+  const id='ws-edit',calls=[]
+  let record={id,name:'Fixture',isolationMode:'isolated',instancePolicy:newPolicy({},'isolated'),extraDirs:[],allowedGroups:[],plugins:[],models:{},context:{},isolationOptions:{}}
+  const host={state:{spaces:[{id}],spaceInfo:{spaceId:id}},request:async(route,body)=>{
+    if(route==='/workspace-settings?id='+id)return {ok:true,record,companions:installed}
+    if(route==='/workspace-settings') {
+      calls.push(structuredClone(body));record={...record,...policyPatch(record,body.patch.instancePolicy)}
+      return {ok:true,record,companions:installed,live:true}
+    }
+    assert.ok(['/main-catalog','/catalog','/tools/tristate'].includes(route),route);return {ok:true}
+  }}
+  const {WorkspaceEditor}=load('en',host),view=await mount(t,h(WorkspaceEditor,{id,local}))
+  const section=k=>view.root.find(n=>n.type==='button' && n.props['data-section']===k)
+  await click(section('policy'));assert.equal(tier(view,'inbound','hidden').props['aria-pressed'],true)
+  await change(action(view,'outbound-main'),false);await click(section('overview'));await click(section('policy'))
+  assert.equal(action(view,'outbound-main').props.checked,false);assert.equal(calls.length,0)
+  await click(by(view,'data-ws-discard',true));assert.equal(action(view,'outbound-main').props.checked,true)
+  await change(companion(view,'ledger'),true);await change(feature(view,'roles'),true);await change(action(view,'outbound-pool'),false)
+  await click(by(view,'data-ws-save',true))
+  assert.deepEqual(calls,[{id,patch:{instancePolicy:{features:{ledger:'external',roles:true},outboundActions:{pool:false}}}}])
+  assert.equal(record.instancePolicy.inbound,'hidden');assert.equal(record.instancePolicy.outboundActions.main,true)
+  assert.equal(by(view,'data-ws-save',true).props.disabled,true)
+})
+
+for(const lang of ['zh','en'])test(`compatibility creation picker (${lang}): four choices, active sources and inherited tiers`,async t=>{
+  const {CreationChooser}=load(lang),choices=[],sources=[]
+  const props={spaces:[{id:'ws-a',name:'A',instancePolicy:newPolicy({outbound:'collab',inbound:'hidden'})},{id:'ws-old',name:'Old'},{id:'ws-gone',archived:true}],onSelect:id=>choices.push(id),onSource:id=>sources.push(id)}
+  const view=await mount(t,h(CreationChooser,props))
+  const choicesUI=view.root.findAllByType('button');assert.deepEqual(choicesUI.map(n=>n.props['data-mode']),['quick','custom','template','copy'])
+  assert.equal(view.root.findAllByType('select').length,0)
+  for(const b of choicesUI)await click(b)
+  assert.deepEqual(choices,['quick','custom','template','copy']);assert.deepEqual(sources,[])
+  const render=async(copyFrom,spaces=props.spaces)=>{await act(async()=>{view.update(h(CreationChooser,{...props,mode:'copy',copyFrom,spaces}))})}
+  await render('');const select=view.root.findByType('select');assert.equal(select.parent.type,'label')
+  assert.deepEqual(select.findAllByType('option').map(n=>n.props.value),['','ws-a','ws-old'])
+  await change(select,'ws-a');assert.deepEqual(sources,['ws-a']);await render('ws-a')
+  assert.equal(by(view,'role','status').children.join(''),lang==='en'?'Collaborate · Closed':'协作 · 不开放')
+  await render('ws-old');assert.equal(by(view,'role','status').children.join(''),lang==='en'?'Manage · Allow management':'管理 · 允许管理')
+  if(lang==='en')assert.doesNotMatch(txt(view),/[\u3400-\u9fff]/)
+  await render('ws-gone');assert.equal(view.root.findByType('select').props.value,'');assert.equal(view.root.findAllByProps({role:'status'}).length,0)
+  await render('',[]);assert.equal(view.root.findByType('select').props.disabled,true)
+})
+
+test('classic panel fragment has no imports, leaked declarations or host APIs',()=>{
+  assert.doesNotMatch(fragment,/^(?:import|export|var|let|const)[ \t]/m)
+  assert.doesNotMatch(fragment,/\b(?:window|document|globalThis|process|require|fetch|localStorage|sessionStorage)\b/)
+  const before=new Set(Object.keys(globalThis)),api=load()
+  for(const name of ['PolicyFields','InstancePolicyPanel','CompanionFields','CreationChooser'])assert.equal(typeof api[name],'function')
+  assert.deepEqual(Object.keys(globalThis).filter(key=>!before.has(key)),[])
 })

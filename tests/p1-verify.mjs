@@ -119,7 +119,9 @@ try {
   assert.ok(s2.ledger.customMemoryRoot && s2.ledger.customMemoryRoot.includes('ws-beta'))
 
   // 克隆 + 脱敏导出模板
-  const cloned = registry.clone('ws-alpha', { name: 'Alpha 克隆体' })
+  assert.throws(()=>registry.clone('ws-alpha',{name:'Missing directory'}),/目录/)
+  const cloned = registry.clone('ws-alpha', { name: 'Alpha 克隆体',primaryDir:dirB })
+  assert.deepEqual(cloned.extraDirs,[])
   assert.notEqual(cloned.id, s1.id)
   const tpl = registry.exportTemplate('ws-alpha')
   assert.deepEqual(tpl.env, {})

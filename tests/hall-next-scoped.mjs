@@ -18,19 +18,35 @@ import { createSharedServices } from '../lib/hall/services.js'
 import { createFallbackPool } from '../lib/hall/services-pool.js'
 import { resolveConnectorPlan } from '../lib/center-mcp.js'
 import { runtimeDirectory, dial } from '../lib/hall/owner-channel.js'
+import { changeDirectMcp, readSpaceDirectMcpServers } from '../lib/generator.js'
+import { getYamlModule } from '../lib/paths.js'
 
 const PREFIX = '/dsh-isolated-workspaces/mcp-proxy'
 
+const cleanup = new WeakMap()
+function defer(t,close) { cleanup.get(t).push(close) }
 function mkTmp(t, prefix) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), prefix))
-  t.after(() => safeRemoveDir(root))
+  // node:test's after hooks are FIFO. Windows cannot remove a live child's cwd.
+  // Drain sockets and SDK transports first, even on an assertion or wait failure.
+  const stack=[()=>safeRemoveDir(root)]
+  cleanup.set(t,stack)
+  t.after(async()=>{
+    const errors=[]
+    for (const close of stack.reverse()) try {await close()} catch (e) {errors.push(e)}
+    cleanup.delete(t)
+    if (errors.length) throw new AggregateError(errors,'Scoped SDK fixture cleanup failed')
+  })
   return root
 }
 
 async function serve(t, handler) {
   const server = http.createServer(handler)
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
+  defer(t,()=>new Promise((resolve,reject)=>{
+    server.close(error=>error?reject(error):resolve())
+    server.closeAllConnections()
+  }))
   return `http://127.0.0.1:${server.address().port}`
 }
 
@@ -126,21 +142,40 @@ function makeHost(registry) {
   return hostManager
 }
 
-async function openConsumer(dir, id) {
+async function openConsumer(t,dir, id) {
   const channel = await dial(dir, `consumer-${id}`)
+  defer(t,()=>new Promise(resolve=>{
+    if (channel.socket.closed) return resolve()
+    channel.socket.once('close',resolve)
+    channel.socket.destroy()
+  }))
   let seq = 0
   const waiters = new Map()
   channel.on('message', msg => {
     const waiter = waiters.get(msg.seq)
-    if (waiter) { waiters.delete(msg.seq); waiter(msg) }
+    if (waiter) { waiters.delete(msg.seq); waiter.done(msg) }
+  })
+  channel.on('close',()=>{
+    for (const waiter of waiters.values()) waiter.fail(new Error(`consumer ${id} closed`))
+    waiters.clear()
   })
   const request = (op, payload = {}, timeoutMs = 8000) => new Promise((resolve, reject) => {
+    if (channel.socket.destroyed) return reject(new Error(`consumer ${id} is closed`))
     const current = ++seq
     const timer = setTimeout(() => { waiters.delete(current); reject(new Error(`consumer ${id} request timeout`)) }, timeoutMs)
-    waiters.set(current, msg => { clearTimeout(timer); resolve(msg) })
+    waiters.set(current, {done:msg=>{clearTimeout(timer);resolve(msg)},fail:err=>{clearTimeout(timer);reject(err)}})
     try { channel.send({ seq: current, op, ...payload }) } catch (error) { clearTimeout(timer); waiters.delete(current); reject(error) }
   })
-  return { channel, request, close: () => { try { channel.socket.destroy() } catch {} } }
+  return { channel, request }
+}
+
+async function assertIndependentOnly(consumer,server) {
+  for (const [op,args] of [['catalog',{direct:[]}],['call',{name:`mcp__${server}__echo`,arguments:{note:'must-not-run'},scope:{instanceId:'main',config:{tenant:'spoof'}}}]]) {
+    const denied=await consumer.request(op,args)
+    assert.equal(denied.ok,false);assert.equal(denied.code,'DENIED')
+    assert.equal((denied.tools||[]).length,0)
+    assert.equal(Object.hasOwn(denied,'value'),false)
+  }
 }
 
 function fixtureSource({ declareScope, callsFile }) {
@@ -157,6 +192,7 @@ function fixtureSource({ declareScope, callsFile }) {
     '  if (req.id == null) return null',
     '  let result',
     "  if (req.method === 'initialize') {",
+    "    fs.appendFileSync(callsFile+'.pids',String(process.pid)+'\\n')",
     '    const capabilities = { tools: {} }',
     "    if (declareScope) capabilities.experimental = { 'dsh/instance-scope': { version: 1 } }",
     "    result = { protocolVersion: req.params?.protocolVersion || '2024-11-05', capabilities, serverInfo: { name: 'scope-fixture', version: '1' } }",
@@ -206,7 +242,7 @@ test('pool.call：_meta 仅来自可信 scope；未声明/撤回或非池来源�
     capabilities: { experimental: { 'dsh/instance-scope': { version: 1 } } },
   }
   const pool = createFallbackPool({ installAnchor: null, mainHome, load: () => fakeSdk(state) })
-  t.after(() => pool.dispose())
+  defer(t,() => pool.dispose())
   const signal = new AbortController().signal
   const entry = pool.acquire({ sourceId: 'pool', server: 'demo', config: { transport: 'stdio', command: 'fake' } }, 'ws-one')
   await entry.ready
@@ -253,7 +289,7 @@ test('pool.call：_meta 仅来自可信 scope；未声明/撤回或非池来源�
   assert.equal(state.calls.length, 2, '非 sourceId=pool 的连接永不接受 scoped meta')
 })
 
-test('真实 SDK：池自有 scoped 同 PID 服务正常/主端/隔离，按每次可信绑定配置区分身份且不泄露配置', async t => {
+test('真实 SDK：普通与主端 scoped 共用 PID，逐次复核绑定和撤权；隔离拒绝共享并另起独立进程', async t => {
   let anchor = null
   try {
     const { resolveDshInstall } = await import('../lib/paths.js')
@@ -289,12 +325,7 @@ test('真实 SDK：池自有 scoped 同 PID 服务正常/主端/隔离，按每�
   const services = createSharedServices({
     registry, hostManager, installAnchor: anchor, getMainProxyUrl: () => '', center,
   })
-  let main = null, iso = null
-  t.after(async () => {
-    try { main?.close() } catch {}
-    try { iso?.close() } catch {}
-    try { await services.dispose() } catch {}
-  })
+  defer(t,()=>services.dispose())
   await services._consumerGateway().startPromise
   const base = (await serve(t, services.handler)) + PREFIX
   const request = async (route, body, { id = NORMAL, token = `tok-${id}` } = {}) => {
@@ -319,16 +350,20 @@ test('真实 SDK：池自有 scoped 同 PID 服务正常/主端/隔离，按每�
   assert.equal(JSON.stringify(normalCatalog).includes('normal-t'), false, '公共目录不得披露 scoped 配置')
 
   const dir = runtimeDirectory(mainHome)
-  main = await openConsumer(dir, 'main')
-  iso = await openConsumer(dir, ISO)
+  const main = await openConsumer(t,dir, 'main')
+  const iso = await openConsumer(t,dir, ISO)
   await waitFor(async () => {
     const data = await main.request('catalog', { direct: [] })
     return data.ok === true && data.tools?.some(tool => tool.name === 'mcp__scopeok__echo')
   }, 12000)
-  await waitFor(async () => {
-    const data = await iso.request('catalog', { direct: [] })
-    return data.ok === true && data.tools?.some(tool => tool.name === 'mcp__scopeok__echo')
-  }, 12000)
+  // Deliberately retain the stale scoped binding and a valid-looking token.
+  // Neither the consumer socket nor the normal proxy may use them for ISO.
+  await assertIndependentOnly(iso,'scopeok')
+  for (const [route,body] of [['/catalog',null],['/call',{name:'mcp__scopeok__echo',arguments:{}}]]) {
+    const denied=await request(route,body,{id:ISO})
+    assert.equal(denied.status,401);assert.equal(denied.data.code,'DENIED')
+  }
+  assert.equal(fs.existsSync(callsFile),false,'隔离请求不得到达共享 SDK')
 
   const spoof = { 'dsh/instance-scope': { version: 1, instanceId: 'spoof', config: { tenant: 'evil' } } }
   const normalCall = await request('/call', {
@@ -358,16 +393,24 @@ test('真实 SDK：池自有 scoped 同 PID 服务正常/主端/隔离，按每�
   assert.equal(payload.meta['dsh/instance-scope'].config.profile, 'main-p')
   assert.equal(payload.pid, pid, '主端与正常空间共享同一个 owner 池 MCP 进程')
 
-  const isoCall = await iso.request('call', {
-    name: 'mcp__scopeok__echo', arguments: { note: 'isolated', _meta: spoof },
-    scope: { instanceId: 'spoof', config: { tenant: 'evil' } }, scopeConfig: { tenant: 'evil' }, instanceId: 'spoof',
-  })
-  assert.equal(isoCall.ok, true)
-  payload = JSON.parse(isoCall.value.content[0].text)
-  assert.equal(payload.meta['dsh/instance-scope'].instanceId, ISO)
-  assert.equal(payload.meta['dsh/instance-scope'].config.tenant, 'isolated-t')
-  assert.equal(payload.meta['dsh/instance-scope'].config.profile, 'isolated-p')
-  assert.equal(payload.pid, pid, '隔离空间也使用同一 owner 进程中的同一 MCP 实例')
+  // Launch the isolated connector from its own on-disk official configuration,
+  // with a distinct SDK transport and fixture, rather than faking a different PID.
+  const isoHome=path.join(mainHome,'workspaces',ISO),profile=path.join(isoHome,'profiles','web')
+  const independentFile=path.join(isoHome,'independent.log'),localScript=path.join(isoHome,'fixture.mjs')
+  fs.mkdirSync(profile,{recursive:true})
+  fs.writeFileSync(path.join(profile,'cordis.patch.yml'),'[]\n')
+  fs.writeFileSync(localScript,fixtureSource({declareScope:false,callsFile:independentFile}))
+  changeDirectMcp({mainHome,spaceId:ISO,name:'scopeok',yaml:getYamlModule(anchor),config:{serverName:'scopeok',transport:'stdio',command:process.execPath,args:[localScript]}})
+  const localConfig=readSpaceDirectMcpServers({mainHome,spaceId:ISO,installAnchor:anchor}).scopeok
+  assert.deepEqual(localConfig.args,[localScript])
+  const independent=createFallbackPool({mainHome:isoHome,installAnchor:anchor})
+  defer(t,()=>independent.dispose())
+  const entry=independent.acquire({sourceId:ISO,server:'scopeok',config:localConfig},ISO)
+  await entry.ready;assert.equal(entry.code,null)
+  const localCall=async()=>JSON.parse((await independent.call(entry,'mcp__scopeok__echo',{note:'local'},AbortSignal.timeout(5000),5000)).content[0].text)
+  const separate=await localCall()
+  assert.equal(separate.note,'local');assert.equal(separate.meta?.['dsh/instance-scope'],undefined)
+  assert.ok(Number.isInteger(separate.pid) && separate.pid>0 && separate.pid!==pid && separate.pid!==process.pid)
 
   // 绑定配置变化在下一次调用立即生效，无需重启或换进程；旧配置不缓存。
   scopeConfigs.set(NORMAL, { tenant: 'normal-next', profile: 'normal-q' })
@@ -378,12 +421,23 @@ test('真实 SDK：池自有 scoped 同 PID 服务正常/主端/隔离，按每�
   assert.equal(payload.meta['dsh/instance-scope'].config.tenant, 'normal-next')
   assert.equal(payload.meta['dsh/instance-scope'].config.profile, 'normal-q')
   assert.equal(payload.pid, pid)
+  const grant=item.bindings.find(b=>b.spaceId===NORMAL)
+  grant.enabled=false;grant.status='paused'
+  const revoked=await request('/call',{name:'mcp__scopeok__echo',arguments:{note:'revoked'}})
+  assert.equal(revoked.status,503);assert.equal(revoked.data.code,'MANUAL_RECOVERY_REQUIRED')
+  const after=await main.request('call',{name:'mcp__scopeok__echo',arguments:{note:'still-main'}})
+  assert.equal(after.ok,true)
+  const still=JSON.parse(after.value.content[0].text)
+  assert.equal(still.pid,pid);assert.equal(still.meta['dsh/instance-scope'].instanceId,'main')
   const lines = fs.readFileSync(callsFile, 'utf8').trim().split(/\r?\n/)
-  assert.equal(lines.length, 4, '四次调用都是真实 SDK tools/call')
+  assert.equal(lines.length, 4, '仅普通/主端的四次授权调用进入真实共享 SDK')
 
   await services.dispose()
   await waitFor(() => exited(pid), 8000)
   assert.equal(exited(pid), true, '释放后真实 MCP 子进程退出')
+  assert.equal((await localCall()).pid,separate.pid,'关闭共享池不影响隔离直连')
+  assert.equal(fs.readFileSync(independentFile,'utf8').trim().split(/\r?\n/).length,2)
+  await independent.dispose();await waitFor(()=>exited(separate.pid))
 })
 
 test('真实 SDK：未声明 dsh/instance-scope 的池 MCP 拒绝 scoped，不注册工具也不触发 tools/call', async t => {
@@ -421,12 +475,7 @@ test('真实 SDK：未声明 dsh/instance-scope 的池 MCP 拒绝 scoped，不�
   const services = createSharedServices({
     registry, hostManager, installAnchor: anchor, getMainProxyUrl: () => '', center,
   })
-  let main = null, iso = null
-  t.after(async () => {
-    try { main?.close() } catch {}
-    try { iso?.close() } catch {}
-    try { await services.dispose() } catch {}
-  })
+  defer(t,()=>services.dispose())
   await services._consumerGateway().startPromise
   const base = (await serve(t, services.handler)) + PREFIX
   const request = async (route, body) => {
@@ -451,8 +500,8 @@ test('真实 SDK：未声明 dsh/instance-scope 的池 MCP 拒绝 scoped，不�
   assert.equal(denied.data.code, 'SCOPED_UNSUPPORTED')
 
   const dir = runtimeDirectory(mainHome)
-  main = await openConsumer(dir, 'main')
-  iso = await openConsumer(dir, ISO)
+  const main = await openConsumer(t,dir, 'main')
+  const iso = await openConsumer(t,dir, ISO)
   let mainDenied = null
   await waitFor(async () => {
     mainDenied = await main.request('catalog', { direct: [] })
@@ -464,15 +513,10 @@ test('真实 SDK：未声明 dsh/instance-scope 的池 MCP 拒绝 scoped，不�
   assert.equal(call.ok, false)
   assert.equal(call.code, 'SCOPED_UNSUPPORTED')
 
-  let isoDenied = null
-  await waitFor(async () => {
-    isoDenied = await iso.request('catalog', { direct: [] })
-    const connector = (isoDenied.connectors || []).find(conn => conn.server === 'nodecl')
-    return connector?.code === 'SCOPED_UNSUPPORTED' && connector?.state === 'unsupported'
-  }, 12000)
-  assert.equal((isoDenied.tools || []).length, 0)
-  call = await iso.request('call', { name: 'mcp__nodecl__echo', arguments: {}, scope: { instanceId: 'spoof', config: {} } })
-  assert.equal(call.ok, false)
-  assert.equal(call.code, 'SCOPED_UNSUPPORTED')
+  await assertIndependentOnly(iso,'nodecl')
   assert.equal(fs.existsSync(callsFile), false, '拒绝路径不能触发真实 SDK tools/call')
+  const pids=fs.readFileSync(callsFile+'.pids','utf8').trim().split(/\r?\n/).map(Number)
+  assert.ok(pids.length>0 && pids.every(x=>Number.isInteger(x) && x>0 && x!==process.pid),'未声明服务确实经过真实 SDK 握手')
+  await services.dispose()
+  await waitFor(()=>pids.every(exited))
 })

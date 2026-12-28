@@ -13,17 +13,18 @@ import { resolveDshInstall, resolveSpaceHome } from '../lib/paths.js'
 import { createRoles } from '../lib/roles.js'
 
 const spaceId = 'test-a', sessionId = 'session-a'
-const spaces = [{ id: spaceId, name: 'A' }, { id: 'test-b', name: 'B' }].map(s=>({...s,experienceMode:'studio',allowedGroups:['builtin:core']}))
+const spaces = [{ id: spaceId, name: 'A' }, { id: 'test-b', name: 'B' }].map(s=>({...s,experienceMode:'classic',instancePolicy:{inbound:'open',features:{roles:true}},allowedGroups:['builtin:core']}))
 
 function fixture(t) {
   const mainHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dshws-roles-'))
   t.after(() => fs.rmSync(mainHome, { recursive: true, force: true }))
   const tools = new Map(), instances = new Map(), starts = [], local = [], requests = []
-  const registry = { get: id => spaces.find(s => s.id === id), list: () => spaces }
+  const records=structuredClone(spaces)
+  const registry = { get: id => records.find(s => s.id === id), list: () => records,update:(id,patch)=>Object.assign(registry.get(id),patch) }
   const main = createRoles({ mainHome, registry })
   const agent = { status: 'idle' }
   const scoped = createRoles({
-    mainHome, policy: { spaceId, spaceHome: resolveSpaceHome(mainHome, spaceId), getSpaceRecord: () => spaces[0] },
+    mainHome, policy: { spaceId, spaceHome: resolveSpaceHome(mainHome, spaceId), getSpaceRecord: () => records[0] },
     toolGate:{buildTriStateView:()=>({groups:[{groupId:'builtin:skills',connected:true,tools:['Skill']}]})},
     ctx: { get: key => key === 'agents' ? { get: id => id === sessionId ? agent : null } : null },
     presets: { readSessionPresetState: () => ({ current: 'standard', defaultId: 'standard' }) },
@@ -56,7 +57,7 @@ function fixture(t) {
     const body = JSON.parse(init.body)
     requests.push({ route, body })
     if (route === 'roles') {
-      try { return Response.json(await scoped.dispatch(body)) }
+      try { return Response.json(await scoped.dispatchDelegate(body)) }
       catch (err) { return Response.json({ ok: false, error: err.message }, { status: 403 }) }
     }
     return Response.json({ ok: true, sessionId, source: 'space', status: 'completed' })
@@ -68,9 +69,10 @@ function fixture(t) {
   } } }
   const orch = installMainOrchestratorTools({ ctx, mainHome, registry, hostManager, roles, pluginName: 'fixture-plugin', secretVault: {} })
   t.after(() => orch.dispose())
-  const sessions = args => tools.get('workspaces_sessions').execute(args)
+  const exec={agent:{session:{id:'fixture-main',header:{id:'fixture-main'}}},signal:new AbortController().signal}
+  const sessions = args => tools.get('workspaces_sessions').execute(args,exec)
   const role = args => sessions({ action: 'roles', ...args })
-  const delegate = args => tools.get('workspaces_delegate').execute(args)
+  const delegate = args => tools.get('workspaces_delegate').execute(args,exec)
   return { tools, sessions, role, delegate, starts, local, requests }
 }
 
@@ -80,20 +82,21 @@ async function data(promise) {
   return JSON.parse(result.data)
 }
 
-test('22 tools, nested role schemas and both routing guides', async t => {
+test('23 tools, nested resource-free role schemas and both routing guides', async t => {
   const { tools } = fixture(t)
   assert.equal(tools.size, 23)
   assert(tools.has('workspaces_resources'))
   assert.deepEqual([...tools.keys()].sort(), [...MAIN_ORCHESTRATOR_TOOLS].sort())
   const p = tools.get('workspaces_sessions').parameters.properties
   assert.ok(p.action.enum.includes('roles'))
-  assert.deepEqual(p.roleAction.enum, ['list','save','override','preview','select','request','enable','check-import',
+  assert.deepEqual(p.roleAction.enum, ['list','save','override','preview','select','enable','check-import',
     'create','copy','archive','restore','assign','roster','draft','save-draft','delete-draft','save-team','delete-team','edit','preferences'])
   assert.equal(p.preferencePlan.type,'object')
   assert.equal(p.rolePlan.type,'object')
-  assert.deepEqual(p.role.properties.routes.items.required, ['from', 'to'])
-  assert.deepEqual(Object.keys(p.rolePatch.properties).sort(), ['modelPreference', 'presetId', 'prompt', 'requiredGroups', 'skills'])
-  for (const key of ['requiredGroups', 'skills', 'spaceIds']) assert.equal(p.role.properties[key].items.type, 'string')
+  assert.deepEqual(Object.keys(p.rolePatch.properties), ['prompt'])
+  for(const key of ['routes','requiredGroups','modelPreference','presetId','reasoningEffort','tools']) assert.equal(Object.hasOwn(p.role.properties,key),false,key)
+  assert.equal(p.role.properties.prompt.type,'string')
+  for (const key of ['skills', 'flows']) assert.equal(p.role.properties[key].items.type, 'string')
   const d = tools.get('workspaces_delegate').parameters.properties
   for (const props of [p, d, d.tasks.items.properties]) assert.equal(props.roleId.type, 'string')
   for (const guide of [buildMainArchitectSkillMarkdown(), buildMainTeamRoutingQuickCard()]) {
@@ -123,12 +126,11 @@ test('main library: list/save/override/preview, revision checks, isolated per-sp
   const initial = await data(role({}))
   assert.equal(initial.revision, 0)
   const definition = {
-    name: 'Reviewer', description: 'Review', prompt: 'Shared', presetId: 'audit', modelPreference: 'mock/one',
-    skills: ['read'], requiredGroups: ['builtin:core'], routes: [{ from: 'mock/one', to: 'mock/two' }],
-    spaceIds: spaces.map(s => s.id), overrides: { 'test-b': { prompt: 'B only' } },
+    name: 'Reviewer', description: 'Review', prompt: 'Shared', skills: ['read'], flows:['optional'],
+    overrides: { 'test-b': { prompt: 'B only' } },
   }
   const { roleId, revision } = await data(role({ roleAction: 'save', role: definition, revision: initial.revision }))
-  const rolePatch = { prompt: 'A only', skills: [] }
+  const rolePatch = { prompt: 'A only' }
   const updated = await data(role({ roleAction: 'override', roleId, spaceId, rolePatch, revision }))
   assert.deepEqual(updated.role.overrides, { 'test-b': { prompt: 'B only' }, [spaceId]: rolePatch })
   assert.equal((await data(role({ roleAction: 'preview', roleId }))).role.name, definition.name)
@@ -138,16 +140,20 @@ test('main library: list/save/override/preview, revision checks, isolated per-sp
   assert.deepEqual(starts, [])
   assert.deepEqual(requests, [])
   const projected = await data(role({ spaceId }))
-  assert.deepEqual(projected.roles[0].overrides, { [spaceId]: rolePatch })
+  assert.equal(projected.roles[0].supplement,rolePatch.prompt)
+  assert.equal(projected.roles[0].prompt,'Shared');assert.doesNotMatch(JSON.stringify(projected),/B only|overrides|spaceIds/)
 })
 
-test('AI creates, assigns, sets defaults and resumes a wizard draft without starting workspaces', async t=>{
+test('AI creates shared roles, limits visibility and resumes a draft without setting defaults or starting workspaces', async t=>{
   const {role,starts,requests}=fixture(t)
-  const r = {name:'Reviewer',behavior:'Compare versions',spaceIds:[spaceId,'missing']}
-  const created = await data(role({roleAction:'create',rolePlan:{role:r,defaultSpaceIds:[spaceId]}}))
-  assert.deepEqual(created.role.spaceIds,[spaceId]);assert.equal(created.pending[0].spaceId,'missing')
+  const r = {name:'Reviewer',prompt:'Compare versions'}
+  assert.equal((await role({roleAction:'create',rolePlan:{role:r,defaultSpaceIds:[spaceId]}})).ok,false)
+  const created = await data(role({roleAction:'create',rolePlan:{role:r}}))
+  assert.deepEqual(created.role.spaceIds,spaces.map(s=>s.id));assert.equal(created.role.allSpaces,true)
+  const restricted=await data(role({roleAction:'assign',roleId:created.roleId,revision:created.revision,rolePlan:{spaceIds:[spaceId]}}))
+  assert.deepEqual(restricted.role.spaceIds,[spaceId]);assert.equal(restricted.role.allSpaces,false)
   const snapshot = await data(role({}))
-  assert.equal(snapshot.spaces[0].defaultRoleId,created.roleId)
+  assert.equal(Object.hasOwn(snapshot.spaces[0],'defaultRoleId'),false)
   const saved = await data(role({roleAction:'save-draft',rolePlan:{templateId:'editor'}}))
   const draft = (await data(role({}))).drafts[0]
   assert.equal(draft.id,saved.draftId)
@@ -157,7 +163,7 @@ test('AI creates, assigns, sets defaults and resumes a wizard draft without star
   assert.deepEqual(starts,[]);assert.deepEqual(requests,[])
 })
 
-test('protected roles route: autoStart, session selection, conflict request and enable(false)', async t => {
+test('protected roles route: autoStart, session selection and independent destination switch', async t => {
   const { role, local, requests, starts } = fixture(t)
   assert.match((await role({ spaceId, autoStart: false })).error, /autoStart=false/)
   for (const args of [{ roleAction: 'select', spaceId, sessionId }, { roleAction: 'request' },
@@ -165,21 +171,22 @@ test('protected roles route: autoStart, session selection, conflict request and 
     assert.equal((await role(args)).ok, false)
   }
   assert.deepEqual(starts, [])
-  const { roleId } = await data(role({ roleAction: 'save', revision: 0, role: { name: 'Review', spaceIds: [spaceId], skills: ['unavailable'], requiredGroups:['builtin:skills'] } }))
-  const { revision } = await data(role({ spaceId, autoStart: true }))
+  const { roleId } = await data(role({ roleAction: 'save', revision: 0, role: { name: 'Review',prompt:'Check',skills: ['unavailable'] } }))
+  assert.equal((await data(role({ spaceId, autoStart: true }))).roles[0].id,roleId)
   for (const body of [
     { action: 'preview', roleId }, { action: 'select', roleId, sessionId },
-    { action: 'request', sessionId }, { action: 'select', roleId: '', sessionId },
-    { action: 'enable', enabled: false, revision },
+    { action: 'select', roleId: '', sessionId },
   ]) {
     const { action: roleAction, ...args } = body
     const result = await data(role({ spaceId, roleAction, ...args, role: { name: 'not forwarded' }, rolePatch: { prompt: 'not forwarded' } }))
     assert.deepEqual(requests.at(-1), { route: 'roles', body })
-    if (roleAction === 'request') assert.ok(result.eventId)
     if (roleAction === 'select') assert.equal(result.roleId, body.roleId)
   }
-  assert.equal((await data(role({ spaceId }))).enabled, false)
   assert.match((await role({ spaceId, roleAction: 'preview', roleId: 'denied' })).error, /角色/)
+  assert.equal((await data(role({spaceId,roleAction:'enable',enabled:false}))).enabled,false)
+  assert.equal((await data(role({ spaceId }))).enabled, false)
+  assert.deepEqual((await data(role({ spaceId,roleAction:'preview',roleId }))).roles,[])
+  assert.equal(requests.some(r=>r.body.action==='enable'),false)
   assert.deepEqual(starts, [spaceId])
   assert.deepEqual(local.map(x => x.action), ['save'])
 })

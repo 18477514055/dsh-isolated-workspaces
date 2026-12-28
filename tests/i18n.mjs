@@ -31,6 +31,20 @@ test('English and Chinese dictionaries match; no new one-language literals in th
     if(!node || typeof node!=='object')return
     if(node.type==='VariableDeclarator' && ['I18N','serviceMessages','servicePatterns'].includes(node.id.name))return
     if(node.type==='CallExpression'&&['tr','roleText'].includes(node.callee.name)){visit(node.arguments[1],node);return}
+    // Data-driven translations: validate the neighbouring English label rather
+    // than excluding the table (which could hide a genuinely missing string).
+    if(node.type==='ObjectExpression' && node.properties.some(p=>p.key?.name==='zh')){
+      const en=node.properties.find(p=>p.key?.name==='en')?.value?.value
+      assert.equal(typeof en,'string');assert.ok(en.trim());assert.doesNotMatch(en,/\p{Script=Han}/u)
+      for(const p of node.properties)if(p.key?.name!=='zh')visit(p,node)
+      return
+    }
+    if(node.type==='ArrayExpression'&&[2,3].includes(node.elements.length)){
+      const i=node.elements.length-2,zh=node.elements[i]?.value,en=node.elements[i+1]?.value
+      if(typeof zh==='string'&&/\p{Script=Han}/u.test(zh)&&typeof en==='string'&&/[a-z]/i.test(en)){
+        assert.doesNotMatch(en,/\p{Script=Han}/u);if(i)visit(node.elements[0],node);return
+      }
+    }
     if(node.type==='Literal' && typeof node.value==='string' && /\p{Script=Han}/u.test(node.value) &&
       node.value!=='中文' && !(parent?.type==='Property' && parent.key===node) && parent?.type!=='BinaryExpression')misses.push(node.loc.start.line)
     for(const [k,v] of Object.entries(node))if(k!=='loc')visit(v,node)
@@ -51,5 +65,7 @@ test('language changes persist, update both views and the hub, and preserve user
   f.localizeFeedback('/roles',data);assert.equal(data.role.prompt,'空间不存在');assert.equal(data.role.name,'保留')
   assert.match(data.conflicts[0],/Skill audit/);assert.equal(data.pending[0].reason,'Workspace archived')
   await act(async()=>{view.update(React.createElement(f.SpaceSettingsPanel))})
-  await toggle();assert.equal(f.stored(),'zh');assert.equal(f.feedback('批准同步并订阅'),'批准同步并订阅')
+  assert.equal(view.root.findAllByProps({'data-ws-language':'en'}).length,0)
+  await act(async()=>f.changeLanguage('zh'));assert.equal(f.stored(),'zh');assert.equal(f.feedback('批准同步并订阅'),'批准同步并订阅')
+  assert.equal(f.events.at(-1).detail,'zh');assert.equal(f.document.documentElement.lang,'zh-CN')
 })

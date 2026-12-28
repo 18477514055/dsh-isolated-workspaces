@@ -6,6 +6,7 @@ import { installPresetSwapBridge } from '../lib/preset-swap-bridge.js'
 
 const route = (operation, options, body = {}) => handleSpaceDelegateRoute({
   route: `/internal/delegate/${operation}`, method: 'POST', body, ...options,
+  policy:{getSpaceRecord:()=>({id:'test',instancePolicy:{inbound:'open'}}),...options.policy},
 })
 
 test('rc.4: planMode 未 inject、默认模型异常、部分提供商失败不影响其余能力', async () => {
@@ -112,6 +113,11 @@ function fixture() {
   }
   const policy = { spaceId: 'test', allowedModelsOf: () => ['a/same', 'b/same'] }
   const roles = {
+    prepareDelegate(sessionId,requestId,roleId) {
+      assert.match(requestId,/^dshws-del-/)
+      log.push(['temporary',sessionId,roleId])
+      return {receipt:{roleApplied:{ok:true,roleId,temporary:true}},release(){log.push(['released',sessionId])}}
+    },
     async select(sessionId, roleId, options) {
       await Promise.resolve()
       log.push(['role', sessionId, roleId, options])
@@ -125,23 +131,24 @@ function fixture() {
 }
 
 for (const [label, operation, request, target, start] of [
-  ['新建', 'run', { mode: 'async' }, 'new', ['create', undefined]],
+  ['新建', 'run', { mode: 'async' }, 'new', ['create', 'minimal']],
   ['分叉委托', 'run', { forkFromSessionId: 'old' }, 'branch', ['fork', 'old']],
   ['直接分叉', 'session-op', { action: 'fork', sessionId: 'old' }, 'branch', ['fork', 'old']],
   ['续聊', 'run', { sessionId: 'old' }, 'old'],
   ['配置', 'session-op', { action: 'configure', sessionId: 'old' }, 'old'],
 ]) {
-  test(`${label}：角色在手选预设之前，续聊保持原提供商`, async () => {
+  test(`${label}：委托角色仅限当前请求，显式预设与模型独立，续聊保留原提供商`, async () => {
     const { log, opts } = fixture()
     const choices = { model: 'b/same', agentPreset: 'minimal' }
     const { body } = await route(operation, opts, { ...request, ...choices, roleId: 'editor', prompt: 'test' })
     assert.equal(body.ok, true)
-    assert.deepEqual(body.roleApplied, { ok: true, roleId: 'editor' })
+    assert.deepEqual(body.roleApplied, { ok: true, roleId: 'editor',...(operation==='run'?{temporary:true}:{}) })
     assert.equal(body.sessionId, target)
     assert.deepEqual(log, [
       ...(start ? [start, ['model', { provider: 'b', model: 'same' }]] : []),
-      ['role', target, 'editor', target==='new' ? {...choices,fresh:true} : choices], ['preset', target, 'minimal'],
-      ...(operation === 'run' ? [['prompt', target, start ? 'b' : 'a', 'same']] : []),
+      ...(operation==='session-op'?[['role',target,'editor',undefined]]:[]),
+      ...(target==='new'?[]:[['preset',target,'minimal']]),
+      ...(operation === 'run' ? [['temporary',target,'editor'],['prompt', target, start ? 'b' : 'a', 'same']] : []),
     ])
   })
 }
@@ -158,7 +165,8 @@ test('空串恢复官方；未传角色不依赖角色服务、不改变创建�
 })
 
 test('角色丢失、拒绝或抛错，阻断预设、发送及后续配置', async () => {
-  for (const roles of [null, { select: () => ({ ok: false, error: 'busy' }) }, { async select() { throw new Error('offline') } }]) {
+  const reject={checkDelegateChoice(){throw Error('stale')},prepareDelegate(){assert.fail('must not submit a stale role')}}
+  for (const roles of [null, { ...reject,select: () => ({ ok: false, error: 'busy' }) }, { ...reject,async select() { throw new Error('offline') } }]) {
     for (const operation of ['run', 'session-op']) {
       const { opts, log } = fixture()
       const request = { action: 'configure', sessionId: 'old', roleId: 'editor', agentPreset: 'minimal', prompt: 'test' }

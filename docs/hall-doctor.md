@@ -1,6 +1,8 @@
 # 空间体检医生：事实、取证与复查
 
-大厅第六卡。普通体检不会唤醒或重启空间，不调用模型、执行 MCP 工具、改写 profile、删除凭据锁、变更插件、套用或回滚快照。医生的写入限于自己的报告、本机事件记录以及显式深检的临时数据。旧版自动修复和修复动作不再接受；任何配置变更由人或 AI 在独立的空间管理功能完成，再重新体检，形成另一份报告。
+从「大厅 → 空间体检医生」或「监测中心 → 打开体检医生」进入，也可从空间详情发起。普通体检只记录报告与本机诊断事件，不唤醒或重启空间，不调用模型或执行 MCP 工具，不修改配置。需要调整设置时，返回空间管理页操作，再重新体检并对比两份报告。
+
+「监测中心」汇总故障、审批和配置冲突。先按实例或领域筛选待处理项，再看影响范围和首次出现时间。置顶项优先，重复上报不会改变原排序。处理操作成功不等于故障已恢复；在历史中核对新的恢复证据。
 
 ## 使用
 
@@ -12,7 +14,7 @@
 ## 实际检查范围
 
 - 文件与配置：主/附加目录、空间注册副本、生成器清单与 bundle 差异、主 profile 指纹、包版本与安装位置、隔离物理副本、YAML 序列结构、锁龄、隔离凭据文件存在和体积、端口分配与重复、直连参数、技能文件、模型白名单与默认值。凭据文件非空不等于密钥可用。快照检查 JSON/YAML 和新版索引的内容摘要，不在原件上试恢复。
-- 业务记录：个人库、默认角色可见性、备用路由目标、预设/流程库、知识审核及引用路径、台账清单、启用任务、委托依赖、待处理审批数量。数据结构有效不代表具体流程和工具可执行。
+- 业务记录：个人角色库、预设与流程库、知识审核及引用路径、启用任务、委托依赖、待处理审批数量。旧数据可能提示默认角色或备用路由问题，不代表新对话会自动选角色。项目台账由外置插件按当前对话判断，体检不推断项目位置。数据结构有效不代表具体流程和工具可执行。
 - 运行态：管理器 PID/端口与状态、启动耗时、崩溃及 stderr 标记、进程资源、跨空间重复 PID/端口；通过已鉴权本地 `/internal/delegate/diagnostics` 核验响应、配置重载状态、可见 Loader 实例、工具/技能、已注册提供商和 MCP 管理器、共享代理及主端桥接事实。仅列当前 Node Host 自身的活动监听，不能据此判定子进程或端口所属插件。不可用服务、精简控制面、未运行或旧版不会伪造成功。
 - 记录字段：异常使用 `faultId / severity / code / title / detail / impact / file / key / observedAt / occurredAt / error`。只知道采集时刻时，事件发生时间保留 `null`。历史异常明确标为历史，不据此断言当前仍不可用。不生成故障原因或维修方案。
 
@@ -29,6 +31,8 @@
 ## AI 查询与留存
 
 ```js
+workspaces_doctor({ action:'modules', spaceId:'main' })
+workspaces_doctor({ action:'runtime', spaceId:'ws-example' })
 workspaces_doctor({ action:'run', spaceId:'ws-example' })
 workspaces_doctor({ action:'list_reports', spaceId:'ws-example', limit:20 })
 workspaces_doctor({ action:'get_report', reportId:'dr-…' })
@@ -38,16 +42,3 @@ workspaces_doctor({ action:'export', reportId:'dr-…', format:'markdown' })
 ```
 
 报告在 `<mainHome>/plugin-data/dsh-isolated-workspaces/doctor-reports/`，最多 200 份。空间内 `doctor-history/{owner,space}.jsonl` 各保留当前文件和一份轮转（单文件阈值 256 KiB）。管理端监听状态并每 10 秒比对注册配置、profile 和插件版本；主端借用独立管理器时不重复采样。空间端监听装载、模型流终态、原生 MCP 状态，每 5 秒补充共享代理变更。只保留有限字段及脱敏诊断标记、文件名与行列；不写请求正文、响应文本、令牌、环境变量值、完整配置或原始堆栈。采样间隔内多次变化可能合并；管理器不在时没有管理端观测，历史记录不是完整网络审计。
-
-## 候选副本验收
-
-从候选包根运行：
-
-```sh
-node --test tests/hall-doctor.mjs
-node --test --test-name-pattern=DoctorPanel tests/client-panels.mjs
-node tests/main-orchestrator.mjs
-node tests/isolated-mode.mjs
-```
-
-临时主家、Node 子进程 HTTP 夹具、真实本地无头 Chromium 和 React 测试渲染器；模型、MCP、接管竞态使用夹具。未操作已安装的 DSH 桌面、真实空间与付费模型。未安装浏览器或缺 WebSocket 时，浏览器测试会明确跳过。
